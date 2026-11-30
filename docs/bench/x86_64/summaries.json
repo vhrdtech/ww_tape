@@ -1,0 +1,415 @@
+{
+  "format": 1,
+  "bench": "summaries",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "frames a push",
+      "16384"
+    ],
+    [
+      "MiB a pass",
+      "256"
+    ],
+    [
+      "best of",
+      "5"
+    ],
+    [
+      "node",
+      "2^10 samples"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "summaries",
+      "title": "Series summaries, every statistic, nodes of 2^10 samples, 16384 frames a push, 256 MiB a pass, best of 5.",
+      "columns": [
+        "Element",
+        "Channels",
+        "RAW MB/s",
+        "Summaries MB/s",
+        "RAW and summaries MB/s"
+      ],
+      "rows": [
+        [
+          "I8",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 93396.59711093311,
+            "digits": 0
+          },
+          {
+            "value": 2507.6441375632935,
+            "digits": 0
+          },
+          {
+            "value": 2426.41745528678,
+            "digits": 0
+          }
+        ],
+        [
+          "U8",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 101295.51932190778,
+            "digits": 0
+          },
+          {
+            "value": 2571.2056225567553,
+            "digits": 0
+          },
+          {
+            "value": 2489.4776750196006,
+            "digits": 0
+          }
+        ],
+        [
+          "I16",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 71949.056932491,
+            "digits": 0
+          },
+          {
+            "value": 4548.400226820651,
+            "digits": 0
+          },
+          {
+            "value": 4189.99642180361,
+            "digits": 0
+          }
+        ],
+        [
+          "I16",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 70266.79426799211,
+            "digits": 0
+          },
+          {
+            "value": 3385.3425026667715,
+            "digits": 0
+          },
+          {
+            "value": 2993.1724317952903,
+            "digits": 0
+          }
+        ],
+        [
+          "U16",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 61916.97117458326,
+            "digits": 0
+          },
+          {
+            "value": 4038.6127037251617,
+            "digits": 0
+          },
+          {
+            "value": 3939.6746986473554,
+            "digits": 0
+          }
+        ],
+        [
+          "I32",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 68946.22930120514,
+            "digits": 0
+          },
+          {
+            "value": 6726.684691666848,
+            "digits": 0
+          },
+          {
+            "value": 6168.0113483771265,
+            "digits": 0
+          }
+        ],
+        [
+          "U32",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 72802.17618294692,
+            "digits": 0
+          },
+          {
+            "value": 6911.711713196288,
+            "digits": 0
+          },
+          {
+            "value": 6209.806408946085,
+            "digits": 0
+          }
+        ],
+        [
+          "I64",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 73159.52229108411,
+            "digits": 0
+          },
+          {
+            "value": 5086.4833531005415,
+            "digits": 0
+          },
+          {
+            "value": 4631.296813008623,
+            "digits": 0
+          }
+        ],
+        [
+          "U64",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 71214.35368643452,
+            "digits": 0
+          },
+          {
+            "value": 5076.424343232156,
+            "digits": 0
+          },
+          {
+            "value": 4727.78280053028,
+            "digits": 0
+          }
+        ],
+        [
+          "F32",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 71384.03607449232,
+            "digits": 0
+          },
+          {
+            "value": 2481.340922916566,
+            "digits": 0
+          },
+          {
+            "value": 2373.793778595396,
+            "digits": 0
+          }
+        ],
+        [
+          "F64",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 68323.08478197404,
+            "digits": 0
+          },
+          {
+            "value": 4716.534964340748,
+            "digits": 0
+          },
+          {
+            "value": 4549.516454007125,
+            "digits": 0
+          }
+        ],
+        [
+          "ComplexI16",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 68587.91085669141,
+            "digits": 0
+          },
+          {
+            "value": 5662.077670913733,
+            "digits": 0
+          },
+          {
+            "value": 5098.2102194939725,
+            "digits": 0
+          }
+        ],
+        [
+          "ComplexI16",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 68708.32510000297,
+            "digits": 0
+          },
+          {
+            "value": 4416.61406177043,
+            "digits": 0
+          },
+          {
+            "value": 4154.220703349761,
+            "digits": 0
+          }
+        ],
+        [
+          "ComplexF32",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 72378.5664789135,
+            "digits": 0
+          },
+          {
+            "value": 2608.9800311290683,
+            "digits": 0
+          },
+          {
+            "value": 2509.695137747048,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.87,
+        "five": 3.19,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.66,
+        "five": 3.16,
+        "fifteen": 2.14
+      },
+      "seconds": 10.582663023
+    },
+    {
+      "id": "kernels",
+      "title": "Every statistic of a node of 2^10 frames: one at a time, one pass each, against the single-pass kernel, 256 MiB a pass, best of 5.",
+      "columns": [
+        "Element",
+        "One at a time MB/s",
+        "Portable kernel MB/s",
+        "AVX2 kernel MB/s",
+        "AVX-512 kernel MB/s"
+      ],
+      "rows": [
+        [
+          "I16",
+          {
+            "value": 1555.723341042091,
+            "digits": 0
+          },
+          {
+            "value": 4178.378632140923,
+            "digits": 0
+          },
+          {
+            "value": 8457.511877863446,
+            "digits": 0
+          },
+          {
+            "value": 12089.29657603744,
+            "digits": 0
+          }
+        ],
+        [
+          "ComplexI16",
+          {
+            "value": 979.6918421379361,
+            "digits": 0
+          },
+          {
+            "value": 2823.183003199872,
+            "digits": 0
+          },
+          {
+            "value": 7499.942612342069,
+            "digits": 0
+          },
+          {
+            "value": 11288.165581067151,
+            "digits": 0
+          }
+        ],
+        [
+          "I32",
+          {
+            "value": 3420.087644605751,
+            "digits": 0
+          },
+          {
+            "value": 4708.356391848455,
+            "digits": 0
+          },
+          {
+            "value": 13377.916644759318,
+            "digits": 0
+          },
+          {
+            "value": 14442.6741652481,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.66,
+        "five": 3.16,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.44,
+        "five": 3.13,
+        "fifteen": 2.14
+      },
+      "seconds": 4.59944776
+    }
+  ]
+}

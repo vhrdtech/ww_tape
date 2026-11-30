@@ -6,8 +6,21 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- Bench reports carry no host name: `Machine::host` is gone; a report names the hardware only (REPO-85).
+
+### Features
+
+- Book: every bench chart and table shows the x86-64 and the AArch64 machine, named by hardware (REPO-85).
+- Book: a sentence quoting a measured time names its machine; a test holds prose numbers to that (REPO-85).
+- Book: "Running the benches", a page of its own beside "Sizes and speeds" (REPO-85).
+- Book: the hash numbers say that AArch64 runs BLAKE3's portable code, without NEON (REPO-85).
+- `just bench-book` writes into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64` (REPO-85).
+
 ### Fixes
 
+- A bench report names an AArch64 CPU from its cores' MIDR implementer and part, not `unknown CPU` (REPO-85).
 - A keyed carry a crash tore or never wrote reads as not whole, not as missing keys (TRACK-8).
 - A resume after a torn carry carries the keys again; `DefinitionsAt::not_carried` names its tracks (TRACK-8).
 

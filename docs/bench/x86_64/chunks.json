@@ -1,0 +1,313 @@
+{
+  "format": 1,
+  "bench": "chunks",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "chunk KiB",
+      "1024"
+    ],
+    [
+      "chunks",
+      "256"
+    ],
+    [
+      "rounds",
+      "5"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "writer",
+      "title": "Series chunks of 1024 KiB (524288 i16 samples), best of 5 rounds of 256.",
+      "columns": [
+        "What",
+        "ns per chunk",
+        "GB/s"
+      ],
+      "rows": [
+        [
+          "`chunk::write_chunk`: copy and CRCs",
+          {
+            "value": 51703.33203125,
+            "digits": 0
+          },
+          {
+            "value": 20.284476044331342,
+            "digits": 2
+          }
+        ],
+        [
+          "`Block::read`: the CRCs checked",
+          {
+            "value": 31800.82421875,
+            "digits": 0
+          },
+          {
+            "value": 32.97949112217144,
+            "digits": 2
+          }
+        ],
+        [
+          "`ItemHash::of`: BLAKE3",
+          {
+            "value": 197245.53125,
+            "digits": 0
+          },
+          {
+            "value": 5.317103983819659,
+            "digits": 2
+          }
+        ],
+        [
+          "`TrackHash::chunk_unit`: the unit hash",
+          {
+            "value": 136.68359375,
+            "digits": 0
+          },
+          {
+            "value": 7673.013060501272,
+            "digits": 2
+          }
+        ],
+        [
+          "`TapeWriter::write_chunk` (columns)",
+          {
+            "value": 528606.00390625,
+            "digits": 0
+          },
+          {
+            "value": 1.9840391373723476,
+            "digits": 2
+          }
+        ],
+        [
+          "`TapeWriter::write_chunk` into a `MemSink`",
+          {
+            "value": 463269.01171875,
+            "digits": 0
+          },
+          {
+            "value": 2.2638574423724025,
+            "digits": 2
+          }
+        ],
+        [
+          "`PieceChain::write_chunk` into one memory tape, a cut per 16 chunks",
+          {
+            "value": 330606.04296875,
+            "digits": 0
+          },
+          {
+            "value": 3.172280187567938,
+            "digits": 2
+          }
+        ],
+        [
+          "`chunk::write_chunk` + `TapeWriter::write_block`",
+          {
+            "value": 289210.6953125,
+            "digits": 0
+          },
+          {
+            "value": 3.6263354606120988,
+            "digits": 2
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.44,
+        "five": 3.13,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "seconds": 2.574377769
+    },
+    {
+      "id": "timeline-0",
+      "title": "Timeline of a track of 256 chunks, aligned to 0 bytes (0: not aligned), in memory.",
+      "columns": [
+        "Read",
+        "Bytes read per chunk",
+        "ns per chunk"
+      ],
+      "rows": [
+        [
+          "`TapeReader::series_timeline`: the index",
+          {
+            "value": 129.0,
+            "digits": 0
+          },
+          {
+            "value": 122.93359375,
+            "digits": 0
+          }
+        ],
+        [
+          "`TapeReader::read_block` of every chunk",
+          {
+            "value": 1048903.0,
+            "digits": 0
+          },
+          {
+            "value": 59721.82421875,
+            "digits": 0
+          }
+        ],
+        [
+          "`TapeReader::range_hash`: unit hashes from the index",
+          {
+            "value": 128.0,
+            "digits": 0
+          },
+          {
+            "value": 162.73046875,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "seconds": 0.293487513
+    },
+    {
+      "id": "timeline-4096",
+      "title": "Timeline of a track of 256 chunks, aligned to 4096 bytes (0: not aligned), in memory.",
+      "columns": [
+        "Read",
+        "Bytes read per chunk",
+        "ns per chunk"
+      ],
+      "rows": [
+        [
+          "`TapeReader::series_timeline`: the index",
+          {
+            "value": 143.0,
+            "digits": 0
+          },
+          {
+            "value": 132.2265625,
+            "digits": 0
+          }
+        ],
+        [
+          "`TapeReader::read_block` of every chunk",
+          {
+            "value": 1052641.0,
+            "digits": 0
+          },
+          {
+            "value": 65115.78125,
+            "digits": 0
+          }
+        ],
+        [
+          "`TapeReader::range_hash`: unit hashes from the index",
+          {
+            "value": 128.0,
+            "digits": 0
+          },
+          {
+            "value": 177.46484375,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "seconds": 0.302688782
+    },
+    {
+      "id": "long-timeline",
+      "title": "Timeline of a series of 10000 chunks in 10 stretches, from a file, best of 5 rounds.",
+      "columns": [
+        "Read",
+        "Reads",
+        "ms",
+        "ns per chunk"
+      ],
+      "rows": [
+        [
+          "`TapeReader::series_timeline`",
+          {
+            "value": 23.0,
+            "digits": 0
+          },
+          {
+            "value": 1.272981,
+            "digits": 2
+          },
+          {
+            "value": 127.2981,
+            "digits": 0
+          }
+        ],
+        [
+          "every chunk head (`TapeReader::read_chunk_head`)",
+          {
+            "value": 20003.0,
+            "digits": 0
+          },
+          {
+            "value": 11.489326,
+            "digits": 2
+          },
+          {
+            "value": 1148.9326,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "load_after": {
+        "one": 3.33,
+        "five": 3.11,
+        "fifteen": 2.14
+      },
+      "seconds": 0.112170853
+    }
+  ]
+}

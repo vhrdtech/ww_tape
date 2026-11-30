@@ -102,6 +102,7 @@ nav = [
             "reference/index.md",
             "glossary.md",
             "sizes.md",
+            "benches.md",
             "format.md",
             "related_books.md",
             "writers.md",

@@ -5,4 +5,4 @@
 | 1000 | 8 | 966 656 | 540 672 | 426.0 |
 | 1000 | 64 | 1 081 344 | 540 672 | 540.7 |
 
-`just bench-carried` on build-1, load average 2.26 before, 2.26 after.
+`just bench-carried`, load average 2.19 before, 2.19 after on AArch64 with NEON; 2.26 before, 2.26 after on x86-64 with AVX-512.

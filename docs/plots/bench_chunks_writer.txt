@@ -1,12 +1,12 @@
-| What | ns per chunk | GB/s |
-|---|---:|---:|
-| `chunk::write_chunk`: copy and CRCs | 51 703 | 20.28 |
-| `Block::read`: the CRCs checked | 31 801 | 32.98 |
-| `ItemHash::of`: BLAKE3 | 197 246 | 5.32 |
-| `TrackHash::chunk_unit`: the unit hash | 137 | 7673.01 |
-| `TapeWriter::write_chunk` (columns) | 528 606 | 1.98 |
-| `TapeWriter::write_chunk` into a `MemSink` | 463 269 | 2.26 |
-| `PieceChain::write_chunk` into one memory tape, a cut per 16 chunks | 330 606 | 3.17 |
-| `chunk::write_chunk` + `TapeWriter::write_block` | 289 211 | 3.63 |
+| What | ns per chunk, AArch64 | ns per chunk, x86-64 | GB/s, AArch64 | GB/s, x86-64 |
+|---|---:|---:|---:|---:|
+| `chunk::write_chunk`: copy and CRCs | 68 765 | 51 703 | 15.25 | 20.28 |
+| `Block::read`: the CRCs checked | 48 685 | 31 801 | 21.54 | 32.98 |
+| `ItemHash::of`: BLAKE3 | 1 359 696 | 197 246 | 0.77 | 5.32 |
+| `TrackHash::chunk_unit`: the unit hash | 177 | 137 | 5933.40 | 7673.01 |
+| `TapeWriter::write_chunk` (columns) | 1 454 206 | 528 606 | 0.72 | 1.98 |
+| `TapeWriter::write_chunk` into a `MemSink` | 1 539 752 | 463 269 | 0.68 | 2.26 |
+| `PieceChain::write_chunk` into one memory tape, a cut per 16 chunks | 1 542 219 | 330 606 | 0.68 | 3.17 |
+| `chunk::write_chunk` + `TapeWriter::write_block` | 1 485 296 | 289 211 | 0.71 | 3.63 |
 
-`just bench-chunks` on build-1, load average 3.44 before, 3.33 after.
+`just bench-chunks`, load average 3.11 before, 3.02 after on AArch64 with NEON; 3.44 before, 3.33 after on x86-64 with AVX-512.

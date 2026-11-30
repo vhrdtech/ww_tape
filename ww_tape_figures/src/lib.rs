@@ -30,7 +30,7 @@
 //!
 //! - `sample_codecs.svg`, `event_times.svg`, `chunk_cost.svg`, `drive_sizes.svg` and the `bench_*.txt` tables: the
 //!   numbers of "Sizes and speeds", "The definitions a new piece carries" and the two case pages, from the bench
-//!   reports in `docs/bench/` (`just bench-book`).
+//!   reports of every machine in `docs/bench/` (`just bench-book`).
 //!
 //! The figures of records against chunks, the clock map, the checkpoints, the crash, the map, the first tape, the index query, the summary tree and the damage draw the book's running example, the drive's recording ([example_drive]), at a small scale.
 //!
@@ -69,33 +69,30 @@ mod writing;
 
 pub use bench::Says;
 
-/// Where the bench reports the charts draw from are kept: `docs/bench` of this repository.
+/// Where the bench reports the charts draw from are kept: `docs/bench` of this repository, a directory per machine.
 pub const BENCH_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/bench");
 
-/// What the prose of "Sizes and speeds" may write, from the bench reports in [BENCH_DIR].
+/// What the prose of "Sizes and speeds" may write, from the bench reports of every machine in [BENCH_DIR].
 pub fn bench_says() -> anyhow::Result<Says> {
     bench::says(&bench::read(std::path::Path::new(BENCH_DIR))?)
 }
 
-/// What the prose of "Back-pressure, errors and speed" writes from the handles report in [BENCH_DIR]: the pins it lacks
-/// in `page`.
+/// What the prose of "Back-pressure, errors and speed" writes from the handles reports in [BENCH_DIR]: the pins it
+/// lacks in `page`.
 pub fn handles_missing(page: &str) -> anyhow::Result<Vec<String>> {
-    let pins = bench::handles(&bench::read(std::path::Path::new(BENCH_DIR))?)?;
-    Ok(bench::missing(&pins, page))
+    Ok(bench::handles(&bench::read(std::path::Path::new(BENCH_DIR))?)?.missing(page))
 }
 
-/// What the prose of "When bytes go bad" writes from the read_check report in [BENCH_DIR]: the pins it lacks in
+/// What the prose of "When bytes go bad" writes from the read_check reports in [BENCH_DIR]: the pins it lacks in
 /// `page`.
 pub fn damage_missing(page: &str) -> anyhow::Result<Vec<String>> {
-    let pins = bench::damage(&bench::read(std::path::Path::new(BENCH_DIR))?)?;
-    Ok(bench::missing(&pins, page))
+    Ok(bench::damage(&bench::read(std::path::Path::new(BENCH_DIR))?)?.missing(page))
 }
 
-/// What the prose of "Fewer checks, sealed later" writes from the levels report in [BENCH_DIR]: the pins it lacks in
+/// What the prose of "Fewer checks, sealed later" writes from the levels reports in [BENCH_DIR]: the pins it lacks in
 /// `page`.
 pub fn integrity_missing(page: &str) -> anyhow::Result<Vec<String>> {
-    let pins = bench::integrity(&bench::read(std::path::Path::new(BENCH_DIR))?)?;
-    Ok(bench::missing(&pins, page))
+    Ok(bench::integrity(&bench::read(std::path::Path::new(BENCH_DIR))?)?.missing(page))
 }
 
 /// Every figure: its file name and its text.

@@ -1,43 +1,62 @@
-<svg class="ww-svg" viewBox="0 0 855 332" width="855" height="332" role="img" aria-label="What a 1 MiB series chunk costs the writer and its parts, µs per chunk" xmlns="http://www.w3.org/2000/svg">
+<svg class="ww-svg" viewBox="0 0 927 462" width="927" height="462" role="img" aria-label="What a 1 MiB series chunk costs the writer and its parts, µs per chunk, a bar per machine" xmlns="http://www.w3.org/2000/svg">
 <text x="443.0" y="16.0" text-anchor="start" class="strong">µs per 1 MiB series chunk</text>
-<line x1="443.0" y1="34.0" x2="443.0" y2="248.0" class="thin"/>
-<text x="443.0" y="262.0" text-anchor="middle" class="small soft">0</text>
-<line x1="489.0" y1="34.0" x2="489.0" y2="248.0" class="thin"/>
-<text x="489.0" y="262.0" text-anchor="middle" class="small soft">200</text>
-<line x1="535.0" y1="34.0" x2="535.0" y2="248.0" class="thin"/>
-<text x="535.0" y="262.0" text-anchor="middle" class="small soft">400</text>
-<line x1="581.0" y1="34.0" x2="581.0" y2="248.0" class="thin"/>
-<text x="581.0" y="262.0" text-anchor="middle" class="small soft">600</text>
-<line x1="627.0" y1="34.0" x2="627.0" y2="248.0" class="thin"/>
-<text x="627.0" y="262.0" text-anchor="middle" class="small soft">800</text>
-<line x1="673.0" y1="34.0" x2="673.0" y2="248.0" class="thin"/>
-<text x="673.0" y="262.0" text-anchor="middle" class="small soft">1000</text>
-<rect x="443.0" y="40.0" width="11.9" height="12.0" rx="2" class="blue"><title>chunk::write_chunk: copy and CRCs, µs per 1 MiB chunk: 52</title></rect>
-<text x="458.9" y="50.0" text-anchor="start" class="small">52</text>
-<rect x="443.0" y="66.0" width="7.3" height="12.0" rx="2" class="blue"><title>Block::read: the CRCs checked, µs per 1 MiB chunk: 32</title></rect>
-<text x="454.3" y="76.0" text-anchor="start" class="small">32</text>
-<rect x="443.0" y="92.0" width="45.4" height="12.0" rx="2" class="blue"><title>ItemHash::of: BLAKE3, µs per 1 MiB chunk: 197</title></rect>
-<text x="492.4" y="102.0" text-anchor="start" class="small">197</text>
-<rect x="443.0" y="118.0" width="1.0" height="12.0" rx="2" class="blue"><title>TrackHash::chunk_unit: the unit hash, µs per 1 MiB chunk: 0.137</title></rect>
-<text x="448.0" y="128.0" text-anchor="start" class="small">0.137</text>
-<rect x="443.0" y="144.0" width="121.6" height="12.0" rx="2" class="blue"><title>TapeWriter::write_chunk (columns), µs per 1 MiB chunk: 529</title></rect>
-<text x="568.6" y="154.0" text-anchor="start" class="small">529</text>
-<rect x="443.0" y="170.0" width="106.6" height="12.0" rx="2" class="blue"><title>TapeWriter::write_chunk into a MemSink, µs per 1 MiB chunk: 463</title></rect>
-<text x="553.6" y="180.0" text-anchor="start" class="small">463</text>
-<rect x="443.0" y="196.0" width="76.0" height="12.0" rx="2" class="blue"><title>PieceChain::write_chunk into one memory tape, a cut per 16 chunks, µs per 1 MiB chunk: 331</title></rect>
-<text x="523.0" y="206.0" text-anchor="start" class="small">331</text>
-<rect x="443.0" y="222.0" width="66.5" height="12.0" rx="2" class="blue"><title>chunk::write_chunk + TapeWriter::write_block, µs per 1 MiB chunk: 289</title></rect>
-<text x="513.5" y="232.0" text-anchor="start" class="small">289</text>
-<line x1="443.0" y1="34.0" x2="443.0" y2="248.0" class="line"/>
-<text x="433.0" y="50.0" text-anchor="end">chunk::write_chunk: copy and CRCs</text>
-<text x="433.0" y="76.0" text-anchor="end">Block::read: the CRCs checked</text>
-<text x="433.0" y="102.0" text-anchor="end">ItemHash::of: BLAKE3</text>
-<text x="433.0" y="128.0" text-anchor="end">TrackHash::chunk_unit: the unit hash</text>
-<text x="433.0" y="154.0" text-anchor="end">TapeWriter::write_chunk (columns)</text>
-<text x="433.0" y="180.0" text-anchor="end">TapeWriter::write_chunk into a MemSink</text>
-<text x="433.0" y="206.0" text-anchor="end">PieceChain::write_chunk into one memory tape, a cut per 16 chunks</text>
-<text x="433.0" y="232.0" text-anchor="end">chunk::write_chunk + TapeWriter::write_block</text>
-<rect x="443.0" y="275.0" width="12.0" height="10.0" rx="2" class="blue"/>
-<text x="460.0" y="284.0" text-anchor="start" class="small">µs per 1 MiB chunk</text>
-<text x="443.0" y="306.0" text-anchor="start" class="small soft">just bench-chunks on build-1, load average 3.44 before, 3.33 after.</text>
+<line x1="443.0" y1="34.0" x2="443.0" y2="360.0" class="thin"/>
+<text x="443.0" y="374.0" text-anchor="middle" class="small soft">0</text>
+<line x1="489.0" y1="34.0" x2="489.0" y2="360.0" class="thin"/>
+<text x="489.0" y="374.0" text-anchor="middle" class="small soft">400</text>
+<line x1="535.0" y1="34.0" x2="535.0" y2="360.0" class="thin"/>
+<text x="535.0" y="374.0" text-anchor="middle" class="small soft">800</text>
+<line x1="581.0" y1="34.0" x2="581.0" y2="360.0" class="thin"/>
+<text x="581.0" y="374.0" text-anchor="middle" class="small soft">1200</text>
+<line x1="627.0" y1="34.0" x2="627.0" y2="360.0" class="thin"/>
+<text x="627.0" y="374.0" text-anchor="middle" class="small soft">1600</text>
+<line x1="673.0" y1="34.0" x2="673.0" y2="360.0" class="thin"/>
+<text x="673.0" y="374.0" text-anchor="middle" class="small soft">2000</text>
+<rect x="443.0" y="40.0" width="7.9" height="12.0" rx="2" class="blue"><title>chunk::write_chunk: copy and CRCs, AArch64 with NEON: 69</title></rect>
+<text x="454.9" y="50.0" text-anchor="start" class="small">69</text>
+<rect x="443.0" y="54.0" width="5.9" height="12.0" rx="2" class="amber"><title>chunk::write_chunk: copy and CRCs, x86-64 with AVX-512: 52</title></rect>
+<text x="452.9" y="64.0" text-anchor="start" class="small">52</text>
+<rect x="443.0" y="80.0" width="5.6" height="12.0" rx="2" class="blue"><title>Block::read: the CRCs checked, AArch64 with NEON: 49</title></rect>
+<text x="452.6" y="90.0" text-anchor="start" class="small">49</text>
+<rect x="443.0" y="94.0" width="3.7" height="12.0" rx="2" class="amber"><title>Block::read: the CRCs checked, x86-64 with AVX-512: 32</title></rect>
+<text x="450.7" y="104.0" text-anchor="start" class="small">32</text>
+<rect x="443.0" y="120.0" width="156.4" height="12.0" rx="2" class="blue"><title>ItemHash::of: BLAKE3, AArch64 with NEON: 1360</title></rect>
+<text x="603.4" y="130.0" text-anchor="start" class="small">1360</text>
+<rect x="443.0" y="134.0" width="22.7" height="12.0" rx="2" class="amber"><title>ItemHash::of: BLAKE3, x86-64 with AVX-512: 197</title></rect>
+<text x="469.7" y="144.0" text-anchor="start" class="small">197</text>
+<rect x="443.0" y="160.0" width="1.0" height="12.0" rx="2" class="blue"><title>TrackHash::chunk_unit: the unit hash, AArch64 with NEON: 0.177</title></rect>
+<text x="448.0" y="170.0" text-anchor="start" class="small">0.177</text>
+<rect x="443.0" y="174.0" width="1.0" height="12.0" rx="2" class="amber"><title>TrackHash::chunk_unit: the unit hash, x86-64 with AVX-512: 0.137</title></rect>
+<text x="448.0" y="184.0" text-anchor="start" class="small">0.137</text>
+<rect x="443.0" y="200.0" width="167.2" height="12.0" rx="2" class="blue"><title>TapeWriter::write_chunk (columns), AArch64 with NEON: 1454</title></rect>
+<text x="614.2" y="210.0" text-anchor="start" class="small">1454</text>
+<rect x="443.0" y="214.0" width="60.8" height="12.0" rx="2" class="amber"><title>TapeWriter::write_chunk (columns), x86-64 with AVX-512: 529</title></rect>
+<text x="507.8" y="224.0" text-anchor="start" class="small">529</text>
+<rect x="443.0" y="240.0" width="177.1" height="12.0" rx="2" class="blue"><title>TapeWriter::write_chunk into a MemSink, AArch64 with NEON: 1540</title></rect>
+<text x="624.1" y="250.0" text-anchor="start" class="small">1540</text>
+<rect x="443.0" y="254.0" width="53.3" height="12.0" rx="2" class="amber"><title>TapeWriter::write_chunk into a MemSink, x86-64 with AVX-512: 463</title></rect>
+<text x="500.3" y="264.0" text-anchor="start" class="small">463</text>
+<rect x="443.0" y="280.0" width="177.4" height="12.0" rx="2" class="blue"><title>PieceChain::write_chunk into one memory tape, a cut per 16 chunks, AArch64 with NEON: 1542</title></rect>
+<text x="624.4" y="290.0" text-anchor="start" class="small">1542</text>
+<rect x="443.0" y="294.0" width="38.0" height="12.0" rx="2" class="amber"><title>PieceChain::write_chunk into one memory tape, a cut per 16 chunks, x86-64 with AVX-512: 331</title></rect>
+<text x="485.0" y="304.0" text-anchor="start" class="small">331</text>
+<rect x="443.0" y="320.0" width="170.8" height="12.0" rx="2" class="blue"><title>chunk::write_chunk + TapeWriter::write_block, AArch64 with NEON: 1485</title></rect>
+<text x="617.8" y="330.0" text-anchor="start" class="small">1485</text>
+<rect x="443.0" y="334.0" width="33.3" height="12.0" rx="2" class="amber"><title>chunk::write_chunk + TapeWriter::write_block, x86-64 with AVX-512: 289</title></rect>
+<text x="480.3" y="344.0" text-anchor="start" class="small">289</text>
+<line x1="443.0" y1="34.0" x2="443.0" y2="360.0" class="line"/>
+<text x="433.0" y="57.0" text-anchor="end">chunk::write_chunk: copy and CRCs</text>
+<text x="433.0" y="97.0" text-anchor="end">Block::read: the CRCs checked</text>
+<text x="433.0" y="137.0" text-anchor="end">ItemHash::of: BLAKE3</text>
+<text x="433.0" y="177.0" text-anchor="end">TrackHash::chunk_unit: the unit hash</text>
+<text x="433.0" y="217.0" text-anchor="end">TapeWriter::write_chunk (columns)</text>
+<text x="433.0" y="257.0" text-anchor="end">TapeWriter::write_chunk into a MemSink</text>
+<text x="433.0" y="297.0" text-anchor="end">PieceChain::write_chunk into one memory tape, a cut per 16 chunks</text>
+<text x="433.0" y="337.0" text-anchor="end">chunk::write_chunk + TapeWriter::write_block</text>
+<rect x="443.0" y="387.0" width="12.0" height="10.0" rx="2" class="blue"/>
+<text x="460.0" y="396.0" text-anchor="start" class="small">AArch64 with NEON</text>
+<rect x="592.0" y="387.0" width="12.0" height="10.0" rx="2" class="amber"/>
+<text x="609.0" y="396.0" text-anchor="start" class="small">x86-64 with AVX-512</text>
+<text x="443.0" y="418.0" text-anchor="start" class="small soft">just bench-chunks on AArch64 with NEON, load average 3.11 before, 3.02 after.</text>
+<text x="443.0" y="436.0" text-anchor="start" class="small soft">just bench-chunks on x86-64 with AVX-512, load average 3.44 before, 3.33 after.</text>
 </svg>

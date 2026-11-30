@@ -1,7 +1,7 @@
-| Codec | Reader MS/s | Reader MB/s |
-|---|---:|---:|
-| `RAW` | 1715 | 6859 |
-| `PACKED12_LSB` | 1139 | 4558 |
-| `DELTA` | 494 | 1976 |
+| Codec | Reader MS/s, AArch64 | Reader MS/s, x86-64 | Reader MB/s, AArch64 | Reader MB/s, x86-64 |
+|---|---:|---:|---:|---:|
+| `RAW` | 1519 | 1715 | 6074 | 6859 |
+| `PACKED12_LSB` | 1268 | 1139 | 5071 | 4558 |
+| `DELTA` | 423 | 494 | 1691 | 1976 |
 
-`just bench-rf-core` on build-1, load average 3.24 before, 3.14 after.
+`just bench-rf-core`, load average 1.54 before, 1.46 after on AArch64 with NEON; 3.24 before, 3.14 after on x86-64 with AVX-512.

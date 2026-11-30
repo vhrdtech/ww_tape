@@ -1,10 +1,10 @@
-| Chunk | From | ns per chunk | ns per byte | GB/s |
-|---|---|---:|---:|---:|
-| series 1 MiB | CrcOnly | 355 567 | 0.339 | 2.95 |
-| series 1 MiB | None | 325 179 | 0.310 | 3.22 |
-| series 4 MiB | CrcOnly | 1 473 152 | 0.351 | 2.85 |
-| series 4 MiB | None | 1 357 825 | 0.324 | 3.09 |
-| events 16 KiB | CrcOnly | 8001 | 0.488 | 2.05 |
-| events 16 KiB | None | 7413 | 0.452 | 2.21 |
+| Chunk | From | ns per chunk, AArch64 | ns per chunk, x86-64 | ns per byte, AArch64 | ns per byte, x86-64 | GB/s, AArch64 | GB/s, x86-64 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| series 1 MiB | CrcOnly | 1 589 608 | 355 567 | 1.516 | 0.339 | 0.66 | 2.95 |
+| series 1 MiB | None | 1 541 545 | 325 179 | 1.470 | 0.310 | 0.68 | 3.22 |
+| series 4 MiB | CrcOnly | 6 382 416 | 1 473 152 | 1.522 | 0.351 | 0.66 | 2.85 |
+| series 4 MiB | None | 6 186 477 | 1 357 825 | 1.475 | 0.324 | 0.68 | 3.09 |
+| events 16 KiB | CrcOnly | 27 730 | 8001 | 1.692 | 0.488 | 0.59 | 2.05 |
+| events 16 KiB | None | 26 755 | 7413 | 1.633 | 0.452 | 0.61 | 2.21 |
 
-`just bench-levels` on build-1, load average 5.04 before, 5.04 after.
+`just bench-levels`, load average 4.36 before, 4.17 after on AArch64 with NEON; 5.04 before, 5.04 after on x86-64 with AVX-512.

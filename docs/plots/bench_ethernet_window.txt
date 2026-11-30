@@ -1,13 +1,13 @@
-| Kept to | Chains | Queues a port | Triage threads | Capture ms | Of the pace | Wall ms | Pieces | Overrun | Held max MB | Tape MB per s | Window s |
-|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
-| memory | 1 | 2 | 2 (default) | 1829 | 1.09 | 1838 | 73 | 0 | 182 | 2460 | 7.7 |
-| memory | 1 | 4 | 2 (default) | 2069 | 0.97 | 2078 | 73 | 0 | 199 | 2459 | 7.7 |
-| memory | 2 | 2 | 4 (default) | 1993 | 1.00 | 1996 | 74 | 0 | 278 | 2459 | 7.7 |
-| memory | 2 | 4 | 4 (default) | 1719 | 1.16 | 1724 | 74 | 0 | 477 | 2458 | 7.7 |
-| memory | 2 | 4 | 1 | 1815 | 1.10 | 1870 | 74 | 0 | 727 | 2458 | 7.7 |
-| memory | 2 | 4 | 2 | 2018 | 0.99 | 2027 | 74 | 0 | 364 | 2458 | 7.7 |
-| memory | 2 | 4 | 4 | 1793 | 1.12 | 1798 | 74 | 0 | 546 | 2458 | 7.7 |
-| memory | 2 | 4 | 14 | 2283 | 0.88 | 2294 | 74 | 0 | 411 | 2458 | 7.7 |
-| piece files | 2 | 4 | 4 (default) | 1705 | 1.17 | 15 348 | 74 | 0 | 1996 | 2458 | 7.7 |
+| Kept to | Chains | Queues a port | Triage threads, AArch64 / x86-64 | Capture ms, AArch64 / x86-64 | Of the pace, AArch64 / x86-64 | Wall ms, AArch64 / x86-64 | Pieces | Overrun | Held max MB, AArch64 / x86-64 | Tape MB per s, AArch64 / x86-64 | Window s, AArch64 / x86-64 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| memory | 1 | 2 | 2 (default) | 2322 / 1829 | 0.86 / 1.09 | 2350 / 1838 | 73 | 0 | 138 / 182 | 2460 | 6.7 / 7.7 |
+| memory | 1 | 4 | 2 (default) | 1748 / 2069 | 1.14 / 0.97 | 1770 / 2078 | 73 | 0 | 856 / 199 | 2459 | 6.7 / 7.7 |
+| memory | 2 | 2 | 4 (default) | 2304 / 1993 | 0.87 / 1.00 | 2322 / 1996 | 74 | 0 | 273 / 278 | 2459 | 6.7 / 7.7 |
+| memory | 2 | 4 | 4 (default) | 1870 / 1719 | 1.07 / 1.16 | 1893 / 1724 | 74 | 0 | 333 / 477 | 2458 | 6.7 / 7.7 |
+| memory | 2 | 4 | 1 | 1675 / 1815 | 1.19 / 1.10 | 1727 / 1870 | 74 | 0 | 610 / 727 | 2458 | 6.7 / 7.7 |
+| memory | 2 | 4 | 2 | 1677 / 2018 | 1.19 / 0.99 | 1699 / 2027 | 74 | 0 | 401 / 364 | 2458 | 6.7 / 7.7 |
+| memory | 2 | 4 | 4 | 1740 / 1793 | 1.15 / 1.12 | 1757 / 1798 | 74 | 0 | 331 / 546 | 2458 | 6.7 / 7.7 |
+| memory | 2 | 4 | 10 / 14 | 1691 / 2283 | 1.18 / 0.88 | 1710 / 2294 | 74 | 0 | 290 / 411 | 2458 | 6.7 / 7.7 |
+| piece files | 2 | 4 | 4 (default) | 1725 / 1705 | 1.16 / 1.17 | 1741 / 15 348 | 74 | 0 | 656 / 1996 | 2458 | 6.7 / 7.7 |
 
-`just bench-ethernet` on build-1, load average 6.61 before, 8.31 after.
+`just bench-ethernet`, load average 5.86 before, 6.94 after on AArch64 with NEON; 6.61 before, 8.31 after on x86-64 with AVX-512.

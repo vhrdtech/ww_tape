@@ -1,0 +1,497 @@
+{
+  "format": 1,
+  "bench": "handles",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "tracks",
+      "1,4,16"
+    ],
+    [
+      "events",
+      "8000000"
+    ],
+    [
+      "RF s",
+      "16"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "events",
+      "title": "8000000 instants with a 16-byte payload and their item trees, 4096 to a chunk, split across the tracks.",
+      "columns": [
+        "Writer",
+        "Tracks",
+        "ms",
+        "M events/s",
+        "MB/s written",
+        "vs direct",
+        "Waits"
+      ],
+      "rows": [
+        [
+          "direct",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 146.239471,
+            "digits": 0
+          },
+          {
+            "value": 54.7012919651494,
+            "digits": 1
+          },
+          {
+            "value": 230.45685114656902,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 143.172273,
+            "digits": 0
+          },
+          {
+            "value": 55.87316477122635,
+            "digits": 1
+          },
+          {
+            "value": 235.39395787898124,
+            "digits": 0
+          },
+          {
+            "value": 1.0214231284852202,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux, one by one",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 347.565979,
+            "digits": 0
+          },
+          {
+            "value": 23.015739408718137,
+            "digits": 1
+          },
+          {
+            "value": 96.96543976187036,
+            "digits": 0
+          },
+          {
+            "value": 0.42075312267545034,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "direct",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 141.291212,
+            "digits": 0
+          },
+          {
+            "value": 56.588034647193766,
+            "digits": 1
+          },
+          {
+            "value": 238.4698632212172,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 43.416588,
+            "digits": 0
+          },
+          {
+            "value": 184.15523578223144,
+            "digits": 1
+          },
+          {
+            "value": 776.1501663834109,
+            "digits": 0
+          },
+          {
+            "value": 3.2543140423655585,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux, one by one",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 118.649558,
+            "digits": 0
+          },
+          {
+            "value": 67.38661428473252,
+            "digits": 1
+          },
+          {
+            "value": 284.0111043650074,
+            "digits": 0
+          },
+          {
+            "value": 1.1908279675175866,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "direct",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 131.159441,
+            "digits": 0
+          },
+          {
+            "value": 60.959332694929685,
+            "digits": 1
+          },
+          {
+            "value": 257.23464313941383,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 44.671288000000004,
+            "digits": 0
+          },
+          {
+            "value": 178.98279539197526,
+            "digits": 1
+          },
+          {
+            "value": 755.1753600657316,
+            "digits": 0
+          },
+          {
+            "value": 2.936101618560897,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux, one by one",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 58.291598,
+            "digits": 0
+          },
+          {
+            "value": 137.16199717153063,
+            "digits": 1
+          },
+          {
+            "value": 578.7927104005624,
+            "digits": 0
+          },
+          {
+            "value": 2.2500573924907665,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 4.23,
+        "five": 4.63,
+        "fifteen": 4.61
+      },
+      "load_after": {
+        "one": 4.21,
+        "five": 4.61,
+        "fifteen": 4.6
+      },
+      "seconds": 1.174491016
+    },
+    {
+      "id": "iq",
+      "title": "16 s of 20 MS/s IQ, 12-bit packed with summaries, chunks of 10 ms, split across the tracks.",
+      "columns": [
+        "Writer",
+        "Tracks",
+        "ms",
+        "MS/s",
+        "MB/s written",
+        "vs direct",
+        "Waits"
+      ],
+      "rows": [
+        [
+          "direct",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 1410.1867969999998,
+            "digits": 0
+          },
+          {
+            "value": 226.92029217743413,
+            "digits": 1
+          },
+          {
+            "value": 693.3812755020426,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          {
+            "value": 1379.242018,
+            "digits": 0
+          },
+          {
+            "value": 232.0114931417352,
+            "digits": 1
+          },
+          {
+            "value": 708.9380306277762,
+            "digits": 0
+          },
+          {
+            "value": 1.0224360761897844,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "direct",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 1444.694991,
+            "digits": 0
+          },
+          {
+            "value": 221.50004118066468,
+            "digits": 1
+          },
+          {
+            "value": 676.847421837569,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 389.16546800000003,
+            "digits": 0
+          },
+          {
+            "value": 822.2723399497511,
+            "digits": 1
+          },
+          {
+            "value": 2512.653769167412,
+            "digits": 0
+          },
+          {
+            "value": 3.7122897836351707,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "direct",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 1407.370932,
+            "digits": 0
+          },
+          {
+            "value": 227.37431385288835,
+            "digits": 1
+          },
+          {
+            "value": 694.9112005675557,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 2
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "mux",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 376.02302799999995,
+            "digits": 0
+          },
+          {
+            "value": 851.011709846664,
+            "digits": 1
+          },
+          {
+            "value": 2600.8660724895817,
+            "digits": 0
+          },
+          {
+            "value": 3.742778572593166,
+            "digits": 2
+          },
+          {
+            "value": 1212.0,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 4.21,
+        "five": 4.61,
+        "fifteen": 4.6
+      },
+      "load_after": {
+        "one": 4.43,
+        "five": 4.65,
+        "fifteen": 4.62
+      },
+      "seconds": 6.406730262
+    }
+  ]
+}

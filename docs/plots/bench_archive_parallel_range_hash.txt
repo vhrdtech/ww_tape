@@ -1,6 +1,6 @@
-| Strategy | Shortest s | Median s | Longest s | GB/s at the median | Speedup at the median |
+| Strategy | Shortest s, AArch64 / x86-64 | Median s, AArch64 / x86-64 | Longest s, AArch64 / x86-64 | GB/s at the median, AArch64 / x86-64 | Speedup at the median, AArch64 / x86-64 |
 |---|---:|---:|---:|---:|---:|
-| 12 pieces one at a time | 1.85 | 1.93 | 1.95 | 3.34 | 1.00 |
-| 12 pieces in parallel (rayon) | 0.31 | 0.35 | 0.45 | 18.34 | 5.50 |
+| 12 pieces one at a time | 9.10 / 1.85 | 9.11 / 1.93 | 9.41 / 1.95 | 0.71 / 3.34 | 1.00 |
+| 12 pieces in parallel (rayon) | 1.52 / 0.31 | 1.55 / 0.35 | 1.59 / 0.45 | 4.17 / 18.34 | 5.90 / 5.50 |
 
-`just bench-archive-parallel` on build-1, load average 11.97 before, 11.97 after.
+`just bench-archive-parallel`, load average 3.48 before, 3.48 after on AArch64 with NEON; 11.97 before, 11.97 after on x86-64 with AVX-512.

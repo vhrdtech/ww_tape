@@ -113,11 +113,9 @@ impl Load {
     }
 }
 
-/// What a bench ran on.
+/// What a bench ran on: its hardware, never its host name, so a report can be committed as it is.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Machine {
-    /// The host name.
-    pub host: String,
     /// Whether the CPU says it runs under a hypervisor.
     pub virtual_machine: bool,
     /// The CPU's model name, as the system reports it.
@@ -142,8 +140,7 @@ impl core::fmt::Display for Machine {
         };
         write!(
             f,
-            "{}, a {kind} with {} logical CPUs ({}, {}: {})",
-            self.host,
+            "a {kind} with {} logical CPUs ({}, {}: {})",
             self.cpus,
             self.cpu,
             self.arch,
@@ -355,7 +352,6 @@ mod tests {
             },
             settings: vec![("rounds".to_owned(), "3".to_owned())],
             machine: Machine {
-                host: "h".to_owned(),
                 virtual_machine: true,
                 cpu: "c".to_owned(),
                 cpus: 2,

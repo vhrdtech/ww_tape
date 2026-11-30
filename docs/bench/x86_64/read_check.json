@@ -1,0 +1,128 @@
+{
+  "format": 1,
+  "bench": "read_check",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "chunk KiB",
+      "1024"
+    ],
+    [
+      "blocks",
+      "256"
+    ],
+    [
+      "rounds",
+      "5"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "read",
+      "title": "`TapeReader::read_block` of 256 chunks and 256 records blocks in memory, payload CRCs checked and not.",
+      "columns": [
+        "Block",
+        "Payload CRCs",
+        "Bytes per block",
+        "ns per block",
+        "GB/s"
+      ],
+      "rows": [
+        [
+          "chunk",
+          "checked",
+          {
+            "value": 1048775.0,
+            "digits": 0
+          },
+          {
+            "value": 59343.375,
+            "digits": 0
+          },
+          {
+            "value": 17.67299214107725,
+            "digits": 2
+          }
+        ],
+        [
+          "records",
+          "checked",
+          {
+            "value": 4042.75,
+            "digits": 0
+          },
+          {
+            "value": 321.5703125,
+            "digits": 0
+          },
+          {
+            "value": 12.571900585505697,
+            "digits": 2
+          }
+        ],
+        [
+          "chunk",
+          "not checked",
+          {
+            "value": 1048775.0,
+            "digits": 0
+          },
+          {
+            "value": 25779.59375,
+            "digits": 0
+          },
+          {
+            "value": 40.6823711099016,
+            "digits": 2
+          }
+        ],
+        [
+          "records",
+          "not checked",
+          {
+            "value": 4042.75,
+            "digits": 0
+          },
+          {
+            "value": 115.546875,
+            "digits": 0
+          },
+          {
+            "value": 34.987964841108855,
+            "digits": 2
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 4.43,
+        "five": 4.65,
+        "fifteen": 4.62
+      },
+      "load_after": {
+        "one": 4.43,
+        "five": 4.65,
+        "fifteen": 4.62
+      },
+      "seconds": 0.225452315
+    }
+  ]
+}

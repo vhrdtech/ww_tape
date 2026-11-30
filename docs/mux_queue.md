@@ -117,19 +117,23 @@ payload and their summaries:
 
 --8<-- "docs/plots/bench_handles_events.txt"
 
-With one track, the mux reaches 100 % of the direct writer's rate: the queue and the second thread cost nothing that
-shows. A producer that pushes events one by one reaches only 42 %, which is why a batch is worth making. With 16 tracks, the
-producers encode in parallel, and the mux writes 2.9 times as many events a second as the direct writer.
+With one track, the mux reaches 100 % of the direct writer's rate on x86-64 and 110 % on AArch64. The queue and the
+second thread cost nothing that shows. A producer that pushes events one by one reaches only 42 % on x86-64 and 69 % on
+AArch64, so a batch is worth making.
+
+With 16 tracks, the producers encode in parallel. The mux then writes 2.9 times
+as many events as the direct writer on x86-64. On AArch64 it writes 6.6 times as many events.
 
 The second table writes a radio capture, 20 million IQ samples a second, packed to 12 bits with summaries:
 
 --8<-- "docs/plots/bench_handles_iq.txt"
 
-With 16 tracks, the mux writes 3.7 times as many samples as the direct writer, 2.6 GB/s. There the writing thread
-becomes the limit: 1 212 sends waited for room in the queue. A source faster than one writing thread gets a chain of
-its own, and the chains are merged when they are read.
+With 16 tracks, the mux writes 2.6 GB/s on both machines. On x86-64 that is 3.7 times as many samples as the direct
+writer. On AArch64, whose direct writer is slower, it is 6.9 times as many samples. There the writing thread becomes
+the limit: 1 212 sends waited for room in the queue on x86-64, and 1 190 sends waited on AArch64. A source faster than one
+writing thread gets a chain of its own, and the chains are merged when they are read.
 
 --8<-- "docs/plots/bench_handles_machine.txt"
 
-`just bench-handles --help` lists the bench's settings, and [Sizes and speeds](sizes.md) says how to run the benches
-on your own machine.
+`just bench-handles --help` lists the bench's settings, and [Running the benches](benches.md) says how to run the
+benches on your own machine.

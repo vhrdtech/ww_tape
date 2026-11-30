@@ -1,0 +1,210 @@
+{
+  "format": 1,
+  "bench": "rf_core",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "MS/s",
+      "20"
+    ],
+    [
+      "seconds",
+      "60"
+    ],
+    [
+      "chunk samples",
+      "200000"
+    ],
+    [
+      "read seconds",
+      "10"
+    ],
+    [
+      "rounds",
+      "3"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "writer",
+      "title": "The writer on 60 s of IQ at 20 MS/s in 6000 chunks, one core: ms of work per second of capture.",
+      "columns": [
+        "Codec",
+        "Bytes per sample",
+        "Codec ms/s",
+        "`write_chunk` ms/s",
+        "Summaries ms/s",
+        "Writer MS/s",
+        "Writer MB/s"
+      ],
+      "rows": [
+        [
+          "`RAW`",
+          {
+            "value": 4.05571584,
+            "digits": 3
+          },
+          {
+            "value": 2.1349020166666666,
+            "digits": 1
+          },
+          {
+            "value": 22.674185083333334,
+            "digits": 1
+          },
+          {
+            "value": 17.273244700000003,
+            "digits": 1
+          },
+          {
+            "value": 471.918264376396,
+            "digits": 0
+          },
+          {
+            "value": 1887.673057505584,
+            "digits": 0
+          }
+        ],
+        [
+          "`PACKED12_LSB`",
+          {
+            "value": 3.055612586666667,
+            "digits": 3
+          },
+          {
+            "value": 57.84001215,
+            "digits": 1
+          },
+          {
+            "value": 17.437196116666666,
+            "digits": 1
+          },
+          {
+            "value": 17.38001148333333,
+            "digits": 1
+          },
+          {
+            "value": 215.27201894480737,
+            "digits": 0
+          },
+          {
+            "value": 861.0880757792295,
+            "digits": 0
+          }
+        ],
+        [
+          "`DELTA`",
+          {
+            "value": 2.899401386666667,
+            "digits": 3
+          },
+          {
+            "value": 90.67280943333334,
+            "digits": 1
+          },
+          {
+            "value": 15.525148133333333,
+            "digits": 1
+          },
+          {
+            "value": 16.372864316666668,
+            "digits": 1
+          },
+          {
+            "value": 162.7862321105112,
+            "digits": 0
+          },
+          {
+            "value": 651.1449284420448,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 4.29,
+        "five": 3.29,
+        "fifteen": 2.33
+      },
+      "load_after": {
+        "one": 3.24,
+        "five": 3.14,
+        "fifteen": 2.32
+      },
+      "seconds": 39.120310223
+    },
+    {
+      "id": "reader",
+      "title": "The reader on 10 s in memory, every chunk read with its CRCs checked and decoded, best of 3.",
+      "columns": [
+        "Codec",
+        "Reader MS/s",
+        "Reader MB/s"
+      ],
+      "rows": [
+        [
+          "`RAW`",
+          {
+            "value": 1714.6665417246313,
+            "digits": 0
+          },
+          {
+            "value": 6858.666166898525,
+            "digits": 0
+          }
+        ],
+        [
+          "`PACKED12_LSB`",
+          {
+            "value": 1139.460658061205,
+            "digits": 0
+          },
+          {
+            "value": 4557.84263224482,
+            "digits": 0
+          }
+        ],
+        [
+          "`DELTA`",
+          {
+            "value": 494.1121570658426,
+            "digits": 0
+          },
+          {
+            "value": 1976.4486282633704,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 3.24,
+        "five": 3.14,
+        "fifteen": 2.32
+      },
+      "load_after": {
+        "one": 3.14,
+        "five": 3.12,
+        "fifteen": 2.32
+      },
+      "seconds": 9.69864223
+    }
+  ]
+}

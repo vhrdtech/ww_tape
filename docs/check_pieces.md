@@ -37,7 +37,7 @@ payload is read and hashed. Unclosed pieces are resumed, which walks each piece 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/archive_parallel.svg"
 <figcaption>Each operation over its set of pieces, one piece at a time and spread over rayon's threads, at the
-median of several runs on warm pages. Drawn by <code>ww_tape_figures</code> from the bench report.</figcaption>
+median of several runs on warm pages. Drawn by <code>ww_tape_figures</code> from each machine's report.</figcaption>
 </figure>
 
 Every timed pass is preceded by reading each piece once, so both strategies run on warm pages. The two strategies run
@@ -49,7 +49,8 @@ several times each, alternating which goes first. The tables give the shortest, 
 
 --8<-- "docs/plots/bench_archive_parallel_resume.txt"
 
-BLAKE3's own multithreaded hashing is a ceiling for hashing one piece, not a stand-in. A piece's content hash chains
+BLAKE3's own multithreaded hashing is a ceiling for hashing one piece, not a stand-in. On AArch64 BLAKE3 runs its
+portable code, without NEON, so every hash there is slower. A piece's content hash chains
 and substitutes chunk payloads. It is not one buffer to hand to `update_rayon`.
 
 --8<-- "docs/plots/bench_archive_parallel_blake3_raw.txt"

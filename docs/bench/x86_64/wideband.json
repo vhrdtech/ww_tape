@@ -1,0 +1,1124 @@
+{
+  "format": 1,
+  "bench": "wideband",
+  "version": "0.16.0 (099be2b0, commit 26 Nov 2026 19:22 UTC)",
+  "commit": "099be2b0",
+  "dirty": false,
+  "build": {
+    "profile": "release",
+    "opt_level": "3",
+    "jobs": 14
+  },
+  "settings": [
+    [
+      "ms",
+      "1000"
+    ],
+    [
+      "replay chunks",
+      "16"
+    ],
+    [
+      "live ms",
+      "60000"
+    ]
+  ],
+  "machine": {
+    "virtual_machine": true,
+    "cpu": "AMD EPYC-Genoa Processor",
+    "cpus": 14,
+    "arch": "x86_64",
+    "extensions": [
+      "sse4.2",
+      "avx2",
+      "avx512bw+vl"
+    ],
+    "memory_bytes": 37816610816
+  },
+  "tables": [
+    {
+      "id": "writer",
+      "title": "1000 ms of 1 GS/s of IQ in channels, a producer thread each, over one or several muxes. The samples come as fast as the threads take them.",
+      "columns": [
+        "Store",
+        "Channels",
+        "Muxes",
+        "Codec",
+        "Wall ms",
+        "MS/s",
+        "Of 1 GS/s",
+        "MB/s written",
+        "Bytes per sample",
+        "CPU ns per sample",
+        "Waits"
+      ],
+      "rows": [
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 1360.339295,
+            "digits": 0
+          },
+          {
+            "value": 735.1107210352253,
+            "digits": 0
+          },
+          {
+            "value": 0.7351107210352252,
+            "digits": 2
+          },
+          {
+            "value": 2245.948100764082,
+            "digits": 0
+          },
+          {
+            "value": 3.055251456,
+            "digits": 2
+          },
+          {
+            "value": 6.14,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 1365.358576,
+            "digits": 0
+          },
+          {
+            "value": 732.4083340287307,
+            "digits": 0
+          },
+          {
+            "value": 0.7324083340287306,
+            "digits": 2
+          },
+          {
+            "value": 2237.646629759771,
+            "digits": 0
+          },
+          {
+            "value": 3.055190016,
+            "digits": 2
+          },
+          {
+            "value": 6.14,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 1336.350629,
+            "digits": 0
+          },
+          {
+            "value": 748.3066032964017,
+            "digits": 0
+          },
+          {
+            "value": 0.7483066032964018,
+            "digits": 2
+          },
+          {
+            "value": 2286.2066030426513,
+            "digits": 0
+          },
+          {
+            "value": 3.055173632,
+            "digits": 2
+          },
+          {
+            "value": 6.08,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 883.5311529999999,
+            "digits": 0
+          },
+          {
+            "value": 1131.8220037907367,
+            "digits": 0
+          },
+          {
+            "value": 1.1318220037907367,
+            "digits": 2
+          },
+          {
+            "value": 4589.986825286284,
+            "digits": 0
+          },
+          {
+            "value": 4.055396352,
+            "digits": 2
+          },
+          {
+            "value": 3.0,
+            "digits": 1
+          },
+          {
+            "value": 3340.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 651.254737,
+            "digits": 0
+          },
+          {
+            "value": 1535.4974684813692,
+            "digits": 0
+          },
+          {
+            "value": 1.5354974684813694,
+            "digits": 2
+          },
+          {
+            "value": 6226.918754834332,
+            "digits": 0
+          },
+          {
+            "value": 4.055310336,
+            "digits": 2
+          },
+          {
+            "value": 3.57,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 718.7752039999999,
+            "digits": 0
+          },
+          {
+            "value": 1391.2555614536755,
+            "digits": 0
+          },
+          {
+            "value": 1.3912555614536755,
+            "digits": 2
+          },
+          {
+            "value": 5641.916072552776,
+            "digits": 0
+          },
+          {
+            "value": 4.055269376,
+            "digits": 2
+          },
+          {
+            "value": 3.96,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 951.948995,
+            "digits": 0
+          },
+          {
+            "value": 1050.4764491084945,
+            "digits": 0
+          },
+          {
+            "value": 1.0504764491084946,
+            "digits": 2
+          },
+          {
+            "value": 3209.5815721723625,
+            "digits": 0
+          },
+          {
+            "value": 3.055357952,
+            "digits": 2
+          },
+          {
+            "value": 7.71,
+            "digits": 1
+          },
+          {
+            "value": 230.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 875.047758,
+            "digits": 0
+          },
+          {
+            "value": 1142.7947684656544,
+            "digits": 0
+          },
+          {
+            "value": 1.1427947684656543,
+            "digits": 2
+          },
+          {
+            "value": 3491.5347420386165,
+            "digits": 0
+          },
+          {
+            "value": 3.055259648,
+            "digits": 2
+          },
+          {
+            "value": 7.49,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 1013.12552,
+            "digits": 0
+          },
+          {
+            "value": 987.0445273158256,
+            "digits": 0
+          },
+          {
+            "value": 0.9870445273158256,
+            "digits": 2
+          },
+          {
+            "value": 3015.6247569402854,
+            "digits": 0
+          },
+          {
+            "value": 3.0552064,
+            "digits": 2
+          },
+          {
+            "value": 8.34,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 873.37807,
+            "digits": 0
+          },
+          {
+            "value": 1144.9795161447094,
+            "digits": 0
+          },
+          {
+            "value": 1.1449795161447094,
+            "digits": 2
+          },
+          {
+            "value": 4643.5474158401985,
+            "digits": 0
+          },
+          {
+            "value": 4.05557248,
+            "digits": 2
+          },
+          {
+            "value": 3.11,
+            "digits": 1
+          },
+          {
+            "value": 3732.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 636.860395,
+            "digits": 0
+          },
+          {
+            "value": 1570.2028385671556,
+            "digits": 0
+          },
+          {
+            "value": 1.5702028385671556,
+            "digits": 2
+          },
+          {
+            "value": 6367.788431874461,
+            "digits": 0
+          },
+          {
+            "value": 4.055392256,
+            "digits": 2
+          },
+          {
+            "value": 4.78,
+            "digits": 1
+          },
+          {
+            "value": 2428.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 8.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 614.949713,
+            "digits": 0
+          },
+          {
+            "value": 1626.14922628641,
+            "digits": 0
+          },
+          {
+            "value": 1.6261492262864101,
+            "digits": 2
+          },
+          {
+            "value": 6594.553086652143,
+            "digits": 0
+          },
+          {
+            "value": 4.055318528,
+            "digits": 2
+          },
+          {
+            "value": 6.21,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 995.287083,
+            "digits": 0
+          },
+          {
+            "value": 1004.735233763704,
+            "digits": 0
+          },
+          {
+            "value": 1.0047352337637039,
+            "digits": 2
+          },
+          {
+            "value": 3070.0974022386667,
+            "digits": 0
+          },
+          {
+            "value": 3.055628288,
+            "digits": 2
+          },
+          {
+            "value": 8.34,
+            "digits": 1
+          },
+          {
+            "value": 3326.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 958.760716,
+            "digits": 0
+          },
+          {
+            "value": 1043.0131140250014,
+            "digits": 0
+          },
+          {
+            "value": 1.0430131140250014,
+            "digits": 2
+          },
+          {
+            "value": 3186.812589430291,
+            "digits": 0
+          },
+          {
+            "value": 3.05539072,
+            "digits": 2
+          },
+          {
+            "value": 9.55,
+            "digits": 1
+          },
+          {
+            "value": 425.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 938.287286,
+            "digits": 0
+          },
+          {
+            "value": 1065.7716617509407,
+            "digits": 0
+          },
+          {
+            "value": 1.0657716617509407,
+            "digits": 2
+          },
+          {
+            "value": 3256.217882931007,
+            "digits": 0
+          },
+          {
+            "value": 3.05526784,
+            "digits": 2
+          },
+          {
+            "value": 10.11,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 1.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 929.363341,
+            "digits": 0
+          },
+          {
+            "value": 1076.0054285377714,
+            "digits": 0
+          },
+          {
+            "value": 1.0760054285377714,
+            "digits": 2
+          },
+          {
+            "value": 4364.197033676628,
+            "digits": 0
+          },
+          {
+            "value": 4.055924736,
+            "digits": 2
+          },
+          {
+            "value": 3.48,
+            "digits": 1
+          },
+          {
+            "value": 3747.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 685.63279,
+            "digits": 0
+          },
+          {
+            "value": 1458.5066738129603,
+            "digits": 0
+          },
+          {
+            "value": 1.4585066738129604,
+            "digits": 2
+          },
+          {
+            "value": 5915.097450342187,
+            "digits": 0
+          },
+          {
+            "value": 4.055584768,
+            "digits": 2
+          },
+          {
+            "value": 5.02,
+            "digits": 1
+          },
+          {
+            "value": 3302.0,
+            "digits": 0
+          }
+        ],
+        [
+          "no bytes kept",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`RAW`",
+          {
+            "value": 746.957926,
+            "digits": 0
+          },
+          {
+            "value": 1338.7634901406748,
+            "digits": 0
+          },
+          {
+            "value": 1.3387634901406749,
+            "digits": 2
+          },
+          {
+            "value": 5429.24399198356,
+            "digits": 0
+          },
+          {
+            "value": 4.055416832,
+            "digits": 2
+          },
+          {
+            "value": 7.12,
+            "digits": 1
+          },
+          {
+            "value": 994.0,
+            "digits": 0
+          }
+        ],
+        [
+          "piece files",
+          {
+            "value": 16.0,
+            "digits": 0
+          },
+          {
+            "value": 4.0,
+            "digits": 0
+          },
+          "`PACKED12_LSB`",
+          {
+            "value": 19585.784597,
+            "digits": 0
+          },
+          {
+            "value": 51.05743888111443,
+            "digits": 0
+          },
+          {
+            "value": 0.05105743888111443,
+            "digits": 2
+          },
+          {
+            "value": 155.99415100623452,
+            "digits": 0
+          },
+          {
+            "value": 3.05526784,
+            "digits": 2
+          },
+          {
+            "value": 13.85,
+            "digits": 1
+          },
+          {
+            "value": 370.0,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 8.45,
+        "five": 6.01,
+        "fifteen": 5.11
+      },
+      "load_after": {
+        "one": 6.44,
+        "five": 5.88,
+        "fifteen": 5.12
+      },
+      "seconds": 44.041479771
+    },
+    {
+      "id": "overview",
+      "title": "Channel 0's overview from its chain of piece files: every piece opened and one level of summary nodes read, 1000 ms of 62 MS/s.",
+      "columns": [
+        "Level",
+        "Samples a node",
+        "Nodes",
+        "ms",
+        "Bytes read",
+        "Reads",
+        "Chain bytes"
+      ],
+      "rows": [
+        [
+          {
+            "value": 2.0,
+            "digits": 0
+          },
+          {
+            "value": 262144.0,
+            "digits": 0
+          },
+          {
+            "value": 239.0,
+            "digits": 0
+          },
+          {
+            "value": 1.2881310000000001,
+            "digits": 1
+          },
+          {
+            "value": 306232.0,
+            "digits": 0
+          },
+          {
+            "value": 18.0,
+            "digits": 0
+          },
+          {
+            "value": 763817984.0,
+            "digits": 0
+          }
+        ],
+        [
+          {
+            "value": 3.0,
+            "digits": 0
+          },
+          {
+            "value": 4194304.0,
+            "digits": 0
+          },
+          {
+            "value": 15.0,
+            "digits": 0
+          },
+          {
+            "value": 0.157013,
+            "digits": 1
+          },
+          {
+            "value": 296558.0,
+            "digits": 0
+          },
+          {
+            "value": 11.0,
+            "digits": 0
+          },
+          {
+            "value": 763817984.0,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 6.44,
+        "five": 5.88,
+        "fifteen": 5.12
+      },
+      "load_after": {
+        "one": 6.44,
+        "five": 5.88,
+        "fifteen": 5.12
+      },
+      "seconds": 0.001456134
+    },
+    {
+      "id": "window",
+      "title": "250 MS/s of IQ in 2 channels, `PACKED12_LSB`, into a window in memory, pieces of 64 MiB; the triage keeps the piece before and after each burst. The samples come as fast as the threads take them; a window takes half the machine's memory.",
+      "columns": [
+        "Kept to",
+        "Source",
+        "Signal ms",
+        "Capture ms",
+        "Of the pace",
+        "Wall ms",
+        "Pieces",
+        "Overrun",
+        "Held max MB",
+        "Tape MB per s",
+        "Window s"
+      ],
+      "rows": [
+        [
+          "memory",
+          "replayed",
+          {
+            "value": 1000.0,
+            "digits": 0
+          },
+          {
+            "value": 528.0889960000001,
+            "digits": 0
+          },
+          {
+            "value": 1.8936202185133204,
+            "digits": 2
+          },
+          {
+            "value": 529.249965,
+            "digits": 0
+          },
+          {
+            "value": 12.0,
+            "digits": 0
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          },
+          {
+            "value": 135.365094,
+            "digits": 0
+          },
+          {
+            "value": 763.867136,
+            "digits": 0
+          },
+          {
+            "value": 24.753395606222284,
+            "digits": 1
+          }
+        ],
+        [
+          "piece files",
+          "live",
+          {
+            "value": 60000.0,
+            "digits": 0
+          },
+          {
+            "value": 84004.435736,
+            "digits": 0
+          },
+          {
+            "value": 0.7142479974338672,
+            "digits": 2
+          },
+          {
+            "value": 84005.40472199999,
+            "digits": 0
+          },
+          {
+            "value": 682.0,
+            "digits": 0
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          },
+          {
+            "value": 1273.414166,
+            "digits": 0
+          },
+          {
+            "value": 763.8631765333333,
+            "digits": 0
+          },
+          {
+            "value": 24.75352391486158,
+            "digits": 1
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 6.44,
+        "five": 5.88,
+        "fifteen": 5.12
+      },
+      "load_after": {
+        "one": 4.39,
+        "five": 5.34,
+        "fifteen": 4.99
+      },
+      "seconds": 84.879708659
+    },
+    {
+      "id": "triage",
+      "title": "250 MS/s of IQ in 2 channels, `PACKED12_LSB`, into a window in memory, pieces of 64 MiB; the triage keeps the piece before and after each burst. The analyser reads the level-0 summary nodes of each piece on one thread.",
+      "columns": [
+        "Kept to",
+        "Source",
+        "Signal ms",
+        "Triage MB/s",
+        "Of the pace",
+        "Kept pieces",
+        "Kept %",
+        "Results KB",
+        "To disk MB per s",
+        "Copy MB/s"
+      ],
+      "rows": [
+        [
+          "memory",
+          "replayed",
+          {
+            "value": 1000.0,
+            "digits": 0
+          },
+          {
+            "value": 31787.088668445278,
+            "digits": 0
+          },
+          {
+            "value": 41.613373805945855,
+            "digits": 1
+          },
+          {
+            "value": 0.0,
+            "digits": 0
+          },
+          {
+            "value": 0.0,
+            "digits": 1
+          },
+          {
+            "value": 4.096,
+            "digits": 0
+          },
+          {
+            "value": 0.004096,
+            "digits": 1
+          },
+          "none kept"
+        ],
+        [
+          "piece files",
+          "live",
+          {
+            "value": 60000.0,
+            "digits": 0
+          },
+          {
+            "value": 31015.308367941972,
+            "digits": 0
+          },
+          {
+            "value": 40.603224923997274,
+            "digits": 1
+          },
+          {
+            "value": 20.0,
+            "digits": 0
+          },
+          {
+            "value": 2.9360014056157784,
+            "digits": 1
+          },
+          {
+            "value": 8.192,
+            "digits": 0
+          },
+          {
+            "value": 22.427170133333334,
+            "digits": 1
+          },
+          {
+            "value": 244.6887173702667,
+            "digits": 0
+          }
+        ]
+      ],
+      "load_before": {
+        "one": 6.44,
+        "five": 5.88,
+        "fifteen": 5.12
+      },
+      "load_after": {
+        "one": 4.39,
+        "five": 5.34,
+        "fifteen": 4.99
+      },
+      "seconds": 84.879735179
+    }
+  ]
+}

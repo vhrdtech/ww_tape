@@ -58,7 +58,15 @@ fn starts_writes_a_report_that_reads_back() {
     assert_eq!(r.bench, "starts");
     assert_eq!(r.setting("items"), Some("4096"));
     assert_eq!(r.build.jobs, Some(3));
-    assert!(!r.machine.host.is_empty(), "the host is named");
+    assert!(
+        !r.machine.arch.is_empty(),
+        "the machine is named by its hardware"
+    );
+    let text = std::fs::read_to_string(&json).unwrap();
+    assert!(
+        !text.contains("\"host\""),
+        "a report the book commits names no host: {text}"
+    );
     let t = r.get("starts").unwrap();
     assert_eq!(t.rows.len(), 4);
     assert!(

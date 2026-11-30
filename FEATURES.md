@@ -559,7 +559,7 @@ Crates, checks, fuzzing and benches.
 
 - ✅ **REPO-85 Benches that rerun the book's numbers**
 
-  Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and records the machine and its load with each table. `just bench-book` reruns every number of "Sizes and speeds" into `docs/bench/`. `ww_tape_figures` draws the page's charts and tables from those reports, and a test keeps them current.
+  Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and records the machine and its load with each table. `just bench-book` reruns every number of "Sizes and speeds" into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64`. `ww_tape_figures` draws each chart and table with every machine, named by its hardware, and a test keeps them and the numbers of the prose current.
 
   Read more: [Sizes and speeds](docs/sizes.md).
 
