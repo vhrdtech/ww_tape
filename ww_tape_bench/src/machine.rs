@@ -13,7 +13,6 @@ pub fn load() -> Option<Load> {
 pub fn machine() -> Machine {
     let cpuinfo = std::fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     Machine {
-        host: host().unwrap_or_else(|| "unknown host".to_owned()),
         virtual_machine: cpuinfo
             .lines()
             .any(|l| l.starts_with("flags") && l.split_whitespace().any(|f| f == "hypervisor")),
@@ -68,13 +67,6 @@ pub fn build() -> Build {
             .ok()
             .and_then(|j| j.parse().ok()),
     }
-}
-
-/// The host name, from the kernel.
-fn host() -> Option<String> {
-    let h = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-    let h = h.trim();
-    (!h.is_empty()).then(|| h.to_owned())
 }
 
 /// The model name of the first CPU in `/proc/cpuinfo`'s text.

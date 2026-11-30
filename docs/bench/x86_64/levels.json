@@ -20,7 +20,6 @@
     ]
   ],
   "machine": {
-    "host": "build-1",
     "virtual_machine": true,
     "cpu": "AMD EPYC-Genoa Processor",
     "cpus": 14,

@@ -24,7 +24,6 @@
     ]
   ],
   "machine": {
-    "host": "omarchy-m1",
     "virtual_machine": false,
     "cpu": "unknown CPU",
     "cpus": 10,

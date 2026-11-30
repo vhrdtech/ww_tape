@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- Bench reports carry no host name: `Machine::host` is gone; a report names the hardware only (REPO-85).
+
 ## [0.16.2] - 2026-11-30
 
 ### Fixes

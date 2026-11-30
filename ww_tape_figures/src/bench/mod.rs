@@ -139,7 +139,7 @@ fn note(report: &Report, t: &Table) -> String {
     format!(
         "just bench-{} on {}, load average {}.",
         report.bench.replace('_', "-"),
-        report.machine.host,
+        report.machine.arch,
         t.load()
     )
 }
@@ -340,7 +340,7 @@ fn drive_sizes(r: &Reports) -> anyhow::Result<String> {
         }],
         note: format!(
             "just bench-drive on {}: sizes don't change with the load.",
-            r.drive.machine.host
+            r.drive.machine.arch
         ),
     }
     .svg())
@@ -437,7 +437,7 @@ fn markdown(report: &Report, id: &str) -> anyhow::Result<String> {
         out,
         "\n`just bench-{}` on {}, load average {}.\n",
         report.bench.replace('_', "-"),
-        report.machine.host,
+        report.machine.arch,
         t.load()
     )?;
     Ok(out)
@@ -494,7 +494,7 @@ fn machine_of(all: &[&Report]) -> anyhow::Result<String> {
     Ok(format!(
         "{benches} on {}, a {} with {} logical CPUs ({}, {}){memory}. {each} was a {} build at opt-level {} of \
          commit `{}`, built with {jobs}. The load average ran from {lo:.2} to {hi:.2} across the tables.\n",
-        m.host,
+        m.arch,
         if m.virtual_machine {
             "virtual machine"
         } else {
