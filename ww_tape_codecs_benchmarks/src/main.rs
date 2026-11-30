@@ -44,7 +44,7 @@ struct Shape {
     after_long_help = "Examples:
   just bench-sample-codecs
   just bench-sample-codecs --chunk 1024
-  sample_codecs --speech speech.ogg --json docs/bench/sample_codecs.json"
+  sample_codecs --speech speech.ogg --json docs/bench/x86_64/sample_codecs.json"
 )]
 struct Args {
     #[command(flatten)]

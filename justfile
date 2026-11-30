@@ -177,35 +177,36 @@ bench-archive-parallel *args:
 
 # Every bench the book draws from ("Sizes and speeds", "The definitions a new piece carries", "Writing from many
 # threads", "When bytes go bad", "Checking many pieces at once", "Keeping what matters of a 10 Gbps link", "Keeping the bursts of a fast band"), at
-# release, into docs/bench/*.json; then the charts and tables drawn from them (`just book-figures`). `just jobs=N
-# bench-book` caps the build's jobs. Each bench runs on one core, except rf_chain (8 workers and a writer thread),
-# handles (up to 16 producer threads and a writing thread), ethernet (up to 16 producer threads and two muxes) and
+# release, into `dir`: the running machine's directory, docs/bench/x86_64 or docs/bench/aarch64 by its architecture
+# (`just bench-book docs/bench/NAME` names another). The book draws its charts and tables from every directory of
+# docs/bench, a machine each (`just book-figures`). `just jobs=N bench-book` caps the build's jobs. Each bench runs on
+# one core, except rf_chain (8 workers and a writer thread), handles (up to 16 producer threads and a writing thread), ethernet (up to 16 producer threads and two muxes) and
 # wideband (up to 16 channel threads and 4 muxes). ethernet writes about 5 GB into target/bench-ethernet and wideband
 # about 3 GB into target/bench-wideband; each removes its chains. archive_parallel writes about 21 GB into
 # target/bench-archive-parallel and removes it; it wants a quiet machine.
 # rf_chain needs `rf_gib` GiB free on the disk of `rf_dir` (100 GiB by default), and removes its chain after the read:
 # `just rf_dir=/data/rf bench-book` puts it elsewhere.
 # A report names the commit it ran, so the tree must be clean, and every bench is built before the first report is written
-bench-book:
+bench-book dir=("docs/bench/" + arch()):
     test -z "$(git status --porcelain)" || (echo "bench-book: commit or drop the changes first, a report names its commit" && exit 1)
     cargo build -q --release -p ww_tape_benchmarks -p ww_tape_codecs_benchmarks
-    mkdir -p docs/bench
-    just bench-sample-codecs --json docs/bench/sample_codecs.json
-    just bench-event-times --json docs/bench/event_times.json
-    just bench-summaries --json docs/bench/summaries.json
-    just bench-chunks --json docs/bench/chunks.json
-    just bench-tracks --json docs/bench/tracks.json
-    just bench-drive --json docs/bench/drive.json
-    just bench-carried --json docs/bench/carried.json
-    just bench-memory --json docs/bench/memory.json
-    just bench-rf-core --json docs/bench/rf_core.json
-    just bench-rf-chain --dir {{ rf_dir }} --gib {{ rf_gib }} --remove --json docs/bench/rf_chain.json
-    just bench-handles --json docs/bench/handles.json
-    just bench-read-check --json docs/bench/read_check.json
-    just bench-levels --json docs/bench/levels.json
-    just bench-ethernet --dir target/bench-ethernet --json docs/bench/ethernet.json
-    just bench-wideband --dir target/bench-wideband --json docs/bench/wideband.json
-    just bench-archive-parallel --json docs/bench/archive_parallel.json
+    mkdir -p {{ dir }}
+    just bench-sample-codecs --json {{ dir }}/sample_codecs.json
+    just bench-event-times --json {{ dir }}/event_times.json
+    just bench-summaries --json {{ dir }}/summaries.json
+    just bench-chunks --json {{ dir }}/chunks.json
+    just bench-tracks --json {{ dir }}/tracks.json
+    just bench-drive --json {{ dir }}/drive.json
+    just bench-carried --json {{ dir }}/carried.json
+    just bench-memory --json {{ dir }}/memory.json
+    just bench-rf-core --json {{ dir }}/rf_core.json
+    just bench-rf-chain --dir {{ rf_dir }} --gib {{ rf_gib }} --remove --json {{ dir }}/rf_chain.json
+    just bench-handles --json {{ dir }}/handles.json
+    just bench-read-check --json {{ dir }}/read_check.json
+    just bench-levels --json {{ dir }}/levels.json
+    just bench-ethernet --dir target/bench-ethernet --json {{ dir }}/ethernet.json
+    just bench-wideband --dir target/bench-wideband --json {{ dir }}/wideband.json
+    just bench-archive-parallel --json {{ dir }}/archive_parallel.json
 
 # Build the book (docs/, zensical.toml) into site/ with Zensical
 [group('book')]
