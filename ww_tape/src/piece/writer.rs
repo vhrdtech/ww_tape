@@ -1125,7 +1125,16 @@ fn walk_each<T: PieceStore>(store: &mut T) -> Result<Walk<T::Key>, WriteError<T:
             },
         };
         match (cut, seen) {
-            (Some(CutPiece { piece, last, .. }), _) => {
+            (
+                Some(CutPiece {
+                    piece, mut last, ..
+                }),
+                _,
+            ) => {
+                // keys after a piece missing before this one can't go on from those before the gap
+                if walk.gaps.last().is_none_or(|g| g.1 != walk.seq) {
+                    keys_over(&walk.closed, &mut last);
+                }
                 walk.closed.push((ChainPiece { tape: key, piece }, last));
                 walk.seq = walk.seq.checked_add(1).ok_or_else(too_many)?;
             }
@@ -1234,7 +1243,8 @@ fn closed_in<S: TapeSink, K: Clone>(
     let mut numbers = ChainNumbers::default();
     let mut closed = Vec::new();
     for i in 0..done {
-        let (piece, last) = read_closed_at(&reader, i)?;
+        let (piece, mut last) = read_closed_at(&reader, i)?;
+        keys_over(&closed, &mut last);
         numbers.take(&reader, i)?;
         let tape = key.clone();
         closed.push((ChainPiece { tape, piece }, last));
@@ -1244,6 +1254,15 @@ fn closed_in<S: TapeSink, K: Clone>(
         numbers.take(&reader, done)?;
     }
     Ok((closed, numbers))
+}
+
+/// The keys `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't carry the keys
+/// in force at its start, its carry torn by a crash or its keys doubted at its cut, goes on from those before it
+/// ([Kept::keys_after]).
+fn keys_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
+    if let Some((_, before)) = closed.last() {
+        last.kept.keys_after(before.kept.keys_only());
+    }
 }
 
 /// A closed piece of a chain, and what the piece after it starts from.

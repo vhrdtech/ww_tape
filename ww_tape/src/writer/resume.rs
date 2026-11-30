@@ -90,8 +90,12 @@ const JUNK_READ_MAX: usize = 1 << 20;
 /// Take into `kept` the live keys of each keyed state track of piece `i` of `reader` in force at `before`: the
 /// tracks with keyed records in the piece and those whose head row `rows` marks [TrackStart::keys_carried]. A
 /// track's keys are complete when every record read and the piece carries the keys in force at its start
-/// ([KeysAt::is_whole](crate::reader::KeysAt::is_whole)); else they are doubted, since they hold no deletions. `idents` gives the track each number stands for; a track
-/// it doesn't name is passed over. The keys count under `bytes_max`, the plain items of `kept` forgotten first.
+/// ([KeysAt::is_whole](crate::reader::KeysAt::is_whole)). When every record read but the piece doesn't carry them
+/// ([KeysAt::not_carried](crate::reader::KeysAt::not_carried)), they are the records the piece wrote after its carry,
+/// deletions too, incomplete: the keys of the piece before go under them ([super::kept::Kept::keys_after]). Else they
+/// are doubted. `idents` gives the
+/// track each number stands for; a track it doesn't name is passed over. The keys count under `bytes_max`, the plain
+/// items of `kept` forgotten first.
 pub(crate) fn read_keys<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
@@ -111,14 +115,23 @@ pub(crate) fn read_keys<B: ByteSource>(
         let Some(ident) = idents.get(&n).copied() else {
             continue;
         };
-        let keys = reader.keys_at(i, n, b"", before)?;
+        let (keys, deleted) = reader.keys_with_deletions(i, n, b"", before)?;
+        let read = keys.lost.is_empty() && keys.uncovered.is_empty() && !keys.spent;
+        let whole = read && !keys.not_carried;
         let mut items: Vec<_> = keys.items.values().collect();
+        if read && !whole {
+            // the piece's own records over the keys of the pieces before, its deletions too; a record its carry
+            // holds may be stale
+            items.extend(&deleted);
+            let carry_end = reader.carry_end(i, u64::MAX)?;
+            items.retain(|s| s.offset >= carry_end);
+        }
         items.sort_by_key(|s| s.offset);
         for s in items {
-            kept.key_placed(n, ident, s.at, &s.item, true, bytes_max);
+            kept.key_placed(n, ident, s.at, &s.item, whole, bytes_max);
         }
-        if keys.is_whole() {
-            kept.keys_known(n, ident, true);
+        if read {
+            kept.keys_known(n, ident, whole);
         } else {
             // the live keys alone: the piece's deletions of older keys aren't among them, so older keys never make
             // these complete

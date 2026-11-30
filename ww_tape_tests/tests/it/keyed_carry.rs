@@ -59,7 +59,7 @@ pub(crate) fn value(n: u32, round: u32) -> Vec<u8> {
 }
 
 /// Put `key` = `value` (a deletion for None) at `ticks` into the chain and the model.
-fn apply(
+pub(crate) fn apply(
     chain: &mut PieceChain<MemPieces>,
     model: &mut Model,
     ticks: i64,
@@ -100,7 +100,7 @@ fn keyed_row(bytes: &[u8]) -> Option<TrackStart> {
 }
 
 /// 300 keys of 40 bytes, a third of them changed and a tenth deleted: more keys than one carried block holds.
-fn fill(chain: &mut PieceChain<MemPieces>, model: &mut Model) {
+pub(crate) fn fill(chain: &mut PieceChain<MemPieces>, model: &mut Model) {
     for n in 0..300 {
         apply(chain, model, i64::from(n), &key(n), Some(&value(n, 0)));
     }
@@ -508,8 +508,9 @@ fn junk_in_a_resumed_piece_leaves_its_keys_unknown() {
 
 /// A piece resumed past junk, so its cut leaves the next piece's row unmarked; that piece deletes a live key and
 /// closes; a chain resume writes on it, reading its keys through its index over the whole keys of the piece before.
-/// The deleted key doesn't come back: the keys read from an index that aren't whole stay doubted and take no older
-/// keys, so the next cut doesn't carry it nor mark the keys carried, and a reader names them not whole.
+/// The deleted key doesn't come back: the records the piece wrote after its carry, its deletion too, go over the
+/// keys of the piece before, which read whole, and the records of its carry, which may be stale, don't. The next cut
+/// carries every live key, whole.
 #[test]
 fn a_key_deleted_after_a_doubted_cut_stays_deleted() {
     let defs = defs();
@@ -539,7 +540,12 @@ fn a_key_deleted_after_a_doubted_cut_stays_deleted() {
         !keys.contains_key(&key(2)),
         "the deleted key came back into the carry"
     );
-    assert!(!whole);
+    let (mut model, before_whole) = keys_of(&piece_bytes(&mem, 1), 0);
+    assert!(before_whole, "the piece before reads whole by its index");
+    model.remove(&key(2));
+    model.insert(b"/z".to_vec(), b"again".to_vec());
+    assert!(whole);
+    assert_eq!(keys, model);
     // a lookup of the deleted key finds none, or says it may lie in the pieces before
     let r = TapeReader::open(&last[..]).unwrap();
     let k = r.key_at(0, KEYED, &key(2), u64::MAX).unwrap();

@@ -886,6 +886,18 @@ fn reclose_seeds() -> Vec<Seed> {
 /// Inputs of the file readers (`tape-reader`, `tape-index`): a file of several pieces whole, its last piece torn
 /// halfway, its last piece with a flipped byte in its head and one in its middle, and the file without its second
 /// piece, its last piece naming that one removed.
+/// A crash in a cut's carry of a keyed track, after the piece head: the place as a `tape-keyed` input, the tape cut
+/// there as a `tape-reader` input.
+fn torn_carry_seeds() -> Vec<Seed> {
+    let mut out = vec![];
+    for (what, input, tape) in crate::targets::torn_carry_inputs() {
+        let name = format!("fix-09c75e2d47ad-{what}");
+        out.push(seed("tape-keyed", name.clone(), input));
+        out.push(seed("tape-reader", name, tape));
+    }
+    out
+}
+
 fn chain_seeds() -> Vec<Seed> {
     let (whole, last) = crate::targets::chain_template(
         crate::targets::ChainTemplateMode {
@@ -1026,6 +1038,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(stores_seeds());
     out.extend(seal_seeds());
     out.extend(chain_seeds());
+    out.extend(torn_carry_seeds());
     out.extend(golden_blocks("tape-chunk", "v1-chunks", GOLDEN_CHUNKS));
     out.extend(golden_blocks("tape-index", "v1-index", GOLDEN_INDEX));
     out.push(seed(

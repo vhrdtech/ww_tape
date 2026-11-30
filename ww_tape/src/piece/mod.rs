@@ -688,7 +688,9 @@ pub struct TrackStart {
     pub not_carried: bool,
     /// The piece carries every key of this keyed state track live at its start, right after its definition: a
     /// reader of the piece alone finds each of them. Without it, in a piece after another, a key's record in force
-    /// may lie only in the pieces before ([KeysAt::not_carried](crate::reader::KeysAt::not_carried)).
+    /// may lie only in the pieces before ([KeysAt::not_carried](crate::reader::KeysAt::not_carried)). A reader takes
+    /// the mark only when the piece's carry holds the track's definition: a crash may tear the carry, or come before
+    /// it, after the head is written.
     pub keys_carried: bool,
 }
 

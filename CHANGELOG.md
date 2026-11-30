@@ -6,6 +6,11 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- A keyed carry a crash tore or never wrote reads as not whole, not as missing keys (TRACK-8).
+- A resume after a torn carry carries the keys again; `DefinitionsAt::not_carried` names its tracks (TRACK-8).
+
 ## [0.16.2] - 2026-11-30
 
 ### Fixes

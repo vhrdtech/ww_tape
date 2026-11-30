@@ -210,8 +210,9 @@ pub struct KeysAt {
     pub uncovered: Vec<Range<u64>>,
     /// The lookup's budget ran out: the keys not yet read are not among the items.
     pub spent: bool,
-    /// The piece doesn't carry the keys in force at its start ([TrackStart::keys_carried]): a key whose records lie
-    /// only in the pieces before is not among the items.
+    /// The piece doesn't carry the keys in force at its start: its head's row of the track isn't marked
+    /// [TrackStart::keys_carried], or the carry the mark promises didn't arrive (a crash tore it or came before it). A
+    /// key whose records lie only in the pieces before is not among the items.
     pub not_carried: bool,
 }
 
@@ -271,9 +272,11 @@ pub struct DefinitionsAt {
     pub uncovered: Vec<Range<u64>>,
     /// The lookup's budget ([OpenOptions::state_read_max](super::OpenOptions::state_read_max)) ran out: the slots not yet looked up are not among the items.
     pub spent: bool,
-    /// The piece head's rows marked [TrackStart::not_carried] whose track has no definition among the items, under
-    /// its number with its id and owner: the cut that started the piece had no room for it, so without the pieces
-    /// before, the track is not defined. A marked row whose definition is among the items is not named.
+    /// The piece head's rows whose track has no definition among the items, under its number with its id and owner,
+    /// that the piece doesn't carry: marked [TrackStart::not_carried], the cut that started the piece had no room for
+    /// it; unmarked, in a piece after another, its carry holds no definition of the track (a crash tore the carry or
+    /// came before it). Without the pieces before, the track is not defined. A row whose definition is among the items
+    /// is not named.
     pub not_carried: Vec<TrackStart>,
 }
 
@@ -609,13 +612,21 @@ impl<S: ByteSource> TapeReader<S> {
         }
         let piece = self.piece(i)?;
         out.uncovered = uncovered(piece, 0..offset);
-        out.not_carried = piece
-            .head
-            .iter()
-            .flat_map(|(_, rows)| rows)
-            .filter(|r| r.not_carried && !defines(&out.items, r))
-            .copied()
-            .collect();
+        let (after_another, rows) = piece.head.as_ref().map_or((false, &[][..]), |(h, rows)| {
+            (h.prev.is_some(), rows.as_slice())
+        });
+        for r in rows {
+            if defines(&out.items, r) {
+                continue;
+            }
+            let slot = Slot::Track {
+                number: r.track_number,
+            };
+            // an unmarked row's definition the carry was to hold: missing when a crash tore the carry
+            if r.not_carried || (after_another && of(&slot) && !self.carry_defines(i, &ix, slot)?) {
+                out.not_carried.push(*r);
+            }
+        }
         Ok(out)
     }
 
@@ -771,6 +782,18 @@ impl<S: ByteSource> TapeReader<S> {
     /// read. Keys whose newest record read is a deletion are left out: the record decides, not the index's
     /// deletion mark. Of two keys of one [KeyId], only the one written last is listed ([state](crate::state)).
     pub fn keys_at(&self, i: usize, track: TrackNum, prefix: &[u8], offset: u64) -> R<KeysAt, S> {
+        Ok(self.keys_with_deletions(i, track, prefix, offset)?.0)
+    }
+
+    /// [Self::keys_at], and the records of the keys whose newest record read is a deletion: what a resume takes
+    /// over the keys of the pieces before.
+    pub(crate) fn keys_with_deletions(
+        &self,
+        i: usize,
+        track: TrackNum,
+        prefix: &[u8],
+        offset: u64,
+    ) -> R<(KeysAt, Vec<StateItem>), S> {
         let ix = self.state_index(i)?;
         // the index's deletion mark is not taken: the record read decides whether the key lives
         let slots: Vec<Slot> = ix
@@ -788,15 +811,19 @@ impl<S: ByteSource> TapeReader<S> {
             left: self.state_read_max,
         };
         let mut out = KeysAt::default();
+        let mut deleted = Vec::new();
         'slots: for slot in slots {
             for (e, s) in ix.of_slot(slot, offset).rev() {
                 match self.take(i, &ix, e, s, &mut reads)? {
                     Taken::Item(item) => {
                         if let Some(k) = item.keyed()
-                            && k.value.is_some()
                             && k.key.starts_with(prefix)
                         {
-                            out.items.insert(k.key.to_vec(), item);
+                            if k.value.is_some() {
+                                out.items.insert(k.key.to_vec(), item);
+                            } else {
+                                deleted.push(item);
+                            }
                         }
                         break;
                     }
@@ -813,7 +840,7 @@ impl<S: ByteSource> TapeReader<S> {
         }
         out.uncovered = uncovered(self.piece(i)?, 0..offset);
         out.not_carried = self.keys_not_carried(i, track)?;
-        Ok(out)
+        Ok((out, deleted))
     }
 
     /// Whether the key lookup `found` in piece `i` may miss a newer record in the pieces before: the piece doesn't
@@ -833,26 +860,33 @@ impl<S: ByteSource> TapeReader<S> {
     /// next ([FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT)), the carry a cut puts before the first call's own block. A block
     /// on the way that doesn't read counts the record as carried. The walk reads the blocks before `offset` alone.
     fn in_carry(&self, i: usize, offset: u64) -> R<bool, S> {
+        Ok(offset < self.carry_end(i, offset)?)
+    }
+
+    /// Where the carry of piece `i` ([Self::in_carry]) ends, as an offset in the piece: its first block past the head
+    /// not marked [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT), or the piece's end; 0 when the piece doesn't start with its
+    /// head, `u64::MAX` past a block on the way that doesn't read. The walk stops past `limit`.
+    pub(crate) fn carry_end(&self, i: usize, limit: u64) -> R<u64, S> {
         let p = self.piece(i)?;
-        let target = p.start.saturating_add(offset);
+        let target = p.start.saturating_add(limit);
         let mut at = p.start;
         let mut head = true;
-        while at <= target {
+        while at <= target && at < p.end {
             let Ok((b, end)) = self.good_block(at, p.end)? else {
-                return Ok(true);
+                return Ok(u64::MAX);
             };
             let b = b.block();
             if head {
                 if b.kind != crate::BlockKind::PieceHead {
-                    return Ok(false);
+                    return Ok(0);
                 }
                 head = false;
             } else if b.flags & crate::FLAG_WITH_NEXT == 0 {
-                return Ok(false);
+                break;
             }
             at = end;
         }
-        Ok(true)
+        Ok(at.saturating_sub(p.start))
     }
 
     /// Whether piece `i` may lack the keys of keyed state track `track` in force at its start: its head doesn't read,
@@ -870,10 +904,25 @@ impl<S: ByteSource> TapeReader<S> {
         if head.prev.is_none() {
             return Ok(false);
         }
-        Ok(rows
-            .iter()
-            .find(|r| r.track_number == track)
-            .map_or(head.unlisted_keys_unknown, |r| !r.keys_carried))
+        let Some(row) = rows.iter().find(|r| r.track_number == track) else {
+            return Ok(head.unlisted_keys_unknown);
+        };
+        if !row.keys_carried {
+            return Ok(true);
+        }
+        // the mark holds only with the carry it promises: torn by a crash, or never written, the keys aren't there
+        let ix = self.state_index(i)?;
+        Ok(!self.carry_defines(i, &ix, Slot::Track { number: track })?)
+    }
+
+    /// Whether the carry of piece `i` ([Self::in_carry]) holds a record of definition slot `slot`: the oldest
+    /// record of the slot in the piece's index lies in it. A cut writes a definition of each track its head carries
+    /// there; a carry a crash tore, or one never written, holds none, and a scan lists no block of a torn run.
+    fn carry_defines(&self, i: usize, ix: &StateIndex, slot: Slot) -> R<bool, S> {
+        match ix.of_slot(slot, u64::MAX).next() {
+            Some((e, _)) => self.in_carry(i, e.offset),
+            None => Ok(false),
+        }
     }
 
     /// The first of `candidates` (newest first) whose record reads and is the one its entry names.

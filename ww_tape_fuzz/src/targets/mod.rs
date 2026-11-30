@@ -30,6 +30,7 @@ pub use hostile::{
     times_hostile,
 };
 pub use index::index;
+pub(crate) use keyed::torn_carry_inputs;
 pub use keyed::{keyed, keyed_hostile};
 pub use payloads::payloads;
 pub use reader::reader;

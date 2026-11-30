@@ -465,17 +465,23 @@ pub fn reader_hostile(data: &[u8]) {
     reader(&f);
 }
 
-/// The tracks `defs` (of piece `i` of `r`) names as not carried are head rows marked so, each once: the reader never
-/// names a track the head doesn't mark. Which marked rows it names, the writer's tests check against the writer.
+/// The tracks `defs` (of piece `i` of `r`) names as not carried are head rows, each once: marked so, or, in a piece
+/// after another, unmarked rows whose definition the carry doesn't hold. The reader never names a track the head
+/// doesn't list. Which rows it names, the writer's tests check against the writer.
 fn named_within_marked(r: &TapeReader<&[u8]>, i: usize, defs: &ww_tape::reader::DefinitionsAt) {
-    let marked: Vec<_> = r
+    let (after_another, rows) = r
         .pieces()
         .get(i)
         .and_then(|p| p.head.as_ref())
-        .map(|(_, rows)| rows.iter().filter(|t| t.not_carried).copied().collect())
-        .unwrap_or_default();
+        .map_or((false, &[][..]), |(h, rows)| {
+            (h.prev.is_some(), rows.as_slice())
+        });
     for (k, t) in defs.not_carried.iter().enumerate() {
-        assert!(marked.contains(t), "a named track is a marked head row");
+        assert!(rows.contains(t), "a named track is a head row");
+        assert!(
+            t.not_carried || after_another,
+            "an unmarked row is named only in a piece after another"
+        );
         assert!(!defs.not_carried[..k].contains(t), "a track is named once");
     }
 }

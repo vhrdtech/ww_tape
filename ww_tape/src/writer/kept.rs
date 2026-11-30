@@ -414,6 +414,16 @@ impl Kept {
         self.sum_keyed();
     }
 
+    /// A copy of the keys of every keyed track, without the plain items.
+    pub(crate) fn keys_only(&self) -> Self {
+        let mut out = Self {
+            keyed: self.keyed.clone(),
+            ..Self::default()
+        };
+        out.sum_keyed();
+        out
+    }
+
     /// The keys of every keyed track, taken out: these keep the plain items alone.
     pub(crate) fn take_keys(&mut self) -> Self {
         let keyed = core::mem::take(&mut self.keyed);
