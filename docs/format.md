@@ -1383,10 +1383,13 @@ The slot codes (`DefinitionKind`) are:
 - 5 map, 6 item, 7 layout, 8 schema;
 - 9 to 15 for a definition the writer doesn't know: its discriminant plus 1, at most 15.
 
-A record of a keyed state track has slot code 0 and entry flag bit 5. Bytes 28..32 hold its key length. Bytes 72..80
-hold the key's first 8 bytes and 80..88 its hash ([Keyed state tracks](#keyed-state-tracks)). Flag bit 6 marks a deletion, so a
-reader lists the live keys of a range from the index alone. A keyed entry without flag bit 0 (repeat) is refused. Bit 5
-is set on the entries of kind 16 and on no other, and an entry where the two disagree is refused.
+A record of a keyed state track has slot code 0 and entry flag bit 5:
+
+- Bytes 28..32 hold its key length, bytes 72..80 the key's first 8 bytes and 80..88 its hash ([Keyed state
+  tracks](#keyed-state-tracks)).
+- Flag bit 6 marks a deletion, so a reader lists the live keys of a range from the index alone.
+- A keyed entry without flag bit 0 (repeat) is refused.
+- Bit 5 is set on the entries of kind 16 and on no other, and an entry where the two disagree is refused.
 
 A code is a `Describe` variant's discriminant plus 1. A newer writer therefore lists a definition under the code an
 older reader computes for it. The older reader's content check then agrees with the entries.
