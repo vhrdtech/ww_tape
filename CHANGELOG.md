@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- Book: every bench chart and table shows the x86-64 and the AArch64 machine, named by hardware (REPO-85).
+
 ### Breaking
 
 - Bench reports carry no host name: `Machine::host` is gone; a report names the hardware only (REPO-85).

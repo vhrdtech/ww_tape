@@ -7,4 +7,4 @@
 | records, 4 KiB | 10 000 | 59 931 | 0 | 55 756 260 | 108 869 720 | 930.3 |
 | series chunks, 1024 KiB | 1 | 256 | 0 | 3 177 949 | 3 177 949 | 12413.9 |
 
-`just bench-memory` on build-1, load average 3.36 before, 3.36 after.
+`just bench-memory`, load average 2.19 before, 2.09 after on AArch64 with NEON; 3.36 before, 3.36 after on x86-64 with AVX-512.

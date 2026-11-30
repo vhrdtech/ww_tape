@@ -1,7 +1,7 @@
-| Read | Bytes read per chunk | ns per chunk |
-|---|---:|---:|
-| `TapeReader::series_timeline`: the index | 129 | 123 |
-| `TapeReader::read_block` of every chunk | 1 048 903 | 59 722 |
-| `TapeReader::range_hash`: unit hashes from the index | 128 | 163 |
+| Read | Bytes read per chunk | ns per chunk, AArch64 | ns per chunk, x86-64 |
+|---|---:|---:|---:|
+| `TapeReader::series_timeline`: the index | 129 | 100 | 123 |
+| `TapeReader::read_block` of every chunk | 1 048 903 | 75 285 | 59 722 |
+| `TapeReader::range_hash`: unit hashes from the index | 128 | 155 | 163 |
 
-`just bench-chunks` on build-1, load average 3.33 before, 3.33 after.
+`just bench-chunks`, load average 3.02 before, 3.02 after on AArch64 with NEON; 3.33 before, 3.33 after on x86-64 with AVX-512.

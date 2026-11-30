@@ -1,36 +1,65 @@
-<svg class="ww-svg" viewBox="0 0 623.4 244" width="623.4" height="244" role="img" aria-label="Checking a set of piece files one at a time and in parallel: GB/s at the median run, with the speedup at the parallel bar" xmlns="http://www.w3.org/2000/svg">
-<text x="139.4" y="16.0" text-anchor="start" class="strong">GB/s at the median run</text>
-<line x1="139.4" y1="34.0" x2="139.4" y2="160.0" class="thin"/>
-<text x="139.4" y="174.0" text-anchor="middle" class="small soft">0</text>
-<line x1="185.4" y1="34.0" x2="185.4" y2="160.0" class="thin"/>
-<text x="185.4" y="174.0" text-anchor="middle" class="small soft">4</text>
-<line x1="231.4" y1="34.0" x2="231.4" y2="160.0" class="thin"/>
-<text x="231.4" y="174.0" text-anchor="middle" class="small soft">8</text>
-<line x1="277.4" y1="34.0" x2="277.4" y2="160.0" class="thin"/>
-<text x="277.4" y="174.0" text-anchor="middle" class="small soft">12</text>
-<line x1="323.4" y1="34.0" x2="323.4" y2="160.0" class="thin"/>
-<text x="323.4" y="174.0" text-anchor="middle" class="small soft">16</text>
-<line x1="369.4" y1="34.0" x2="369.4" y2="160.0" class="thin"/>
-<text x="369.4" y="174.0" text-anchor="middle" class="small soft">20</text>
-<rect x="139.4" y="40.0" width="35.3" height="12.0" rx="2" class="tint-ink"><title>verify, Full, one piece at a time: 3.07</title></rect>
-<text x="178.7" y="50.0" text-anchor="start" class="small">3.07</text>
-<rect x="139.4" y="54.0" width="191.1" height="12.0" rx="2" class="blue"><title>verify, Full, in parallel (rayon): 16.62 5.41×</title></rect>
-<text x="334.5" y="64.0" text-anchor="start" class="small">16.62 5.41×</text>
-<rect x="139.4" y="80.0" width="38.4" height="12.0" rx="2" class="tint-ink"><title>range hash, CrcOnly, one piece at a time: 3.34</title></rect>
-<text x="181.8" y="90.0" text-anchor="start" class="small">3.34</text>
-<rect x="139.4" y="94.0" width="210.9" height="12.0" rx="2" class="blue"><title>range hash, CrcOnly, in parallel (rayon): 18.34 5.50×</title></rect>
-<text x="354.3" y="104.0" text-anchor="start" class="small">18.34 5.50×</text>
-<rect x="139.4" y="120.0" width="19.4" height="12.0" rx="2" class="tint-ink"><title>resume, unclosed, one piece at a time: 1.69</title></rect>
-<text x="162.8" y="130.0" text-anchor="start" class="small">1.69</text>
-<rect x="139.4" y="134.0" width="114.5" height="12.0" rx="2" class="blue"><title>resume, unclosed, in parallel (rayon): 9.95 5.89×</title></rect>
-<text x="257.9" y="144.0" text-anchor="start" class="small">9.95 5.89×</text>
-<line x1="139.4" y1="34.0" x2="139.4" y2="160.0" class="line"/>
-<text x="129.4" y="57.0" text-anchor="end">verify, Full</text>
-<text x="129.4" y="97.0" text-anchor="end">range hash, CrcOnly</text>
-<text x="129.4" y="137.0" text-anchor="end">resume, unclosed</text>
-<rect x="139.4" y="187.0" width="12.0" height="10.0" rx="2" class="tint-ink"/>
-<text x="156.4" y="196.0" text-anchor="start" class="small">one piece at a time</text>
-<rect x="302.4" y="187.0" width="12.0" height="10.0" rx="2" class="blue"/>
-<text x="319.4" y="196.0" text-anchor="start" class="small">in parallel (rayon)</text>
-<text x="139.4" y="218.0" text-anchor="start" class="small soft">just bench-archive-parallel on build-1, load average 11.72 before, 11.72 after.</text>
+<svg class="ww-svg" viewBox="0 0 709.4 280" width="709.4" height="280" role="img" aria-label="Checking a set of piece files one at a time and in parallel on each machine: GB/s at the median run, with the speedup at the parallel bar" xmlns="http://www.w3.org/2000/svg">
+<text x="139.4" y="16.0" text-anchor="start" class="strong">AArch64 with NEON</text>
+<text x="139.4" y="34.0" text-anchor="start" class="strong">GB/s at the median run</text>
+<line x1="139.4" y1="52.0" x2="139.4" y2="178.0" class="thin"/>
+<text x="139.4" y="192.0" text-anchor="middle" class="small soft">0</text>
+<line x1="185.4" y1="52.0" x2="185.4" y2="178.0" class="thin"/>
+<text x="185.4" y="192.0" text-anchor="middle" class="small soft">4</text>
+<line x1="231.4" y1="52.0" x2="231.4" y2="178.0" class="thin"/>
+<text x="231.4" y="192.0" text-anchor="middle" class="small soft">8</text>
+<line x1="277.4" y1="52.0" x2="277.4" y2="178.0" class="thin"/>
+<text x="277.4" y="192.0" text-anchor="middle" class="small soft">12</text>
+<line x1="323.4" y1="52.0" x2="323.4" y2="178.0" class="thin"/>
+<text x="323.4" y="192.0" text-anchor="middle" class="small soft">16</text>
+<line x1="369.4" y1="52.0" x2="369.4" y2="178.0" class="thin"/>
+<text x="369.4" y="192.0" text-anchor="middle" class="small soft">20</text>
+<rect x="139.4" y="58.0" width="8.0" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, verify, Full, one piece at a time: 0.69</title></rect>
+<text x="151.4" y="68.0" text-anchor="start" class="small">0.69</text>
+<rect x="139.4" y="72.0" width="54.1" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, verify, Full, in parallel (rayon): 4.71 6.79×</title></rect>
+<text x="197.5" y="82.0" text-anchor="start" class="small">4.71 6.79×</text>
+<rect x="139.4" y="98.0" width="8.1" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, range hash, CrcOnly, one piece at a time: 0.71</title></rect>
+<text x="151.5" y="108.0" text-anchor="start" class="small">0.71</text>
+<rect x="139.4" y="112.0" width="47.9" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, range hash, CrcOnly, in parallel (rayon): 4.17 5.90×</title></rect>
+<text x="191.3" y="122.0" text-anchor="start" class="small">4.17 5.90×</text>
+<rect x="139.4" y="138.0" width="4.0" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, resume, unclosed, one piece at a time: 0.35</title></rect>
+<text x="147.4" y="148.0" text-anchor="start" class="small">0.35</text>
+<rect x="139.4" y="152.0" width="23.7" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, resume, unclosed, in parallel (rayon): 2.06 5.94×</title></rect>
+<text x="167.1" y="162.0" text-anchor="start" class="small">2.06 5.94×</text>
+<line x1="139.4" y1="52.0" x2="139.4" y2="178.0" class="line"/>
+<text x="429.4" y="16.0" text-anchor="start" class="strong">x86-64 with AVX-512</text>
+<text x="429.4" y="34.0" text-anchor="start" class="strong">GB/s at the median run</text>
+<line x1="429.4" y1="52.0" x2="429.4" y2="178.0" class="thin"/>
+<text x="429.4" y="192.0" text-anchor="middle" class="small soft">0</text>
+<line x1="475.4" y1="52.0" x2="475.4" y2="178.0" class="thin"/>
+<text x="475.4" y="192.0" text-anchor="middle" class="small soft">4</text>
+<line x1="521.4" y1="52.0" x2="521.4" y2="178.0" class="thin"/>
+<text x="521.4" y="192.0" text-anchor="middle" class="small soft">8</text>
+<line x1="567.4" y1="52.0" x2="567.4" y2="178.0" class="thin"/>
+<text x="567.4" y="192.0" text-anchor="middle" class="small soft">12</text>
+<line x1="613.4" y1="52.0" x2="613.4" y2="178.0" class="thin"/>
+<text x="613.4" y="192.0" text-anchor="middle" class="small soft">16</text>
+<line x1="659.4" y1="52.0" x2="659.4" y2="178.0" class="thin"/>
+<text x="659.4" y="192.0" text-anchor="middle" class="small soft">20</text>
+<rect x="429.4" y="58.0" width="35.3" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, verify, Full, one piece at a time: 3.07</title></rect>
+<text x="468.7" y="68.0" text-anchor="start" class="small">3.07</text>
+<rect x="429.4" y="72.0" width="191.1" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, verify, Full, in parallel (rayon): 16.62 5.41×</title></rect>
+<text x="624.5" y="82.0" text-anchor="start" class="small">16.62 5.41×</text>
+<rect x="429.4" y="98.0" width="38.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, range hash, CrcOnly, one piece at a time: 3.34</title></rect>
+<text x="471.8" y="108.0" text-anchor="start" class="small">3.34</text>
+<rect x="429.4" y="112.0" width="210.9" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, range hash, CrcOnly, in parallel (rayon): 18.34 5.50×</title></rect>
+<text x="644.3" y="122.0" text-anchor="start" class="small">18.34 5.50×</text>
+<rect x="429.4" y="138.0" width="19.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, resume, unclosed, one piece at a time: 1.69</title></rect>
+<text x="452.8" y="148.0" text-anchor="start" class="small">1.69</text>
+<rect x="429.4" y="152.0" width="114.5" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, resume, unclosed, in parallel (rayon): 9.95 5.89×</title></rect>
+<text x="547.9" y="162.0" text-anchor="start" class="small">9.95 5.89×</text>
+<line x1="429.4" y1="52.0" x2="429.4" y2="178.0" class="line"/>
+<text x="129.4" y="75.0" text-anchor="end">verify, Full</text>
+<text x="129.4" y="115.0" text-anchor="end">range hash, CrcOnly</text>
+<text x="129.4" y="155.0" text-anchor="end">resume, unclosed</text>
+<rect x="139.4" y="205.0" width="12.0" height="10.0" rx="2" class="tint-ink"/>
+<text x="156.4" y="214.0" text-anchor="start" class="small">one piece at a time</text>
+<rect x="302.4" y="205.0" width="12.0" height="10.0" rx="2" class="blue"/>
+<text x="319.4" y="214.0" text-anchor="start" class="small">in parallel (rayon)</text>
+<text x="139.4" y="236.0" text-anchor="start" class="small soft">just bench-archive-parallel on AArch64 with NEON, load average 3.09 before, 3.09 after.</text>
+<text x="139.4" y="254.0" text-anchor="start" class="small soft">just bench-archive-parallel on x86-64 with AVX-512, load average 11.72 before, 11.72 after.</text>
 </svg>

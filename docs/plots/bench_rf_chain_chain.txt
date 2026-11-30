@@ -1,15 +1,15 @@
-| What | Value | Unit |
-|---|---:|---|
-| Capture recorded | 1757.0 | s |
-| Wall time | 1642.4 | s |
-| Sustained | 21.4 | MS/s |
-| Samples in | 86 | MB/s |
-| Written | 100.00 | GiB |
-| Write rate | 65 | MB/s |
-| Writer thread busy | 100 | % |
-| Pieces | 30 |  |
-| Smallest piece | 1.04 | GB |
-| Largest piece | 3.67 | GB |
-| Bytes per sample | 3.056 |  |
+| What | Value, AArch64 | Value, x86-64 | Unit |
+|---|---:|---:|---|
+| Capture recorded | 1757.0 | 1757.0 | s |
+| Wall time | 211.7 | 1642.4 | s |
+| Sustained | 166.0 | 21.4 | MS/s |
+| Samples in | 664 | 86 | MB/s |
+| Written | 100.00 | 100.00 | GiB |
+| Write rate | 507 | 65 | MB/s |
+| Writer thread busy | 100 | 100 | % |
+| Pieces | 30 | 30 |  |
+| Smallest piece | 1.04 | 1.04 | GB |
+| Largest piece | 3.67 | 3.67 | GB |
+| Bytes per sample | 3.056 | 3.056 |  |
 
-`just bench-rf-chain` on build-1, load average 3.05 before, 4.34 after.
+`just bench-rf-chain`, load average 1.46 before, 5.17 after on AArch64 with NEON; 3.05 before, 4.34 after on x86-64 with AVX-512.

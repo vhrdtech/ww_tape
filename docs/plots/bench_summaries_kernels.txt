@@ -1,7 +1,7 @@
-| Element | One at a time MB/s | Portable kernel MB/s | AVX2 kernel MB/s | AVX-512 kernel MB/s |
+| Element | One at a time MB/s, AArch64 / x86-64 | Portable kernel MB/s, AArch64 / x86-64 | AVX2 kernel MB/s, AArch64 / x86-64 | AVX-512 kernel MB/s, AArch64 / x86-64 |
 |---|---:|---:|---:|---:|
-| I16 | 1556 | 4178 | 8458 | 12 089 |
-| ComplexI16 | 980 | 2823 | 7500 | 11 288 |
-| I32 | 3420 | 4708 | 13 378 | 14 443 |
+| I16 | 1701 / 1556 | 7836 / 4178 | not on this CPU / 8458 | not on this CPU / 12 089 |
+| ComplexI16 | 785 / 980 | 7193 / 2823 | not on this CPU / 7500 | not on this CPU / 11 288 |
+| I32 | 3502 / 3420 | 9445 / 4708 | not on this CPU / 13 378 | not on this CPU / 14 443 |
 
-`just bench-summaries` on build-1, load average 3.66 before, 3.44 after.
+`just bench-summaries`, load average 3.31 before, 3.12 after on AArch64 with NEON; 3.66 before, 3.44 after on x86-64 with AVX-512.

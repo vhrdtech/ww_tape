@@ -6,11 +6,16 @@
 //!   text cells and settings, each cell also rounded to fewer significant digits (two at least) and in millions;
 //! - given: phrases with numbers that are no measurement, each with its reason.
 //!
-//! [Says::check] takes the page and lists every number of its prose that none of them holds, and every pin it lacks.
+//! Each pin and named number holds for the machines whose reports give it. One that not every machine gives must
+//! stand in a sentence that names one of its machines ([Set::name](super::Set)), so a reader knows where it was
+//! measured.
+//!
+//! [Says::check] takes the page and lists every number of its prose that none of them holds, every pin it lacks and
+//! every number it gives without its machine.
 
-use super::{Reports, grouped, row, rows, set_rows, shown, table, text, value};
+use super::{Reports, Set, grouped, row, rows, set_rows, shown, table, text, value};
 use anyhow::{Context, ensure};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use ww_tape_bench_report::{Cell, Report, Table};
 
 /// Phrases with numbers the page writes that are no measurement, and why.
@@ -26,12 +31,25 @@ const GIVEN: [(&str, &str); 3] = [
     ),
 ];
 
+/// A number a page computes from the reports, as it writes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pin {
+    /// What it is.
+    pub what: String,
+    /// The text the page holds.
+    pub shown: String,
+    /// The machine it holds for, by index in the sets; None: every machine gives the same.
+    pub machine: Option<usize>,
+}
+
 /// What the page's prose may write, from the reports.
 pub struct Says {
-    /// Numbers the page computes from the reports, as it writes them, and what each is.
-    pub pins: Vec<(String, String)>,
-    /// Every number the reports name.
-    pub named: BTreeSet<String>,
+    /// Numbers the page computes from the reports.
+    pub pins: Vec<Pin>,
+    /// Every number the reports name, with the machines whose reports name it.
+    pub named: BTreeMap<String, BTreeSet<usize>>,
+    /// The name of each machine, as a sentence names it.
+    pub names: Vec<String>,
 }
 
 /// A small count as a word, as the page writes it.
@@ -134,30 +152,122 @@ fn prose(page: &str) -> String {
     out
 }
 
+/// The sentences of `prose`, its whitespace made single spaces: split after a full stop and a space.
+fn sentences(prose: &str) -> Vec<String> {
+    let text = prose.split_whitespace().collect::<Vec<_>>().join(" ");
+    text.split_inclusive(". ").map(str::to_owned).collect()
+}
+
 impl Says {
-    /// What `page` writes that the reports don't hold: numbers of its prose none of [Says] names, and pins it lacks.
-    pub fn check(&self, page: &str) -> Vec<String> {
-        let mut text = prose(page).split_whitespace().collect::<Vec<_>>().join(" ");
+    /// Whether `sentence` names machine `m`.
+    fn names(&self, sentence: &str, m: usize) -> bool {
+        self.names
+            .get(m)
+            .is_some_and(|n| sentence.contains(n.as_str()))
+    }
+
+    /// The pins `sentences` lack, each as a problem to report; a pin found is taken out of its sentence.
+    fn pins_in(&self, sentences: &mut [String]) -> Vec<String> {
         let mut problems = Vec::new();
-        for (what, shown) in &self.pins {
-            if text.contains(shown.as_str()) {
-                text = text.replace(shown.as_str(), " ");
-            } else {
-                problems.push(format!("the page lacks \"{shown}\": {what}"));
-            }
-        }
-        for (phrase, _) in GIVEN {
-            text = text.replace(phrase, " ");
-        }
-        for n in numbers(&text) {
-            if !self.named.contains(&n) {
-                problems.push(format!(
-                    "\"{n}\" is in no report: write it from one, or as a pin of says.rs"
-                ));
+        for pin in &self.pins {
+            let found = sentences.iter_mut().find(|s| {
+                s.contains(pin.shown.as_str()) && pin.machine.is_none_or(|m| self.names(s, m))
+            });
+            match (found, pin.machine) {
+                (Some(s), _) => *s = s.replacen(pin.shown.as_str(), " ", 1),
+                (None, None) => {
+                    problems.push(format!("the page lacks \"{}\": {}", pin.shown, pin.what))
+                }
+                (None, Some(m)) => problems.push(format!(
+                    "the page lacks \"{}\" in a sentence naming {}: {}",
+                    pin.shown,
+                    self.names.get(m).map_or("its machine", String::as_str),
+                    pin.what
+                )),
             }
         }
         problems
     }
+
+    /// What `page` writes that the reports don't hold: numbers of its prose none of [Says] names, a number in a
+    /// sentence that names none of the machines it holds for, and pins it lacks.
+    pub fn check(&self, page: &str) -> Vec<String> {
+        let mut sentences = sentences(&prose(page));
+        let mut problems = self.pins_in(&mut sentences);
+        for mut s in sentences {
+            for (phrase, _) in GIVEN {
+                s = s.replace(phrase, " ");
+            }
+            for n in numbers(&s) {
+                match self.named.get(&n) {
+                    None => problems.push(format!(
+                        "\"{n}\" is in no report: write it from one, or as a pin of says.rs"
+                    )),
+                    Some(m)
+                        if m.len() < self.names.len() && !m.iter().any(|&i| self.names(&s, i)) =>
+                    {
+                        let on: Vec<&str> = m
+                            .iter()
+                            .filter_map(|&i| self.names.get(i).map(String::as_str))
+                            .collect();
+                        problems.push(format!(
+                            "\"{n}\" holds on {} only: name the machine in \"{}\"",
+                            on.join(", "),
+                            s.trim()
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        problems
+    }
+
+    /// The pins `page` lacks, each as a problem to report, a pin of one machine in a sentence naming it.
+    pub fn missing(&self, page: &str) -> Vec<String> {
+        self.pins_in(&mut sentences(&prose(page)))
+    }
+}
+
+/// The pins of each machine (`per`, in the order of the sets): a pin every machine gives alike once, for every
+/// machine, any other for its own.
+fn merge(per: &[Vec<(String, String)>]) -> Vec<Pin> {
+    let mut out: Vec<Pin> = Vec::new();
+    for (m, pins) in per.iter().enumerate() {
+        for p in pins {
+            let everywhere = per.iter().all(|other| other.contains(p));
+            let pin = Pin {
+                what: p.0.clone(),
+                shown: p.1.clone(),
+                machine: (!everywhere).then_some(m),
+            };
+            if !out.contains(&pin) {
+                out.push(pin);
+            }
+        }
+    }
+    out
+}
+
+/// The name of each machine of `sets`.
+fn names(sets: &[Set]) -> Vec<String> {
+    sets.iter().map(|s| s.name.clone()).collect()
+}
+
+/// [Says] of pins only: `f` of each machine's reports, merged.
+fn pins_only(
+    sets: &[Set],
+    f: impl Fn(&Reports) -> anyhow::Result<Vec<(String, String)>>,
+) -> anyhow::Result<Says> {
+    let per = sets
+        .iter()
+        .map(|s| f(&s.reports))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(Says {
+        pins: merge(&per),
+        named: BTreeMap::new(),
+        names: names(sets),
+    })
 }
 
 /// Every number `report` names: cells as the page shows them, and the numbers in its titles, text and settings.
@@ -252,32 +362,42 @@ fn at(t: &Table, keys: &[&str], column: &str) -> anyhow::Result<f64> {
     value(t, row(t, keys)?, column)
 }
 
-/// What the prose of "Sizes and speeds" may write, from `r`.
-pub fn says(r: &Reports) -> anyhow::Result<Says> {
-    let mut named_ = BTreeSet::new();
-    for report in [
-        &r.sample_codecs,
-        &r.event_times,
-        &r.summaries,
-        &r.chunks,
-        &r.tracks,
-        &r.drive,
-        &r.memory,
-        &r.rf_core,
-        &r.rf_chain,
-    ] {
-        named(report, &mut named_);
+/// What the prose of "Sizes and speeds" may write, from the reports of every machine of `sets`.
+pub fn says(sets: &[Set]) -> anyhow::Result<Says> {
+    let mut all: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+    let mut per = Vec::new();
+    for (m, set) in sets.iter().enumerate() {
+        let r = &set.reports;
+        let mut named_ = BTreeSet::new();
+        for report in [
+            &r.sample_codecs,
+            &r.event_times,
+            &r.summaries,
+            &r.chunks,
+            &r.tracks,
+            &r.drive,
+            &r.memory,
+            &r.rf_core,
+            &r.rf_chain,
+        ] {
+            named(report, &mut named_);
+        }
+        named_.insert(ww_tape::bitpack::GROUP.to_string());
+        let mut pins = Vec::new();
+        drive(r, &mut pins)?;
+        samples(r, &mut pins)?;
+        events(r, &mut pins)?;
+        writer(r, &mut pins, &mut named_)?;
+        rf(r)?;
+        for n in named_ {
+            all.entry(n).or_default().insert(m);
+        }
+        per.push(pins);
     }
-    named_.insert(ww_tape::bitpack::GROUP.to_string());
-    let mut pins = Vec::new();
-    drive(r, &mut pins)?;
-    samples(r, &mut pins)?;
-    events(r, &mut pins)?;
-    writer(r, &mut pins, &mut named_)?;
-    rf(r)?;
     Ok(Says {
-        pins,
-        named: named_,
+        pins: merge(&per),
+        named: all,
+        names: names(sets),
     })
 }
 
@@ -521,15 +641,6 @@ fn rf(r: &Reports) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The pins of `pins` that the prose of `page` lacks, each as a problem to report.
-pub fn missing(pins: &[(String, String)], page: &str) -> Vec<String> {
-    let text = prose(page).split_whitespace().collect::<Vec<_>>().join(" ");
-    pins.iter()
-        .filter(|(_, shown)| !text.contains(shown.as_str()))
-        .map(|(what, shown)| format!("the page lacks \"{shown}\": {what}"))
-        .collect()
-}
-
 /// The value of `column` in the row of `t` for `writer` with `tracks` tracks.
 fn at_tracks(t: &Table, writer: &str, tracks: f64, column: &str) -> anyhow::Result<f64> {
     let mut found = Vec::new();
@@ -546,9 +657,15 @@ fn at_tracks(t: &Table, writer: &str, tracks: f64, column: &str) -> anyhow::Resu
     value(t, found.first().context("a row")?, column)
 }
 
+/// The numbers the prose of "Back-pressure, errors and speed" computes from the handles report of each machine
+/// ([Says::missing]).
+pub fn handles(sets: &[Set]) -> anyhow::Result<Says> {
+    pins_only(sets, handles_of)
+}
+
 /// The numbers the prose of "Back-pressure, errors and speed" computes from the handles report, as it writes them, and
-/// what each is. The page holds each one ([Says::pins]).
-pub fn handles(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
+/// what each is.
+fn handles_of(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
     let events = table(&r.handles, "events")?;
     let iq = table(&r.handles, "iq")?;
     let tracks_max = events
@@ -612,9 +729,15 @@ pub fn handles(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
     ])
 }
 
+/// The numbers the prose of "When bytes go bad" computes from the read_check report of each machine
+/// ([Says::missing]).
+pub fn damage(sets: &[Set]) -> anyhow::Result<Says> {
+    pins_only(sets, damage_of)
+}
+
 /// The numbers the prose of "When bytes go bad" computes from the read_check report, as it writes them, and what
-/// each is. The page holds each one ([missing]).
-pub fn damage(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
+/// each is.
+fn damage_of(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
     let t = table(&r.read_check, "read")?;
     let ns = |block: &str, check: &str| value(t, row(t, &[block, check])?, "ns per block");
     let share = |block: &str| -> anyhow::Result<f64> {
@@ -638,9 +761,15 @@ pub fn damage(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
     ])
 }
 
+/// The numbers the prose of "Fewer checks, sealed later" computes from the levels report of each machine
+/// ([Says::missing]).
+pub fn integrity(sets: &[Set]) -> anyhow::Result<Says> {
+    pins_only(sets, integrity_of)
+}
+
 /// The numbers the prose of "Fewer checks, sealed later" computes from the levels report, as it writes them, and what
-/// each is. The page holds each one ([missing]).
-pub fn integrity(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
+/// each is.
+fn integrity_of(r: &Reports) -> anyhow::Result<Vec<(String, String)>> {
     let percent = |v: f64| format!("{} %", sig(v * 100.0, 2));
     let w = table(&r.levels, "write")?;
     let s = table(&r.levels, "seal")?;

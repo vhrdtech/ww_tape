@@ -1,1 +1,4 @@
-The bench ran on build-1, a virtual machine with 14 logical CPUs (AMD EPYC-Genoa Processor, x86_64) and 35 GiB of memory. It was a release build at opt-level 3 of commit `099be2b0`, built with 14 jobs. The load average ran from 3.33 to 3.44 across the tables.
+The bench ran on two machines, each a release build at opt-level 3 of commit `099be2b0`:
+
+- AArch64 with NEON: a machine with 10 logical CPUs (NEON, CRC) and 30 GiB of memory, built with 10 jobs. The load average ran from 3.02 to 3.11 across the tables.
+- x86-64 with AVX-512: a virtual machine with 14 logical CPUs (AMD EPYC-Genoa Processor; SSE4.2, AVX2, AVX-512) and 35 GiB of memory, built with 14 jobs. The load average ran from 3.33 to 3.44 across the tables.

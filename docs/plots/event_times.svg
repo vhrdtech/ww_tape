@@ -1,139 +1,272 @@
-<svg class="ww-svg" viewBox="0 0 828.2 532" width="828.2" height="532" role="img" aria-label="Event start ticks per workload: bytes per event on a log scale, and the time to find the first event at or after a tick, for ww_tape's linear groups, delta-of-delta varints, Elias-Fano and raw ticks" xmlns="http://www.w3.org/2000/svg">
-<text x="258.2" y="16.0" text-anchor="start" class="strong">Bytes per event (log scale)</text>
-<line x1="258.2" y1="34.0" x2="258.2" y2="448.0" class="thin"/>
-<text x="258.2" y="462.0" text-anchor="middle" class="small soft">0.001</text>
-<line x1="315.7" y1="34.0" x2="315.7" y2="448.0" class="thin"/>
-<text x="315.7" y="462.0" text-anchor="middle" class="small soft">0.01</text>
-<line x1="373.2" y1="34.0" x2="373.2" y2="448.0" class="thin"/>
-<text x="373.2" y="462.0" text-anchor="middle" class="small soft">0.1</text>
-<line x1="430.7" y1="34.0" x2="430.7" y2="448.0" class="thin"/>
-<text x="430.7" y="462.0" text-anchor="middle" class="small soft">1</text>
-<line x1="488.2" y1="34.0" x2="488.2" y2="448.0" class="thin"/>
-<text x="488.2" y="462.0" text-anchor="middle" class="small soft">10</text>
-<rect x="258.2" y="40.0" width="66.5" height="12.0" rx="2" class="blue"><title>exact 1 ms period with a few gaps, ww_tape linear groups: 0.014</title></rect>
-<text x="328.7" y="50.0" text-anchor="start" class="small">0.014</text>
-<rect x="258.2" y="54.0" width="176.0" height="12.0" rx="2" class="amber"><title>exact 1 ms period with a few gaps, delta-of-delta varints: 1.149</title></rect>
-<text x="438.2" y="64.0" text-anchor="start" class="small">1.149</text>
-<rect x="258.2" y="68.0" width="198.1" height="12.0" rx="2" class="green"><title>exact 1 ms period with a few gaps, Elias-Fano: 2.789</title></rect>
-<text x="460.3" y="78.0" text-anchor="start" class="small">2.789</text>
-<rect x="258.2" y="82.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>exact 1 ms period with a few gaps, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="92.0" text-anchor="start" class="small">8.000</text>
-<rect x="258.2" y="108.0" width="181.7" height="12.0" rx="2" class="blue"><title>1 ms period, ±300 ns jitter, ww_tape linear groups: 1.447</title></rect>
-<text x="443.9" y="118.0" text-anchor="start" class="small">1.447</text>
-<rect x="258.2" y="122.0" width="190.2" height="12.0" rx="2" class="amber"><title>1 ms period, ±300 ns jitter, delta-of-delta varints: 2.035</title></rect>
-<text x="452.4" y="132.0" text-anchor="start" class="small">2.035</text>
-<rect x="258.2" y="136.0" width="198.1" height="12.0" rx="2" class="green"><title>1 ms period, ±300 ns jitter, Elias-Fano: 2.789</title></rect>
-<text x="460.3" y="146.0" text-anchor="start" class="small">2.789</text>
-<rect x="258.2" y="150.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>1 ms period, ±300 ns jitter, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="160.0" text-anchor="start" class="small">8.000</text>
-<rect x="258.2" y="176.0" width="205.8" height="12.0" rx="2" class="blue"><title>bursty traffic, ww_tape linear groups: 3.798</title></rect>
-<text x="468.0" y="186.0" text-anchor="start" class="small">3.798</text>
-<rect x="258.2" y="190.0" width="196.2" height="12.0" rx="2" class="amber"><title>bursty traffic, delta-of-delta varints: 2.581</title></rect>
-<text x="458.4" y="200.0" text-anchor="start" class="small">2.581</text>
-<rect x="258.2" y="204.0" width="201.2" height="12.0" rx="2" class="green"><title>bursty traffic, Elias-Fano: 3.158</title></rect>
-<text x="463.4" y="214.0" text-anchor="start" class="small">3.158</text>
-<rect x="258.2" y="218.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>bursty traffic, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="228.0" text-anchor="start" class="small">8.000</text>
-<rect x="258.2" y="244.0" width="200.0" height="12.0" rx="2" class="blue"><title>a system journal, 1 µs clock, ww_tape linear groups: 3.013</title></rect>
-<text x="462.2" y="254.0" text-anchor="start" class="small">3.013</text>
-<rect x="258.2" y="258.0" width="199.9" height="12.0" rx="2" class="amber"><title>a system journal, 1 µs clock, delta-of-delta varints: 2.999</title></rect>
-<text x="462.1" y="268.0" text-anchor="start" class="small">2.999</text>
-<rect x="258.2" y="272.0" width="196.0" height="12.0" rx="2" class="green"><title>a system journal, 1 µs clock, Elias-Fano: 2.565</title></rect>
-<text x="458.2" y="282.0" text-anchor="start" class="small">2.565</text>
-<rect x="258.2" y="286.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>a system journal, 1 µs clock, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="296.0" text-anchor="start" class="small">8.000</text>
-<rect x="258.2" y="312.0" width="16.8" height="12.0" rx="2" class="blue"><title>video frames on their 60 000 Hz clock, ww_tape linear groups: 0.002</title></rect>
-<text x="279.0" y="322.0" text-anchor="start" class="small">0.002</text>
-<rect x="258.2" y="326.0" width="176.0" height="12.0" rx="2" class="amber"><title>video frames on their 60 000 Hz clock, delta-of-delta varints: 1.149</title></rect>
-<text x="438.2" y="336.0" text-anchor="start" class="small">1.149</text>
-<rect x="258.2" y="340.0" width="183.4" height="12.0" rx="2" class="green"><title>video frames on their 60 000 Hz clock, Elias-Fano: 1.545</title></rect>
-<text x="445.6" y="350.0" text-anchor="start" class="small">1.545</text>
-<rect x="258.2" y="354.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>video frames on their 60 000 Hz clock, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="364.0" text-anchor="start" class="small">8.000</text>
-<rect x="258.2" y="380.0" width="144.1" height="12.0" rx="2" class="blue"><title>video frames on a 1 ns clock, ww_tape linear groups: 0.320</title></rect>
-<text x="406.3" y="390.0" text-anchor="start" class="small">0.320</text>
-<rect x="258.2" y="394.0" width="176.0" height="12.0" rx="2" class="amber"><title>video frames on a 1 ns clock, delta-of-delta varints: 1.149</title></rect>
-<text x="438.2" y="404.0" text-anchor="start" class="small">1.149</text>
-<rect x="258.2" y="408.0" width="202.3" height="12.0" rx="2" class="green"><title>video frames on a 1 ns clock, Elias-Fano: 3.300</title></rect>
-<text x="464.5" y="418.0" text-anchor="start" class="small">3.300</text>
-<rect x="258.2" y="422.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>video frames on a 1 ns clock, raw 64-bit ticks: 8.000</title></rect>
-<text x="486.6" y="432.0" text-anchor="start" class="small">8.000</text>
-<line x1="258.2" y1="34.0" x2="258.2" y2="448.0" class="line"/>
-<text x="548.2" y="16.0" text-anchor="start" class="strong">First at or after a tick, ns</text>
-<line x1="548.2" y1="34.0" x2="548.2" y2="448.0" class="thin"/>
-<text x="548.2" y="462.0" text-anchor="middle" class="small soft">0</text>
-<line x1="594.2" y1="34.0" x2="594.2" y2="448.0" class="thin"/>
-<text x="594.2" y="462.0" text-anchor="middle" class="small soft">100</text>
-<line x1="640.2" y1="34.0" x2="640.2" y2="448.0" class="thin"/>
-<text x="640.2" y="462.0" text-anchor="middle" class="small soft">200</text>
-<line x1="686.2" y1="34.0" x2="686.2" y2="448.0" class="thin"/>
-<text x="686.2" y="462.0" text-anchor="middle" class="small soft">300</text>
-<line x1="732.2" y1="34.0" x2="732.2" y2="448.0" class="thin"/>
-<text x="732.2" y="462.0" text-anchor="middle" class="small soft">400</text>
-<line x1="778.2" y1="34.0" x2="778.2" y2="448.0" class="thin"/>
-<text x="778.2" y="462.0" text-anchor="middle" class="small soft">500</text>
-<rect x="548.2" y="40.0" width="7.8" height="12.0" rx="2" class="blue"><title>exact 1 ms period with a few gaps, ww_tape linear groups: 17</title></rect>
-<text x="560.0" y="50.0" text-anchor="start" class="small">17</text>
-<rect x="548.2" y="54.0" width="98.0" height="12.0" rx="2" class="amber"><title>exact 1 ms period with a few gaps, delta-of-delta varints: 213</title></rect>
-<text x="650.2" y="64.0" text-anchor="start" class="small">213</text>
-<rect x="548.2" y="68.0" width="71.0" height="12.0" rx="2" class="green"><title>exact 1 ms period with a few gaps, Elias-Fano: 154</title></rect>
-<text x="623.2" y="78.0" text-anchor="start" class="small">154</text>
-<rect x="548.2" y="82.0" width="142.9" height="12.0" rx="2" class="tint-ink"><title>exact 1 ms period with a few gaps, raw 64-bit ticks: 311</title></rect>
-<text x="695.1" y="92.0" text-anchor="start" class="small">311</text>
-<rect x="548.2" y="108.0" width="60.9" height="12.0" rx="2" class="blue"><title>1 ms period, ±300 ns jitter, ww_tape linear groups: 132</title></rect>
-<text x="613.1" y="118.0" text-anchor="start" class="small">132</text>
-<rect x="548.2" y="122.0" width="132.4" height="12.0" rx="2" class="amber"><title>1 ms period, ±300 ns jitter, delta-of-delta varints: 288</title></rect>
-<text x="684.6" y="132.0" text-anchor="start" class="small">288</text>
-<rect x="548.2" y="136.0" width="68.6" height="12.0" rx="2" class="green"><title>1 ms period, ±300 ns jitter, Elias-Fano: 149</title></rect>
-<text x="620.8" y="146.0" text-anchor="start" class="small">149</text>
-<rect x="548.2" y="150.0" width="138.5" height="12.0" rx="2" class="tint-ink"><title>1 ms period, ±300 ns jitter, raw 64-bit ticks: 301</title></rect>
-<text x="690.7" y="160.0" text-anchor="start" class="small">301</text>
-<rect x="548.2" y="176.0" width="189.3" height="12.0" rx="2" class="blue"><title>bursty traffic, ww_tape linear groups: 411</title></rect>
-<text x="741.5" y="186.0" text-anchor="start" class="small">411</text>
-<rect x="548.2" y="190.0" width="197.5" height="12.0" rx="2" class="amber"><title>bursty traffic, delta-of-delta varints: 429</title></rect>
-<text x="749.7" y="200.0" text-anchor="start" class="small">429</text>
-<rect x="548.2" y="204.0" width="91.1" height="12.0" rx="2" class="green"><title>bursty traffic, Elias-Fano: 198</title></rect>
-<text x="643.3" y="214.0" text-anchor="start" class="small">198</text>
-<rect x="548.2" y="218.0" width="154.5" height="12.0" rx="2" class="tint-ink"><title>bursty traffic, raw 64-bit ticks: 336</title></rect>
-<text x="706.7" y="228.0" text-anchor="start" class="small">336</text>
-<rect x="548.2" y="244.0" width="90.5" height="12.0" rx="2" class="blue"><title>a system journal, 1 µs clock, ww_tape linear groups: 197</title></rect>
-<text x="642.7" y="254.0" text-anchor="start" class="small">197</text>
-<rect x="548.2" y="258.0" width="137.3" height="12.0" rx="2" class="amber"><title>a system journal, 1 µs clock, delta-of-delta varints: 298</title></rect>
-<text x="689.5" y="268.0" text-anchor="start" class="small">298</text>
-<rect x="548.2" y="272.0" width="51.3" height="12.0" rx="2" class="green"><title>a system journal, 1 µs clock, Elias-Fano: 112</title></rect>
-<text x="603.5" y="282.0" text-anchor="start" class="small">112</text>
-<rect x="548.2" y="286.0" width="104.1" height="12.0" rx="2" class="tint-ink"><title>a system journal, 1 µs clock, raw 64-bit ticks: 226</title></rect>
-<text x="656.3" y="296.0" text-anchor="start" class="small">226</text>
-<rect x="548.2" y="312.0" width="4.2" height="12.0" rx="2" class="blue"><title>video frames on their 60 000 Hz clock, ww_tape linear groups: 9</title></rect>
-<text x="556.4" y="322.0" text-anchor="start" class="small">9</text>
-<rect x="548.2" y="326.0" width="47.2" height="12.0" rx="2" class="amber"><title>video frames on their 60 000 Hz clock, delta-of-delta varints: 103</title></rect>
-<text x="599.4" y="336.0" text-anchor="start" class="small">103</text>
-<rect x="548.2" y="340.0" width="26.7" height="12.0" rx="2" class="green"><title>video frames on their 60 000 Hz clock, Elias-Fano: 58</title></rect>
-<text x="578.9" y="350.0" text-anchor="start" class="small">58</text>
-<rect x="548.2" y="354.0" width="20.9" height="12.0" rx="2" class="tint-ink"><title>video frames on their 60 000 Hz clock, raw 64-bit ticks: 45</title></rect>
-<text x="573.1" y="364.0" text-anchor="start" class="small">45</text>
-<rect x="548.2" y="380.0" width="27.0" height="12.0" rx="2" class="blue"><title>video frames on a 1 ns clock, ww_tape linear groups: 59</title></rect>
-<text x="579.2" y="390.0" text-anchor="start" class="small">59</text>
-<rect x="548.2" y="394.0" width="50.1" height="12.0" rx="2" class="amber"><title>video frames on a 1 ns clock, delta-of-delta varints: 109</title></rect>
-<text x="602.3" y="404.0" text-anchor="start" class="small">109</text>
-<rect x="548.2" y="408.0" width="30.3" height="12.0" rx="2" class="green"><title>video frames on a 1 ns clock, Elias-Fano: 66</title></rect>
-<text x="582.5" y="418.0" text-anchor="start" class="small">66</text>
-<rect x="548.2" y="422.0" width="31.2" height="12.0" rx="2" class="tint-ink"><title>video frames on a 1 ns clock, raw 64-bit ticks: 68</title></rect>
-<text x="583.4" y="432.0" text-anchor="start" class="small">68</text>
-<line x1="548.2" y1="34.0" x2="548.2" y2="448.0" class="line"/>
-<text x="248.2" y="71.0" text-anchor="end">exact 1 ms period with a few gaps</text>
-<text x="248.2" y="139.0" text-anchor="end">1 ms period, ±300 ns jitter</text>
-<text x="248.2" y="207.0" text-anchor="end">bursty traffic</text>
-<text x="248.2" y="275.0" text-anchor="end">a system journal, 1 µs clock</text>
-<text x="248.2" y="343.0" text-anchor="end">video frames on their 60 000 Hz clock</text>
-<text x="248.2" y="411.0" text-anchor="end">video frames on a 1 ns clock</text>
-<rect x="258.2" y="475.0" width="12.0" height="10.0" rx="2" class="blue"/>
-<text x="275.2" y="484.0" text-anchor="start" class="small">ww_tape linear groups</text>
-<rect x="435.2" y="475.0" width="12.0" height="10.0" rx="2" class="amber"/>
-<text x="452.2" y="484.0" text-anchor="start" class="small">delta-of-delta varints</text>
-<rect x="619.2" y="475.0" width="12.0" height="10.0" rx="2" class="green"/>
-<text x="636.2" y="484.0" text-anchor="start" class="small">Elias-Fano</text>
-<rect x="719.2" y="475.0" width="12.0" height="10.0" rx="2" class="tint-ink"/>
-<text x="736.2" y="484.0" text-anchor="start" class="small">raw 64-bit ticks</text>
-<text x="258.2" y="506.0" text-anchor="start" class="small soft">just bench-event-times on build-1, load average 5.81 before, 4.12 after.</text>
+<svg class="ww-svg" viewBox="0 0 828.2 1064" width="828.2" height="1064" role="img" aria-label="Event start ticks per workload: bytes per event on a log scale, and the time to find the first event at or after a tick on each machine, for ww_tape's linear groups, delta-of-delta varints, Elias-Fano and raw ticks" xmlns="http://www.w3.org/2000/svg">
+<text x="258.2" y="16.0" text-anchor="start" class="strong">AArch64 with NEON</text>
+<text x="258.2" y="34.0" text-anchor="start" class="strong">Bytes per event (log scale)</text>
+<line x1="258.2" y1="52.0" x2="258.2" y2="466.0" class="thin"/>
+<text x="258.2" y="480.0" text-anchor="middle" class="small soft">0.001</text>
+<line x1="315.7" y1="52.0" x2="315.7" y2="466.0" class="thin"/>
+<text x="315.7" y="480.0" text-anchor="middle" class="small soft">0.01</text>
+<line x1="373.2" y1="52.0" x2="373.2" y2="466.0" class="thin"/>
+<text x="373.2" y="480.0" text-anchor="middle" class="small soft">0.1</text>
+<line x1="430.7" y1="52.0" x2="430.7" y2="466.0" class="thin"/>
+<text x="430.7" y="480.0" text-anchor="middle" class="small soft">1</text>
+<line x1="488.2" y1="52.0" x2="488.2" y2="466.0" class="thin"/>
+<text x="488.2" y="480.0" text-anchor="middle" class="small soft">10</text>
+<rect x="258.2" y="58.0" width="66.5" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, exact 1 ms period with a few gaps, ww_tape linear groups: 0.014</title></rect>
+<text x="328.7" y="68.0" text-anchor="start" class="small">0.014</text>
+<rect x="258.2" y="72.0" width="176.0" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, exact 1 ms period with a few gaps, delta-of-delta varints: 1.149</title></rect>
+<text x="438.2" y="82.0" text-anchor="start" class="small">1.149</text>
+<rect x="258.2" y="86.0" width="198.1" height="12.0" rx="2" class="green"><title>AArch64 with NEON, exact 1 ms period with a few gaps, Elias-Fano: 2.789</title></rect>
+<text x="460.3" y="96.0" text-anchor="start" class="small">2.789</text>
+<rect x="258.2" y="100.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, exact 1 ms period with a few gaps, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="110.0" text-anchor="start" class="small">8.000</text>
+<rect x="258.2" y="126.0" width="181.7" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, ww_tape linear groups: 1.447</title></rect>
+<text x="443.9" y="136.0" text-anchor="start" class="small">1.447</text>
+<rect x="258.2" y="140.0" width="190.2" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, delta-of-delta varints: 2.035</title></rect>
+<text x="452.4" y="150.0" text-anchor="start" class="small">2.035</text>
+<rect x="258.2" y="154.0" width="198.1" height="12.0" rx="2" class="green"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, Elias-Fano: 2.789</title></rect>
+<text x="460.3" y="164.0" text-anchor="start" class="small">2.789</text>
+<rect x="258.2" y="168.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="178.0" text-anchor="start" class="small">8.000</text>
+<rect x="258.2" y="194.0" width="205.8" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, bursty traffic, ww_tape linear groups: 3.798</title></rect>
+<text x="468.0" y="204.0" text-anchor="start" class="small">3.798</text>
+<rect x="258.2" y="208.0" width="196.2" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, bursty traffic, delta-of-delta varints: 2.581</title></rect>
+<text x="458.4" y="218.0" text-anchor="start" class="small">2.581</text>
+<rect x="258.2" y="222.0" width="201.2" height="12.0" rx="2" class="green"><title>AArch64 with NEON, bursty traffic, Elias-Fano: 3.158</title></rect>
+<text x="463.4" y="232.0" text-anchor="start" class="small">3.158</text>
+<rect x="258.2" y="236.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, bursty traffic, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="246.0" text-anchor="start" class="small">8.000</text>
+<rect x="258.2" y="262.0" width="199.9" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, a system journal, 1 µs clock, ww_tape linear groups: 2.995</title></rect>
+<text x="462.1" y="272.0" text-anchor="start" class="small">2.995</text>
+<rect x="258.2" y="276.0" width="199.0" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, a system journal, 1 µs clock, delta-of-delta varints: 2.894</title></rect>
+<text x="461.2" y="286.0" text-anchor="start" class="small">2.894</text>
+<rect x="258.2" y="290.0" width="195.7" height="12.0" rx="2" class="green"><title>AArch64 with NEON, a system journal, 1 µs clock, Elias-Fano: 2.528</title></rect>
+<text x="457.9" y="300.0" text-anchor="start" class="small">2.528</text>
+<rect x="258.2" y="304.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, a system journal, 1 µs clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="314.0" text-anchor="start" class="small">8.000</text>
+<rect x="258.2" y="330.0" width="16.8" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, ww_tape linear groups: 0.002</title></rect>
+<text x="279.0" y="340.0" text-anchor="start" class="small">0.002</text>
+<rect x="258.2" y="344.0" width="176.0" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, delta-of-delta varints: 1.149</title></rect>
+<text x="438.2" y="354.0" text-anchor="start" class="small">1.149</text>
+<rect x="258.2" y="358.0" width="183.4" height="12.0" rx="2" class="green"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, Elias-Fano: 1.545</title></rect>
+<text x="445.6" y="368.0" text-anchor="start" class="small">1.545</text>
+<rect x="258.2" y="372.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="382.0" text-anchor="start" class="small">8.000</text>
+<rect x="258.2" y="398.0" width="144.1" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, video frames on a 1 ns clock, ww_tape linear groups: 0.320</title></rect>
+<text x="406.3" y="408.0" text-anchor="start" class="small">0.320</text>
+<rect x="258.2" y="412.0" width="176.0" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, video frames on a 1 ns clock, delta-of-delta varints: 1.149</title></rect>
+<text x="438.2" y="422.0" text-anchor="start" class="small">1.149</text>
+<rect x="258.2" y="426.0" width="202.3" height="12.0" rx="2" class="green"><title>AArch64 with NEON, video frames on a 1 ns clock, Elias-Fano: 3.300</title></rect>
+<text x="464.5" y="436.0" text-anchor="start" class="small">3.300</text>
+<rect x="258.2" y="440.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, video frames on a 1 ns clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="486.6" y="450.0" text-anchor="start" class="small">8.000</text>
+<line x1="258.2" y1="52.0" x2="258.2" y2="466.0" class="line"/>
+<text x="548.2" y="16.0" text-anchor="start" class="strong">x86-64 with AVX-512</text>
+<text x="548.2" y="34.0" text-anchor="start" class="strong">Bytes per event (log scale)</text>
+<line x1="548.2" y1="52.0" x2="548.2" y2="466.0" class="thin"/>
+<text x="548.2" y="480.0" text-anchor="middle" class="small soft">0.001</text>
+<line x1="605.7" y1="52.0" x2="605.7" y2="466.0" class="thin"/>
+<text x="605.7" y="480.0" text-anchor="middle" class="small soft">0.01</text>
+<line x1="663.2" y1="52.0" x2="663.2" y2="466.0" class="thin"/>
+<text x="663.2" y="480.0" text-anchor="middle" class="small soft">0.1</text>
+<line x1="720.7" y1="52.0" x2="720.7" y2="466.0" class="thin"/>
+<text x="720.7" y="480.0" text-anchor="middle" class="small soft">1</text>
+<line x1="778.2" y1="52.0" x2="778.2" y2="466.0" class="thin"/>
+<text x="778.2" y="480.0" text-anchor="middle" class="small soft">10</text>
+<rect x="548.2" y="58.0" width="66.5" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, ww_tape linear groups: 0.014</title></rect>
+<text x="618.7" y="68.0" text-anchor="start" class="small">0.014</text>
+<rect x="548.2" y="72.0" width="176.0" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, delta-of-delta varints: 1.149</title></rect>
+<text x="728.2" y="82.0" text-anchor="start" class="small">1.149</text>
+<rect x="548.2" y="86.0" width="198.1" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, Elias-Fano: 2.789</title></rect>
+<text x="750.3" y="96.0" text-anchor="start" class="small">2.789</text>
+<rect x="548.2" y="100.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="110.0" text-anchor="start" class="small">8.000</text>
+<rect x="548.2" y="126.0" width="181.7" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, ww_tape linear groups: 1.447</title></rect>
+<text x="733.9" y="136.0" text-anchor="start" class="small">1.447</text>
+<rect x="548.2" y="140.0" width="190.2" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, delta-of-delta varints: 2.035</title></rect>
+<text x="742.4" y="150.0" text-anchor="start" class="small">2.035</text>
+<rect x="548.2" y="154.0" width="198.1" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, Elias-Fano: 2.789</title></rect>
+<text x="750.3" y="164.0" text-anchor="start" class="small">2.789</text>
+<rect x="548.2" y="168.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="178.0" text-anchor="start" class="small">8.000</text>
+<rect x="548.2" y="194.0" width="205.8" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, bursty traffic, ww_tape linear groups: 3.798</title></rect>
+<text x="758.0" y="204.0" text-anchor="start" class="small">3.798</text>
+<rect x="548.2" y="208.0" width="196.2" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, bursty traffic, delta-of-delta varints: 2.581</title></rect>
+<text x="748.4" y="218.0" text-anchor="start" class="small">2.581</text>
+<rect x="548.2" y="222.0" width="201.2" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, bursty traffic, Elias-Fano: 3.158</title></rect>
+<text x="753.4" y="232.0" text-anchor="start" class="small">3.158</text>
+<rect x="548.2" y="236.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, bursty traffic, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="246.0" text-anchor="start" class="small">8.000</text>
+<rect x="548.2" y="262.0" width="200.0" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, a system journal, 1 µs clock, ww_tape linear groups: 3.013</title></rect>
+<text x="752.2" y="272.0" text-anchor="start" class="small">3.013</text>
+<rect x="548.2" y="276.0" width="199.9" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, a system journal, 1 µs clock, delta-of-delta varints: 2.999</title></rect>
+<text x="752.1" y="286.0" text-anchor="start" class="small">2.999</text>
+<rect x="548.2" y="290.0" width="196.0" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, a system journal, 1 µs clock, Elias-Fano: 2.565</title></rect>
+<text x="748.2" y="300.0" text-anchor="start" class="small">2.565</text>
+<rect x="548.2" y="304.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, a system journal, 1 µs clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="314.0" text-anchor="start" class="small">8.000</text>
+<rect x="548.2" y="330.0" width="16.8" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, ww_tape linear groups: 0.002</title></rect>
+<text x="569.0" y="340.0" text-anchor="start" class="small">0.002</text>
+<rect x="548.2" y="344.0" width="176.0" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, delta-of-delta varints: 1.149</title></rect>
+<text x="728.2" y="354.0" text-anchor="start" class="small">1.149</text>
+<rect x="548.2" y="358.0" width="183.4" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, Elias-Fano: 1.545</title></rect>
+<text x="735.6" y="368.0" text-anchor="start" class="small">1.545</text>
+<rect x="548.2" y="372.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="382.0" text-anchor="start" class="small">8.000</text>
+<rect x="548.2" y="398.0" width="144.1" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, video frames on a 1 ns clock, ww_tape linear groups: 0.320</title></rect>
+<text x="696.3" y="408.0" text-anchor="start" class="small">0.320</text>
+<rect x="548.2" y="412.0" width="176.0" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, video frames on a 1 ns clock, delta-of-delta varints: 1.149</title></rect>
+<text x="728.2" y="422.0" text-anchor="start" class="small">1.149</text>
+<rect x="548.2" y="426.0" width="202.3" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, video frames on a 1 ns clock, Elias-Fano: 3.300</title></rect>
+<text x="754.5" y="436.0" text-anchor="start" class="small">3.300</text>
+<rect x="548.2" y="440.0" width="224.4" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, video frames on a 1 ns clock, raw 64-bit ticks: 8.000</title></rect>
+<text x="776.6" y="450.0" text-anchor="start" class="small">8.000</text>
+<line x1="548.2" y1="52.0" x2="548.2" y2="466.0" class="line"/>
+<text x="248.2" y="89.0" text-anchor="end">exact 1 ms period with a few gaps</text>
+<text x="248.2" y="157.0" text-anchor="end">1 ms period, ±300 ns jitter</text>
+<text x="248.2" y="225.0" text-anchor="end">bursty traffic</text>
+<text x="248.2" y="293.0" text-anchor="end">a system journal, 1 µs clock</text>
+<text x="248.2" y="361.0" text-anchor="end">video frames on their 60 000 Hz clock</text>
+<text x="248.2" y="429.0" text-anchor="end">video frames on a 1 ns clock</text>
+<text x="258.2" y="512.0" text-anchor="start" class="strong">AArch64 with NEON</text>
+<text x="258.2" y="530.0" text-anchor="start" class="strong">First at or after a tick, ns</text>
+<line x1="258.2" y1="548.0" x2="258.2" y2="962.0" class="thin"/>
+<text x="258.2" y="976.0" text-anchor="middle" class="small soft">0</text>
+<line x1="304.2" y1="548.0" x2="304.2" y2="962.0" class="thin"/>
+<text x="304.2" y="976.0" text-anchor="middle" class="small soft">100</text>
+<line x1="350.2" y1="548.0" x2="350.2" y2="962.0" class="thin"/>
+<text x="350.2" y="976.0" text-anchor="middle" class="small soft">200</text>
+<line x1="396.2" y1="548.0" x2="396.2" y2="962.0" class="thin"/>
+<text x="396.2" y="976.0" text-anchor="middle" class="small soft">300</text>
+<line x1="442.2" y1="548.0" x2="442.2" y2="962.0" class="thin"/>
+<text x="442.2" y="976.0" text-anchor="middle" class="small soft">400</text>
+<line x1="488.2" y1="548.0" x2="488.2" y2="962.0" class="thin"/>
+<text x="488.2" y="976.0" text-anchor="middle" class="small soft">500</text>
+<rect x="258.2" y="554.0" width="8.2" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, exact 1 ms period with a few gaps, ww_tape linear groups: 18</title></rect>
+<text x="270.4" y="564.0" text-anchor="start" class="small">18</text>
+<rect x="258.2" y="568.0" width="88.2" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, exact 1 ms period with a few gaps, delta-of-delta varints: 192</title></rect>
+<text x="350.4" y="578.0" text-anchor="start" class="small">192</text>
+<rect x="258.2" y="582.0" width="53.0" height="12.0" rx="2" class="green"><title>AArch64 with NEON, exact 1 ms period with a few gaps, Elias-Fano: 115</title></rect>
+<text x="315.2" y="592.0" text-anchor="start" class="small">115</text>
+<rect x="258.2" y="596.0" width="70.1" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, exact 1 ms period with a few gaps, raw 64-bit ticks: 152</title></rect>
+<text x="332.3" y="606.0" text-anchor="start" class="small">152</text>
+<rect x="258.2" y="622.0" width="56.9" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, ww_tape linear groups: 124</title></rect>
+<text x="319.1" y="632.0" text-anchor="start" class="small">124</text>
+<rect x="258.2" y="636.0" width="133.9" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, delta-of-delta varints: 291</title></rect>
+<text x="396.1" y="646.0" text-anchor="start" class="small">291</text>
+<rect x="258.2" y="650.0" width="56.0" height="12.0" rx="2" class="green"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, Elias-Fano: 122</title></rect>
+<text x="318.2" y="660.0" text-anchor="start" class="small">122</text>
+<rect x="258.2" y="664.0" width="71.5" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, 1 ms period, ±300 ns jitter, raw 64-bit ticks: 155</title></rect>
+<text x="333.7" y="674.0" text-anchor="start" class="small">155</text>
+<rect x="258.2" y="690.0" width="121.2" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, bursty traffic, ww_tape linear groups: 264</title></rect>
+<text x="383.4" y="700.0" text-anchor="start" class="small">264</text>
+<rect x="258.2" y="704.0" width="211.1" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, bursty traffic, delta-of-delta varints: 459</title></rect>
+<text x="473.3" y="714.0" text-anchor="start" class="small">459</text>
+<rect x="258.2" y="718.0" width="80.3" height="12.0" rx="2" class="green"><title>AArch64 with NEON, bursty traffic, Elias-Fano: 175</title></rect>
+<text x="342.5" y="728.0" text-anchor="start" class="small">175</text>
+<rect x="258.2" y="732.0" width="82.3" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, bursty traffic, raw 64-bit ticks: 179</title></rect>
+<text x="344.5" y="742.0" text-anchor="start" class="small">179</text>
+<rect x="258.2" y="758.0" width="85.4" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, a system journal, 1 µs clock, ww_tape linear groups: 186</title></rect>
+<text x="347.6" y="768.0" text-anchor="start" class="small">186</text>
+<rect x="258.2" y="772.0" width="142.8" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, a system journal, 1 µs clock, delta-of-delta varints: 310</title></rect>
+<text x="405.0" y="782.0" text-anchor="start" class="small">310</text>
+<rect x="258.2" y="786.0" width="50.5" height="12.0" rx="2" class="green"><title>AArch64 with NEON, a system journal, 1 µs clock, Elias-Fano: 110</title></rect>
+<text x="312.7" y="796.0" text-anchor="start" class="small">110</text>
+<rect x="258.2" y="800.0" width="55.0" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, a system journal, 1 µs clock, raw 64-bit ticks: 120</title></rect>
+<text x="317.2" y="810.0" text-anchor="start" class="small">120</text>
+<rect x="258.2" y="826.0" width="4.2" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, ww_tape linear groups: 9</title></rect>
+<text x="266.4" y="836.0" text-anchor="start" class="small">9</text>
+<rect x="258.2" y="840.0" width="68.3" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, delta-of-delta varints: 148</title></rect>
+<text x="330.5" y="850.0" text-anchor="start" class="small">148</text>
+<rect x="258.2" y="854.0" width="33.4" height="12.0" rx="2" class="green"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, Elias-Fano: 73</title></rect>
+<text x="295.6" y="864.0" text-anchor="start" class="small">73</text>
+<rect x="258.2" y="868.0" width="16.8" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, video frames on their 60 000 Hz clock, raw 64-bit ticks: 37</title></rect>
+<text x="279.0" y="878.0" text-anchor="start" class="small">37</text>
+<rect x="258.2" y="894.0" width="40.4" height="12.0" rx="2" class="blue"><title>AArch64 with NEON, video frames on a 1 ns clock, ww_tape linear groups: 88</title></rect>
+<text x="302.6" y="904.0" text-anchor="start" class="small">88</text>
+<rect x="258.2" y="908.0" width="68.9" height="12.0" rx="2" class="amber"><title>AArch64 with NEON, video frames on a 1 ns clock, delta-of-delta varints: 150</title></rect>
+<text x="331.1" y="918.0" text-anchor="start" class="small">150</text>
+<rect x="258.2" y="922.0" width="34.8" height="12.0" rx="2" class="green"><title>AArch64 with NEON, video frames on a 1 ns clock, Elias-Fano: 76</title></rect>
+<text x="297.0" y="932.0" text-anchor="start" class="small">76</text>
+<rect x="258.2" y="936.0" width="16.1" height="12.0" rx="2" class="tint-ink"><title>AArch64 with NEON, video frames on a 1 ns clock, raw 64-bit ticks: 35</title></rect>
+<text x="278.3" y="946.0" text-anchor="start" class="small">35</text>
+<line x1="258.2" y1="548.0" x2="258.2" y2="962.0" class="line"/>
+<text x="548.2" y="512.0" text-anchor="start" class="strong">x86-64 with AVX-512</text>
+<text x="548.2" y="530.0" text-anchor="start" class="strong">First at or after a tick, ns</text>
+<line x1="548.2" y1="548.0" x2="548.2" y2="962.0" class="thin"/>
+<text x="548.2" y="976.0" text-anchor="middle" class="small soft">0</text>
+<line x1="594.2" y1="548.0" x2="594.2" y2="962.0" class="thin"/>
+<text x="594.2" y="976.0" text-anchor="middle" class="small soft">100</text>
+<line x1="640.2" y1="548.0" x2="640.2" y2="962.0" class="thin"/>
+<text x="640.2" y="976.0" text-anchor="middle" class="small soft">200</text>
+<line x1="686.2" y1="548.0" x2="686.2" y2="962.0" class="thin"/>
+<text x="686.2" y="976.0" text-anchor="middle" class="small soft">300</text>
+<line x1="732.2" y1="548.0" x2="732.2" y2="962.0" class="thin"/>
+<text x="732.2" y="976.0" text-anchor="middle" class="small soft">400</text>
+<line x1="778.2" y1="548.0" x2="778.2" y2="962.0" class="thin"/>
+<text x="778.2" y="976.0" text-anchor="middle" class="small soft">500</text>
+<rect x="548.2" y="554.0" width="7.8" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, ww_tape linear groups: 17</title></rect>
+<text x="560.0" y="564.0" text-anchor="start" class="small">17</text>
+<rect x="548.2" y="568.0" width="98.0" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, delta-of-delta varints: 213</title></rect>
+<text x="650.2" y="578.0" text-anchor="start" class="small">213</text>
+<rect x="548.2" y="582.0" width="71.0" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, Elias-Fano: 154</title></rect>
+<text x="623.2" y="592.0" text-anchor="start" class="small">154</text>
+<rect x="548.2" y="596.0" width="142.9" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, exact 1 ms period with a few gaps, raw 64-bit ticks: 311</title></rect>
+<text x="695.1" y="606.0" text-anchor="start" class="small">311</text>
+<rect x="548.2" y="622.0" width="60.9" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, ww_tape linear groups: 132</title></rect>
+<text x="613.1" y="632.0" text-anchor="start" class="small">132</text>
+<rect x="548.2" y="636.0" width="132.4" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, delta-of-delta varints: 288</title></rect>
+<text x="684.6" y="646.0" text-anchor="start" class="small">288</text>
+<rect x="548.2" y="650.0" width="68.6" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, Elias-Fano: 149</title></rect>
+<text x="620.8" y="660.0" text-anchor="start" class="small">149</text>
+<rect x="548.2" y="664.0" width="138.5" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, 1 ms period, ±300 ns jitter, raw 64-bit ticks: 301</title></rect>
+<text x="690.7" y="674.0" text-anchor="start" class="small">301</text>
+<rect x="548.2" y="690.0" width="189.3" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, bursty traffic, ww_tape linear groups: 411</title></rect>
+<text x="741.5" y="700.0" text-anchor="start" class="small">411</text>
+<rect x="548.2" y="704.0" width="197.5" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, bursty traffic, delta-of-delta varints: 429</title></rect>
+<text x="749.7" y="714.0" text-anchor="start" class="small">429</text>
+<rect x="548.2" y="718.0" width="91.1" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, bursty traffic, Elias-Fano: 198</title></rect>
+<text x="643.3" y="728.0" text-anchor="start" class="small">198</text>
+<rect x="548.2" y="732.0" width="154.5" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, bursty traffic, raw 64-bit ticks: 336</title></rect>
+<text x="706.7" y="742.0" text-anchor="start" class="small">336</text>
+<rect x="548.2" y="758.0" width="90.5" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, a system journal, 1 µs clock, ww_tape linear groups: 197</title></rect>
+<text x="642.7" y="768.0" text-anchor="start" class="small">197</text>
+<rect x="548.2" y="772.0" width="137.3" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, a system journal, 1 µs clock, delta-of-delta varints: 298</title></rect>
+<text x="689.5" y="782.0" text-anchor="start" class="small">298</text>
+<rect x="548.2" y="786.0" width="51.3" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, a system journal, 1 µs clock, Elias-Fano: 112</title></rect>
+<text x="603.5" y="796.0" text-anchor="start" class="small">112</text>
+<rect x="548.2" y="800.0" width="104.1" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, a system journal, 1 µs clock, raw 64-bit ticks: 226</title></rect>
+<text x="656.3" y="810.0" text-anchor="start" class="small">226</text>
+<rect x="548.2" y="826.0" width="4.2" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, ww_tape linear groups: 9</title></rect>
+<text x="556.4" y="836.0" text-anchor="start" class="small">9</text>
+<rect x="548.2" y="840.0" width="47.2" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, delta-of-delta varints: 103</title></rect>
+<text x="599.4" y="850.0" text-anchor="start" class="small">103</text>
+<rect x="548.2" y="854.0" width="26.7" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, Elias-Fano: 58</title></rect>
+<text x="578.9" y="864.0" text-anchor="start" class="small">58</text>
+<rect x="548.2" y="868.0" width="20.9" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, video frames on their 60 000 Hz clock, raw 64-bit ticks: 45</title></rect>
+<text x="573.1" y="878.0" text-anchor="start" class="small">45</text>
+<rect x="548.2" y="894.0" width="27.0" height="12.0" rx="2" class="blue"><title>x86-64 with AVX-512, video frames on a 1 ns clock, ww_tape linear groups: 59</title></rect>
+<text x="579.2" y="904.0" text-anchor="start" class="small">59</text>
+<rect x="548.2" y="908.0" width="50.1" height="12.0" rx="2" class="amber"><title>x86-64 with AVX-512, video frames on a 1 ns clock, delta-of-delta varints: 109</title></rect>
+<text x="602.3" y="918.0" text-anchor="start" class="small">109</text>
+<rect x="548.2" y="922.0" width="30.3" height="12.0" rx="2" class="green"><title>x86-64 with AVX-512, video frames on a 1 ns clock, Elias-Fano: 66</title></rect>
+<text x="582.5" y="932.0" text-anchor="start" class="small">66</text>
+<rect x="548.2" y="936.0" width="31.2" height="12.0" rx="2" class="tint-ink"><title>x86-64 with AVX-512, video frames on a 1 ns clock, raw 64-bit ticks: 68</title></rect>
+<text x="583.4" y="946.0" text-anchor="start" class="small">68</text>
+<line x1="548.2" y1="548.0" x2="548.2" y2="962.0" class="line"/>
+<text x="248.2" y="585.0" text-anchor="end">exact 1 ms period with a few gaps</text>
+<text x="248.2" y="653.0" text-anchor="end">1 ms period, ±300 ns jitter</text>
+<text x="248.2" y="721.0" text-anchor="end">bursty traffic</text>
+<text x="248.2" y="789.0" text-anchor="end">a system journal, 1 µs clock</text>
+<text x="248.2" y="857.0" text-anchor="end">video frames on their 60 000 Hz clock</text>
+<text x="248.2" y="925.0" text-anchor="end">video frames on a 1 ns clock</text>
+<rect x="258.2" y="989.0" width="12.0" height="10.0" rx="2" class="blue"/>
+<text x="275.2" y="998.0" text-anchor="start" class="small">ww_tape linear groups</text>
+<rect x="435.2" y="989.0" width="12.0" height="10.0" rx="2" class="amber"/>
+<text x="452.2" y="998.0" text-anchor="start" class="small">delta-of-delta varints</text>
+<rect x="619.2" y="989.0" width="12.0" height="10.0" rx="2" class="green"/>
+<text x="636.2" y="998.0" text-anchor="start" class="small">Elias-Fano</text>
+<rect x="719.2" y="989.0" width="12.0" height="10.0" rx="2" class="tint-ink"/>
+<text x="736.2" y="998.0" text-anchor="start" class="small">raw 64-bit ticks</text>
+<text x="258.2" y="1020.0" text-anchor="start" class="small soft">just bench-event-times on AArch64 with NEON, load average 3.50 before, 2.92 after.</text>
+<text x="258.2" y="1038.0" text-anchor="start" class="small soft">just bench-event-times on x86-64 with AVX-512, load average 5.81 before, 4.12 after.</text>
 </svg>

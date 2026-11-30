@@ -1,6 +1,6 @@
-| Recording | Seconds | MB/s of the recording | Times faster than the run |
-|---|---:|---:|---:|
-| with summaries of `phase_a` | 0.69 | 168 | 5221 |
-| without summaries | 0.61 | 183 | 5903 |
+| Recording | Seconds, AArch64 | Seconds, x86-64 | MB/s of the recording, AArch64 | MB/s of the recording, x86-64 | Times faster than the run, AArch64 | Times faster than the run, x86-64 |
+|---|---:|---:|---:|---:|---:|---:|
+| with summaries of `phase_a` | 0.84 | 0.69 | 138 | 168 | 4303 | 5221 |
+| without summaries | 0.75 | 0.61 | 148 | 183 | 4792 | 5903 |
 
-`just bench-drive` on build-1, load average 3.46 before, 3.43 after.
+`just bench-drive`, load average 2.93 before, 2.86 after on AArch64 with NEON; 3.46 before, 3.43 after on x86-64 with AVX-512.

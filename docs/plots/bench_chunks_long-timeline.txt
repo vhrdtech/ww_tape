@@ -1,6 +1,6 @@
-| Read | Reads | ms | ns per chunk |
-|---|---:|---:|---:|
-| `TapeReader::series_timeline` | 23 | 1.27 | 127 |
-| every chunk head (`TapeReader::read_chunk_head`) | 20 003 | 11.49 | 1149 |
+| Read | Reads | ms, AArch64 | ms, x86-64 | ns per chunk, AArch64 | ns per chunk, x86-64 |
+|---|---:|---:|---:|---:|---:|
+| `TapeReader::series_timeline` | 23 | 1.03 | 1.27 | 103 | 127 |
+| every chunk head (`TapeReader::read_chunk_head`) | 20 003 | 7.24 | 11.49 | 724 | 1149 |
 
-`just bench-chunks` on build-1, load average 3.33 before, 3.33 after.
+`just bench-chunks`, load average 3.02 before, 3.02 after on AArch64 with NEON; 3.33 before, 3.33 after on x86-64 with AVX-512.

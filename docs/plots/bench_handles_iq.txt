@@ -1,10 +1,10 @@
-| Writer | Tracks | ms | MS/s | MB/s written | vs direct | Waits |
+| Writer | Tracks | ms, AArch64 / x86-64 | MS/s, AArch64 / x86-64 | MB/s written, AArch64 / x86-64 | vs direct, AArch64 / x86-64 | Waits, AArch64 / x86-64 |
 |---|---:|---:|---:|---:|---:|---:|
-| direct | 1 | 1410 | 226.9 | 693 | 1.00 | 0 |
-| mux | 1 | 1379 | 232.0 | 709 | 1.02 | 0 |
-| direct | 4 | 1445 | 221.5 | 677 | 1.00 | 0 |
-| mux | 4 | 389 | 822.3 | 2513 | 3.71 | 0 |
-| direct | 16 | 1407 | 227.4 | 695 | 1.00 | 0 |
-| mux | 16 | 376 | 851.0 | 2601 | 3.74 | 1212 |
+| direct | 1 | 2653 / 1410 | 120.6 / 226.9 | 369 / 693 | 1.00 | 0 |
+| mux | 1 | 2521 / 1379 | 126.9 / 232.0 | 388 / 709 | 1.05 / 1.02 | 0 |
+| direct | 4 | 2630 / 1445 | 121.7 / 221.5 | 372 / 677 | 1.00 | 0 |
+| mux | 4 | 669 / 389 | 478.0 / 822.3 | 1461 / 2513 | 3.93 / 3.71 | 0 |
+| direct | 16 | 2639 / 1407 | 121.2 / 227.4 | 371 / 695 | 1.00 | 0 |
+| mux | 16 | 380 / 376 | 841.7 / 851.0 | 2572 / 2601 | 6.94 / 3.74 | 1190 / 1212 |
 
-`just bench-handles` on build-1, load average 4.21 before, 4.43 after.
+`just bench-handles`, load average 4.83 before, 4.56 after on AArch64 with NEON; 4.21 before, 4.43 after on x86-64 with AVX-512.
