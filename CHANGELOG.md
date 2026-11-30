@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.16.2] - 2026-11-30
+
 ### Fixes
 
 - A cut past one run's carried blocks leaves out the oldest tracks; keyed and wanted alone get `CarryTooLong` (WRITE-17).
