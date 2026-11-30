@@ -176,7 +176,7 @@ impl Says {
             match (found, pin.machine) {
                 (Some(s), _) => *s = s.replacen(pin.shown.as_str(), " ", 1),
                 (None, None) => {
-                    problems.push(format!("the page lacks \"{}\": {}", pin.shown, pin.what))
+                    problems.push(format!("the page lacks \"{}\": {}", pin.shown, pin.what));
                 }
                 (None, Some(m)) => problems.push(format!(
                     "the page lacks \"{}\" in a sentence naming {}: {}",
