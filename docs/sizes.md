@@ -5,9 +5,8 @@ level: advanced
 # Sizes and speeds
 
 A recorder is planned around two questions: how much disk a recording takes, and whether the host keeps up with it.
-This page answers both from measured numbers, first for the drive's hour and then for each part of the writer and the
-reader. The drive's hour takes 110 MiB, and the phase current makes up most of it. The host records the hour far faster
-than the drive runs it.
+This page answers both from measured numbers. The drive's hour takes 110 MiB, and the phase current makes up most of
+it. The host records the hour far faster than the drive runs it.
 
 ## Where the numbers come from
 
@@ -196,7 +195,8 @@ measures each part on a series chunk of 1 MiB, which holds 524 288 `i16` samples
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/chunk_cost.svg"
-<figcaption>What a 1 MiB series chunk costs the writer, µs per chunk. The content hash takes most of <code>TapeWriter::write_chunk</code> on both. Drawn by
+<figcaption>What a 1 MiB series chunk costs the writer, µs per chunk. The content hash takes most of
+<code>TapeWriter::write_chunk</code> on both. Drawn by
 <code>ww_tape_figures</code> from each machine's <code>chunks.json</code>.</figcaption>
 </figure>
 
@@ -208,8 +208,8 @@ On x86-64, [`TapeWriter::write_chunk`] takes about 530 µs per chunk, and the ha
 - the rest of the writer: 330 µs per MiB, of which the copy with its CRCs takes 52 µs;
 - a reader's check of the CRCs of the whole block: 32 µs.
 
-On AArch64 it takes about 1500 µs, the hash 1400 µs. The rest takes 95 µs per MiB on AArch64, the copy with its CRCs
-69 µs and a reader's check 49 µs.
+On AArch64 it takes about 1500 µs, the hash 1400 µs: BLAKE3 runs its portable code there, without NEON. The rest
+takes 95 µs per MiB on AArch64, the copy with its CRCs 69 µs and a reader's check 49 µs.
 
 A writer into a growing memory sink spends more, since the sink copies its bytes as it grows.
 

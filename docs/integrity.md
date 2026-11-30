@@ -26,7 +26,8 @@ proves. The bench `levels` writes chunks into a memory tape at each level:
 --8<-- "docs/plots/bench_levels_write.txt"
 
 On x86-64, a 1 MiB series chunk takes 35 % of the time of `Full` at `CrcOnly` and 26 % at `None`. On AArch64 it takes
-11 % and 7.4 %. What is left at `None` is mostly the copy into memory.
+11 % and 7.4 %, since BLAKE3 runs its portable code there and `Full` hashes slowly. What is left at `None` is mostly
+the copy into memory.
 
 ## The seal
 

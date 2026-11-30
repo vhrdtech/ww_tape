@@ -11,6 +11,7 @@ benchmarks, golden files and book pages.
 - Book: every bench chart and table shows the x86-64 and the AArch64 machine, named by hardware (REPO-85).
 - Book: a sentence quoting a measured time names its machine; a test holds prose numbers to that (REPO-85).
 - Book: "Running the benches", a page of its own beside "Sizes and speeds" (REPO-85).
+- Book: the hash numbers say that AArch64 runs BLAKE3's portable code, without NEON (REPO-85).
 - `just bench-book` writes into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64` (REPO-85).
 
 ### Fixes

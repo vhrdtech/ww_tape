@@ -49,7 +49,8 @@ several times each, alternating which goes first. The tables give the shortest, 
 
 --8<-- "docs/plots/bench_archive_parallel_resume.txt"
 
-BLAKE3's own multithreaded hashing is a ceiling for hashing one piece, not a stand-in. A piece's content hash chains
+BLAKE3's own multithreaded hashing is a ceiling for hashing one piece, not a stand-in. On AArch64 BLAKE3 runs its
+portable code, without NEON, so every hash there is slower. A piece's content hash chains
 and substitutes chunk payloads. It is not one buffer to hand to `update_rayon`.
 
 --8<-- "docs/plots/bench_archive_parallel_blake3_raw.txt"
