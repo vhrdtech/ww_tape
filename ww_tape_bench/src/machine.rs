@@ -69,12 +69,14 @@ pub fn build() -> Build {
     }
 }
 
-/// The model name of the first CPU in `/proc/cpuinfo`'s text.
+/// The model name of the first CPU in `/proc/cpuinfo`'s text; where it gives none, as on AArch64, the CPU named from
+/// its cores' implementer and part ([crate::midr]).
 fn cpu_model(cpuinfo: &str) -> Option<String> {
     cpuinfo
         .lines()
         .find_map(|l| l.strip_prefix("model name")?.split_once(':'))
         .map(|(_, v)| v.trim().to_owned())
+        .or_else(|| crate::midr::name(cpuinfo))
 }
 
 #[cfg(target_arch = "x86_64")]

@@ -13,6 +13,10 @@ benchmarks, golden files and book pages.
 - Book: "Running the benches", a page of its own beside "Sizes and speeds" (REPO-85).
 - `just bench-book` writes into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64` (REPO-85).
 
+### Fixes
+
+- A bench report names an AArch64 CPU from its cores' MIDR implementer and part, not `unknown CPU` (REPO-85).
+
 ### Breaking
 
 - Bench reports carry no host name: `Machine::host` is gone; a report names the hardware only (REPO-85).

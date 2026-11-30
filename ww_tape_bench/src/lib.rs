@@ -31,6 +31,7 @@
 
 mod discard;
 mod machine;
+mod midr;
 mod rng;
 
 pub use discard::{Discard, DiscardSink, NoSource};

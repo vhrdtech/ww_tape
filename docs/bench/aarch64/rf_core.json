@@ -33,7 +33,7 @@
   ],
   "machine": {
     "virtual_machine": false,
-    "cpu": "unknown CPU",
+    "cpu": "Apple M1 Max, 2 Icestorm and 8 Firestorm cores",
     "cpus": 10,
     "arch": "aarch64",
     "extensions": [

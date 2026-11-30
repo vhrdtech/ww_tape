@@ -1,4 +1,4 @@
 The bench ran on two machines, each a release build at opt-level 3 of commit `099be2b0`:
 
-- AArch64 with NEON: a physical machine, 10 logical CPUs (NEON, CRC), 30 GiB of memory, 10 build jobs, load average 4.17 to 4.36.
+- AArch64 with NEON: a physical machine, 10 logical CPUs (Apple M1 Max, 2 Icestorm and 8 Firestorm cores; NEON, CRC), 30 GiB of memory, 10 build jobs, load average 4.17 to 4.36.
 - x86-64 with AVX-512: a virtual machine, 14 logical CPUs (AMD EPYC-Genoa Processor; SSE4.2, AVX2, AVX-512), 35 GiB of memory, 14 build jobs, load average 5.04 to 5.04.
