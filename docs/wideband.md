@@ -163,8 +163,9 @@ muxes and codec. With the most channels and muxes it then writes chains of piece
 
 --8<-- "docs/plots/bench_wideband_writer.txt"
 
-Without a disk, enough channels and muxes reach the full rate. With a disk, a second of the receiver is about 3.1 GB,
-more than one disk of a common PC writes in a second. That is why the receiver keeps the band in memory and writes
+Without a disk, enough channels and muxes reach the full rate on both machines, on AArch64 with `RAW` only. With a
+disk, a second of the receiver is about 3.1 GB, more than one disk of a common PC writes in a second. The disk of the
+x86-64 virtual machine takes 156 MB/s, and the AArch64 machine's 2429 MB/s. That is why the receiver keeps the band in memory and writes
 only the bursts.
 
 | Column | Means |

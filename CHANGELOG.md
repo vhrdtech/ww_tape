@@ -9,6 +9,9 @@ benchmarks, golden files and book pages.
 ### Features
 
 - Book: every bench chart and table shows the x86-64 and the AArch64 machine, named by hardware (REPO-85).
+- Book: a sentence quoting a measured time names its machine; a test holds prose numbers to that (REPO-85).
+- Book: "Running the benches", a page of its own beside "Sizes and speeds" (REPO-85).
+- `just bench-book` writes into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64` (REPO-85).
 
 ### Breaking
 

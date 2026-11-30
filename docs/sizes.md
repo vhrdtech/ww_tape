@@ -11,14 +11,12 @@ than the drive runs it.
 
 ## Where the numbers come from
 
-Every number on this page comes from a bench in the repository, by way of three steps:
-
-1. `just bench-book` runs every bench at release and writes each report as JSON into `docs/bench/`.
-2. `just book-figures` draws the charts and tables of this page from those files.
-3. A test fails when a chart differs from its report, or when this page's text writes a number no report holds.
+Every number on this page comes from a bench report in `docs/bench/`, and a test fails when the page differs from its
+reports. [Running the benches](benches.md) says how the reports are made and how to measure again.
 
 A report names the commit and the build it ran, and the machine and the load average before and after each table.
-Load slows a time, but never changes a size.
+Load slows a time, but never changes a size. Charts and tables show two machines, x86-64 and AArch64; a sentence
+quoting a time names its machine.
 
 --8<-- "docs/plots/bench_machine.txt"
 
@@ -32,7 +30,7 @@ it.
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/drive_sizes.svg"
 <figcaption>Where the bytes of the drive's hour go, on a log scale. Series chunks of the phase current hold most of
-them. Drawn by <code>ww_tape_figures</code> from <code>docs/bench/drive.json</code>.</figcaption>
+them. Drawn by <code>ww_tape_figures</code> from each machine's <code>drive.json</code>.</figcaption>
 </figure>
 
 --8<-- "docs/plots/bench_drive_sizes.txt"
@@ -60,8 +58,8 @@ sample and frame as it goes, so this time includes making the signals as well as
 
 --8<-- "docs/plots/bench_drive_write.txt"
 
-The hour takes 0.69 s with summaries and 0.61 s without them. The host records the run 5200 times faster than the
-drive produces it.
+The hour takes 0.69 s with summaries and 0.61 s without on x86-64, and 0.84 s and 0.75 s on AArch64. The x86-64
+machine records the run 5200 times faster than the drive, and AArch64 4300 times faster.
 
 ## Samples: fixed point first
 
@@ -86,10 +84,10 @@ The bench also runs four float codecs the format doesn't have, to show what ALP 
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/sample_codecs.svg"
-<figcaption>The same quantities as fixed point and as floats, per data set: ratio to the raw floats (left, larger
-is better) and decode time per value (right). The best other float codec is named at its bar, and the load the bench
-ran at is under the legend. Drawn by <code>ww_tape_figures</code> from
-<code>docs/bench/sample_codecs.json</code>.</figcaption>
+<figcaption>The same quantities as fixed point and as floats, per data set: ratio to the raw floats (top, larger
+is better) and decode time per value on each machine (below). The best other float codec
+is named at its bar. Drawn by <code>ww_tape_figures</code> from
+each machine's <code>sample_codecs.json</code>.</figcaption>
 </figure>
 
 ### Why fixed point beats floats
@@ -106,15 +104,16 @@ Floats that a device didn't choose still need a codec. ALP is the codec for floa
 0.1 it is 2.5 to 5.7 times smaller than the best other float codec.
 
 The XOR codecs win on two sets: by 6 % on speech and by 15 % on ADC × 3.3/4096 as `f64`. They decode 3.4 to 10 times
-slower than the bit-packed codecs, since each value waits for the one before it.
+slower than the bit-packed codecs on x86-64, and 3.3 to 9.6 times slower on AArch64. Each value waits for the one before
+it.
 
 A writer could try ALP and `FLOAT_DELTA` on each chunk and keep the smaller. That pair is the best float codec on four
 of the seven sets, and within 13 % of the best on the others.
 
 ??? note "Every codec on every data set"
 
-    The bench runs in about 17 s. `just bench-sample-codecs` fetches the speech file into `target/bench-data` once
-    and checks its hash before it decodes it.
+    The bench runs in about 17 s on x86-64 and about 18 s on AArch64. `just bench-sample-codecs` fetches the speech
+    file into `target/bench-data` once and checks its hash before it decodes it.
 
     --8<-- "docs/plots/bench_sample_codecs_codecs.txt"
 
@@ -132,13 +131,15 @@ with three other codecs:
   every 128 events;
 - Elias-Fano, which stores the low bits of each tick as they are and the high bits in unary.
 
-One workload reads this machine's own system journal: 5.4 million entries of the last 20 days.
+One workload reads 20 days of the machine's own system journal: 5.4 million entries on x86-64 and 5.5 million entries
+on AArch64.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/event_times.svg"
-<figcaption>Event start ticks per workload: bytes per event on a log scale (left), and the time to find the first
-event at or after a tick (right), with the load the bench ran at under the legend. Linear groups are smallest on
-periodic data. Drawn by <code>ww_tape_figures</code> from <code>docs/bench/event_times.json</code>.</figcaption>
+<figcaption>Event start ticks per workload on each machine: bytes per event on a log scale (top), and the time to
+find the first event at or after a tick (below). Linear groups are smallest on
+periodic data. Drawn by
+<code>ww_tape_figures</code> from each machine's <code>event_times.json</code>.</figcaption>
 </figure>
 
 With a 1 ms period and ±300 ns of jitter, an event takes 1.4 bytes. The varints take 2.0 and Elias-Fano 2.8. An
@@ -146,9 +147,11 @@ exact period takes 0.014 bytes. Bursty traffic is the one generated case where t
 against 2.6 for the varints.
 
 There, the linear groups pay 1.2 bytes per event for random access. A varint reader walks from its skip entry to the
-item it fetches, while the linear groups read any item directly. With the linear groups, the first event at or after a
-tick takes 9.0 to 410 ns to find. With the varints it takes 100 to 430 ns. Elias-Fano finds a tick faster on two
-workloads, at a larger size on periodic data.
+item it fetches, while the linear groups read any item directly.
+
+On x86-64 the linear groups take 9.0 to 410 ns to find a tick, and the varints take 100 to 430 ns. On AArch64 they take
+9.1 to 260 ns to find a tick, and the varints take 150 to 460 ns. Elias-Fano is faster on two workloads on x86-64 and
+on four workloads on AArch64, at a larger size on periodic data.
 
 ??? note "Every codec on every workload"
 
@@ -181,8 +184,8 @@ statistic at a time, one pass each, on nodes of 1024 frames.
 
 --8<-- "docs/plots/bench_summaries_kernels.txt"
 
-On `i16` the AVX2 kernel reaches 8500 MB/s, against 1600 MB/s one statistic at a time. The portable kernel reaches
-4200 MB/s.
+On x86-64 and `i16`, the AVX2 kernel reaches 8500 MB/s, against 1600 MB/s one statistic at a time. The portable kernel
+reaches 4200 MB/s there. AArch64 has only the portable kernel: 7800 MB/s on `i16`, against 1700 MB/s one at a time.
 
 ## What the writer spends
 
@@ -193,18 +196,20 @@ measures each part on a series chunk of 1 MiB, which holds 524 288 `i16` samples
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/chunk_cost.svg"
-<figcaption>What a 1 MiB series chunk costs the writer, µs per chunk, with the load the bench ran at under the
-legend. The content hash takes most of <code>TapeWriter::write_chunk</code>. Drawn by
-<code>ww_tape_figures</code> from <code>docs/bench/chunks.json</code>.</figcaption>
+<figcaption>What a 1 MiB series chunk costs the writer, µs per chunk. The content hash takes most of <code>TapeWriter::write_chunk</code> on both. Drawn by
+<code>ww_tape_figures</code> from each machine's <code>chunks.json</code>.</figcaption>
 </figure>
 
 --8<-- "docs/plots/bench_chunks_writer.txt"
 
-[`TapeWriter::write_chunk`] takes about 530 µs per chunk, and the hash takes 200 µs of that:
+On x86-64, [`TapeWriter::write_chunk`] takes about 530 µs per chunk, and the hash takes 200 µs of that:
 
 - the content hash: 200 µs;
 - the rest of the writer: 330 µs per MiB, of which the copy with its CRCs takes 52 µs;
 - a reader's check of the CRCs of the whole block: 32 µs.
+
+On AArch64 it takes about 1500 µs, the hash 1400 µs. The rest takes 95 µs per MiB on AArch64, the copy with its CRCs
+69 µs and a reader's check 49 µs.
 
 A writer into a growing memory sink spends more, since the sink copies its bytes as it grows.
 
@@ -261,8 +266,9 @@ the chunk and doesn't time them.
 --8<-- "docs/plots/bench_rf_core_writer.txt"
 
 `PACKED12_LSB` stores a sample in 3.1 bytes, against 4.1 bytes with `RAW`. `DELTA` saves little more, since the noise of
-the band leaves the differences of neighbours nearly as wide as the samples. The codec takes the largest share of the
-writer's time, more than `write_chunk` with its CRCs and its hash.
+the band leaves the differences of neighbours nearly as wide as the samples. On x86-64, the codec takes more of the
+writer's time than writing the chunk. On AArch64 the codec and writing the chunk take
+similar shares of the writer's time.
 
 The same bench then reads 10 s of the capture back from memory. It checks every chunk and decodes it.
 
@@ -278,24 +284,5 @@ back.
 
 --8<-- "docs/plots/bench_rf_chain_read.txt"
 
-The writer thread is busy the whole run and sustains 21 million samples a second, a little more than the capture.
-
-## Running the measurements again
-
-One recipe reruns every number on this page:
-
-```console
-$ just jobs=4 bench-book   # every bench at release, into docs/bench/*.json
-$ just book-figures        # the charts and tables of this page, from those files
-```
-
-The run has a few conditions:
-
-- Each bench runs on one core, except the RF chain with its worker threads.
-- `bench-book` refuses a tree with changes, since a report names its commit.
-- The RF chain needs as many GiB of free disk as `rf_gib` names, in `rf_dir` under `target/` by default.
-
-Run the recipe on a quiet machine, and compare the load average under each table with your own run. `--help` lists
-each bench's settings.
-
-After a rerun, `cargo nextest run -p ww_tape_figures` names each number of this page that changed.
+The writer thread is busy the whole run. It sustains 21 million samples a second on x86-64, a little more than the
+capture, and 166 million on AArch64.

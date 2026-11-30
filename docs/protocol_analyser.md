@@ -199,8 +199,9 @@ The columns of the window table read as follows:
 | Tape MB per s | what a second of the link takes in memory |
 | Window s | how many seconds of the link half the machine's memory holds: how long a verdict may wait |
 
-In one chain, the mux's writing thread sets the pace: more receive queues do not raise it. A chain per port splits the
-copying over two writing threads, and with 4 queues a port the capture runs ahead of the link.
+On x86-64, the mux's writing thread sets the pace of one chain: more receive queues do not raise it. On AArch64, 4
+queues a port take one chain ahead of the link. A chain per port splits the copying over two writing threads. With 4
+queues a port, it runs ahead of the link on both machines.
 
 --8<-- "docs/plots/bench_ethernet_triage.txt"
 
@@ -222,9 +223,10 @@ Some captures must keep every frame. The analyser then writes its chain straight
 pace. A chain at the line rate writes about 2.5 GB a second.
 
 One track has one producer: its handle encodes and hashes its chunks on that producer's thread. A port's 1.2 GB of
-frames a second on one thread is more than one core encodes, hashes and copies. So each port spreads its flows over
-receive queues, as a network card does. Each queue has a capture thread, a decoder thread and its own three tracks.
-The test `tests/ethernet.rs` checks that four queues hold exactly the frames of one, at the same ticks.
+frames a second is about what one core of x86-64 encodes, hashes and copies. It is twice what one core of AArch64 does.
+So each port spreads its flows over receive queues, as a network card does.
+
+Each queue has a capture thread, a decoder thread and its own three tracks. The test `tests/ethernet.rs` checks that four queues hold exactly the frames of one, at the same ticks.
 
 `just bench-ethernet` also records 2 s of the link at full speed through one or two muxes. It first writes into a store
 that keeps no bytes, which measures the encoding and the writing thread. It then writes chains of piece files on the
@@ -233,8 +235,9 @@ disk:
 --8<-- "docs/plots/bench_ethernet_writer.txt"
 
 The waits count the times a handle found the mux's queue full. Without a disk, enough receive queues keep up with the
-link. With a disk, the disk is the limit, which is why the analyser keeps the link in memory and writes only what it
-keeps.
+link on both machines. With a disk, the disk of the x86-64 virtual machine is the limit: it takes 146 MB/s, 0.06 of
+the link. The AArch64 machine's disk keeps up with 4 queues a port. A disk slower than the link is why the analyser
+keeps the link in memory and writes only what it keeps.
 
 ## Compressing the payloads
 
@@ -259,7 +262,7 @@ codec costs.
 
 On random payloads, LZ4 saves the few percent that the repeated headers of a chunk give. It costs the encoder's CPU
 time on every byte it cannot shrink, so the `Raw` rows run faster. On plaintext, LZ4 cuts the chain to a quarter of its
-bytes, at the price of more CPU time per frame.
+bytes. On x86-64 that costs more CPU time per frame; on AArch64 it costs none.
 
 Which is worth it depends on what the chain is short of: the disk's bytes or the capture's cores. This capture is
 limited by its cores and its payloads are random, so it is `Raw`. A link of plaintext protocols recorded to a disk that

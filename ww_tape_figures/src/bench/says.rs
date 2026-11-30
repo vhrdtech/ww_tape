@@ -388,7 +388,7 @@ pub fn says(sets: &[Set]) -> anyhow::Result<Says> {
         samples(r, &mut pins)?;
         events(r, &mut pins)?;
         writer(r, &mut pins, &mut named_)?;
-        rf(r)?;
+        rf(r, &mut pins)?;
         for n in named_ {
             all.entry(n).or_default().insert(m);
         }
@@ -525,7 +525,7 @@ fn events(r: &Reports, pins: &mut Vec<(String, String)>) -> anyhow::Result<()> {
     ));
     pins.push((
         "the time the varints take to find a tick, over the workloads".to_owned(),
-        format!("takes {} ns.", range(&varints)?),
+        format!("take {} ns", range(&varints)?),
     ));
     pins.push((
         "the workloads where Elias-Fano finds a tick faster than the linear groups".to_owned(),
@@ -618,9 +618,9 @@ fn writer(
     Ok(())
 }
 
-/// The claims of the radio capture's section: `DELTA` saves little over `PACKED12_LSB`, and the codec takes more of
-/// the writer's time than `write_chunk`.
-fn rf(r: &Reports) -> anyhow::Result<()> {
+/// The claims of the radio capture's section: `DELTA` saves little over `PACKED12_LSB`, and which of the codec and
+/// `write_chunk` takes more of the writer's time, as the page writes it: one for both codecs, or similar shares.
+fn rf(r: &Reports, pins: &mut Vec<(String, String)>) -> anyhow::Result<()> {
     let t = table(&r.rf_core, "writer")?;
     let bytes = |codec: &str| at(t, &[codec], "Bytes per sample");
     let (packed, delta) = (bytes("`PACKED12_LSB`")?, bytes("`DELTA`")?);
@@ -628,16 +628,25 @@ fn rf(r: &Reports) -> anyhow::Result<()> {
         delta < packed && delta > packed * 0.9,
         "the page says DELTA saves little over PACKED12_LSB: {delta} against {packed} bytes per sample"
     );
+    let mut shares = Vec::new();
     for codec in ["`PACKED12_LSB`", "`DELTA`"] {
-        let (coding, write) = (
-            at(t, &[codec], "Codec ms/s")?,
-            at(t, &[codec], "`write_chunk` ms/s")?,
-        );
-        ensure!(
-            coding > write,
-            "the page says the codec takes more than write_chunk: {codec} {coding} against {write} ms/s"
-        );
+        shares.push(at(t, &[codec], "Codec ms/s")? / at(t, &[codec], "`write_chunk` ms/s")?);
     }
+    let shown = if shares.iter().all(|&x| x > 1.0) {
+        "the codec takes more of the writer's time than writing the chunk"
+    } else if shares.iter().all(|&x| x < 1.0) {
+        "writing the chunk takes more of the writer's time than the codec"
+    } else {
+        ensure!(
+            shares.iter().all(|x| (0.5..2.0).contains(x)),
+            "the page says the codec and write_chunk take similar shares: {shares:?}"
+        );
+        "the codec and writing the chunk take similar shares of the writer's time"
+    };
+    pins.push((
+        "which of the codec and write_chunk takes more of the RF writer's time".to_owned(),
+        shown.to_owned(),
+    ));
     Ok(())
 }
 

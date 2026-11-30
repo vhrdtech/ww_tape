@@ -905,7 +905,7 @@ fn machine_of(sets: &[Set], pick: impl Fn(&Reports) -> Vec<&Report>) -> anyhow::
         let kind = if m.virtual_machine {
             "a virtual machine"
         } else {
-            "a machine"
+            "a physical machine"
         };
         let mut about: Vec<String> = Vec::new();
         if m.cpu != "unknown CPU" {
@@ -926,11 +926,11 @@ fn machine_of(sets: &[Set], pick: impl Fn(&Reports) -> Vec<&Report>) -> anyhow::
         };
         let memory = m
             .memory_bytes
-            .map_or_else(String::new, |b| format!(" and {} GiB of memory", b >> 30));
-        let jobs = first
-            .build
-            .jobs
-            .map_or_else(|| "the default jobs".to_owned(), |j| format!("{j} jobs"));
+            .map_or_else(String::new, |b| format!(", {} GiB of memory", b >> 30));
+        let jobs = first.build.jobs.map_or_else(
+            || "default build jobs".to_owned(),
+            |j| format!("{j} build jobs"),
+        );
         let build = if shared {
             String::new()
         } else {
@@ -938,8 +938,7 @@ fn machine_of(sets: &[Set], pick: impl Fn(&Reports) -> Vec<&Report>) -> anyhow::
         };
         writeln!(
             out,
-            "- {}: {kind} with {} logical CPUs{about}{memory}{build}, built with {jobs}. The load average ran from \
-             {lo:.2} to {hi:.2} across the tables.",
+            "- {}: {kind}, {} logical CPUs{about}{memory}{build}, {jobs}, load average {lo:.2} to {hi:.2}.",
             s.legend, m.cpus,
         )?;
     }
