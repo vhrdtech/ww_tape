@@ -223,10 +223,11 @@ Some captures must keep every frame. The analyser then writes its chain straight
 pace. A chain at the line rate writes about 2.5 GB a second.
 
 One track has one producer: its handle encodes and hashes its chunks on that producer's thread. A port's 1.2 GB of
-frames a second is about what one core of x86-64 encodes, hashes and copies. It is twice what one core of AArch64 does.
-So each port spreads its flows over receive queues, as a network card does.
+frames a second on one thread is more than one core of AArch64 encodes, hashes and copies. One core of x86-64 just
+keeps up with it. So each port spreads its flows over receive queues, as a network card does.
 
-Each queue has a capture thread, a decoder thread and its own three tracks. The test `tests/ethernet.rs` checks that four queues hold exactly the frames of one, at the same ticks.
+Each queue has a capture thread, a decoder thread and its own three tracks. The test `tests/ethernet.rs` checks that
+four queues hold exactly the frames of one, at the same ticks.
 
 `just bench-ethernet` also records 2 s of the link at full speed through one or two muxes. It first writes into a store
 that keeps no bytes, which measures the encoding and the writing thread. It then writes chains of piece files on the
