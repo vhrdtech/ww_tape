@@ -1,7 +1,10 @@
 //! Waiting for a chain's files to change: inotify on Linux, else the poll interval alone.
 //!
-//! A thread waits in [Wake::wait]. A task waits in [Wake::changed], a future woken by a thread of the follower's
-//! own that does the same wait: no async runtime is needed, and none is blocked.
+//! A thread waits in [FollowWake::wait], also one that doesn't hold the follower ([ChainFollower::wake]). A task
+//! waits in [Wake::changed], a future woken by a thread of the follower's own that does the same wait: no async
+//! runtime is needed, and none is blocked.
+//!
+//! [ChainFollower::wake]: super::ChainFollower::wake
 
 use std::future::Future;
 use std::io;
@@ -15,10 +18,70 @@ use std::time::Duration;
 #[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
 
-/// Wakes a follower when a file of its directory changed, or after a poll interval at most.
-pub(crate) struct Wake {
+/// Wakes a thread when a file of a chain changed: a watch of the chain's directory of its own
+/// ([ChainFollower::wake]).
+///
+/// It is `Send` and `Sync`, and borrows no follower: one thread waits in [Self::wait] while another reads with the
+/// follower. A change made after the handle was made, and since its last wait returned, ends the next wait at once:
+/// the watch queues it. So no change is lost between a [ChainFollower::try_next] that found nothing and the wait
+/// after it. A wait may also return early, on a signal or a change the reader saw already: the reader looks again
+/// and waits again.
+///
+/// Without inotify (another system, or a directory that can't be watched) a wait lasts its `at_most`
+/// ([Self::watches]). A file system that doesn't report changes (some network file systems) wakes no wait either: a
+/// reader that must see such changes waits [FollowOptions::poll](super::FollowOptions::poll) at most.
+///
+/// [ChainFollower::wake]: super::ChainFollower::wake
+/// [ChainFollower::try_next]: super::ChainFollower::try_next
+pub struct FollowWake {
     #[cfg(target_os = "linux")]
     inotify: Option<Arc<OwnedFd>>,
+}
+
+impl FollowWake {
+    /// A watch of `dir` of its own; the poll alone when one can't be had.
+    pub(crate) fn new(dir: &Path) -> Self {
+        Self {
+            #[cfg(target_os = "linux")]
+            inotify: inotify(dir).map(Arc::new),
+        }
+    }
+
+    /// Whether a change of the files ends a wait before its `at_most` is up (inotify), as
+    /// [ChainFollower::is_woken](super::ChainFollower::is_woken).
+    pub fn watches(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        return self.inotify.is_some();
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
+
+    /// Return once a file of the chain changed after the handle was made or since the last wait returned, or
+    /// `at_most` passed.
+    ///
+    /// Several threads waiting on one handle at once share its watch: a change ends the waits under way, and the
+    /// first to return takes it from the ones still to come.
+    pub fn wait(&self, at_most: Duration) {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = &self.inotify {
+            wait_inotify(fd, None, at_most);
+            return;
+        }
+        std::thread::sleep(at_most);
+    }
+}
+
+impl core::fmt::Debug for FollowWake {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FollowWake")
+            .field("watches", &self.watches())
+            .finish()
+    }
+}
+
+/// Wakes a follower when a file of its directory changed, or after a poll interval at most.
+pub(crate) struct Wake {
+    watch: FollowWake,
     /// The thread that waits for a task, started at the first [Self::changed].
     task: Option<TaskWait>,
 }
@@ -28,28 +91,19 @@ impl Wake {
     /// interval it is given.
     pub(crate) fn new(dir: &Path) -> Self {
         Self {
-            #[cfg(target_os = "linux")]
-            inotify: inotify(dir).map(Arc::new),
+            watch: FollowWake::new(dir),
             task: None,
         }
     }
 
     /// Whether a change wakes it before the interval is up.
     pub(crate) fn watches(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        return self.inotify.is_some();
-        #[cfg(not(target_os = "linux"))]
-        false
+        self.watch.watches()
     }
 
     /// Return once a file of the directory changed, or `at_most` passed.
-    pub(crate) fn wait(&mut self, at_most: Duration) {
-        #[cfg(target_os = "linux")]
-        if let Some(fd) = &self.inotify {
-            wait_inotify(fd, None, at_most);
-            return;
-        }
-        std::thread::sleep(at_most);
+    pub(crate) fn wait(&self, at_most: Duration) {
+        self.watch.wait(at_most);
     }
 
     /// [Self::wait] as a future: ready once a file of the directory changed, or `at_most` passed. Dropped before,
@@ -68,7 +122,7 @@ impl Wake {
             Some(t) => t,
             None => TaskWait::start(
                 #[cfg(target_os = "linux")]
-                self.inotify.clone(),
+                self.watch.inotify.clone(),
             )?,
         };
         Ok(self.task.insert(task))

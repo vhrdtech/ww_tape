@@ -76,6 +76,11 @@ that wait for the next block: puts that belong with it, and a piece's end before
 blocks back until the block they wait for checks. It never hands out a block that a resume took back. At the tail of
 a piece whose [[close]] names the next piece, it moves on to that piece's file.
 
+The follower waits for a change of the chain's files: inotify on Linux, else it looks again after a poll interval. A
+thread that shares the follower with others, behind a lock, must not hold it while it waits. It waits on a handle
+from [`ChainFollower::wake`] instead, a watch of its own, and takes the lock only to read on. A write made after the
+handle was made ends its next wait at once. So no write is missed between a look that found nothing and the wait.
+
 Three pieces build on the follower:
 
 - [`TrackFollower`] gives the items of one [[track]], decoded as their [[chunks|chunk]] land, and reports a jump in

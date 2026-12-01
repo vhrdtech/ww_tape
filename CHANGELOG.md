@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `ChainFollower::wake`: a `FollowWake` that waits for the chain's files without holding the follower (READ-6).
+
 ### Fixes
 
 - A follower of a one-file chain named by a bare file name wakes on inotify, not only by poll (READ-6).

@@ -541,6 +541,90 @@ fn a_waiting_follower_wakes_for_each_write_and_ends_at_the_close() {
     seen.is_chain_of(&dir);
 }
 
+/// A wait that only a change of the files ends: a test that hangs here failed.
+#[cfg(target_os = "linux")]
+const AN_HOUR: Duration = Duration::from_secs(3600);
+
+/// A write made after the wake handle was made ends its wait at once, also one made before the wait began: the
+/// watch queues it. The follower then reads it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wake_handle_returns_for_a_write_made_before_its_wait() {
+    let dir = scratch("follow-wake-handle");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(4), MuxOptions::default()).unwrap();
+    let senders = define(&mux);
+    send(&senders[0], 0, 0);
+    mux.flush().unwrap();
+    let options = FollowOptions {
+        poll: AN_HOUR,
+        ..FollowOptions::default()
+    };
+    let mut f = ChainFollower::new(&dir, options).unwrap();
+    let mut seen = Seen::default();
+    seen.drain(&mut f);
+    let wake = f.wake();
+    assert!(wake.watches());
+    assert_eq!(wake.watches(), f.is_woken());
+
+    send(&senders[0], 0, 1);
+    mux.flush().unwrap();
+    wake.wait(AN_HOUR);
+    seen.drain(&mut f);
+    assert_eq!(seen.end_of(0), 100);
+    drop(senders);
+    mux.close().unwrap();
+}
+
+/// A thread waits on the wake handle while the follower is shared behind a lock: it waits without the lock, so
+/// another thread takes the lock while nothing is written, and the reader reads each write and ends at the close.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wake_handle_waits_without_the_follower_held() {
+    use std::sync::{Arc, Mutex};
+
+    let dir = scratch("follow-wake-shared");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(4), MuxOptions::default()).unwrap();
+    let options = FollowOptions {
+        poll: AN_HOUR,
+        ..FollowOptions::default()
+    };
+    let follower = Arc::new(Mutex::new(ChainFollower::new(&dir, options).unwrap()));
+    let wake = follower.lock().unwrap().wake();
+    let theirs = follower.clone();
+    let reader = std::thread::spawn(move || {
+        let mut seen = Seen::default();
+        loop {
+            {
+                let mut f = theirs.lock().unwrap();
+                seen.drain(&mut f);
+                if f.is_closed() {
+                    return seen;
+                }
+            }
+            wake.wait(AN_HOUR);
+        }
+    });
+    let senders = define(&mux);
+    for k in 0..6 {
+        for (t, s) in senders.iter().enumerate() {
+            send(s, t as u64, k);
+        }
+        mux.flush().unwrap();
+        // nothing is written until the lock is had: a reader holding it across its wait would hang this
+        drop(follower.lock().unwrap());
+    }
+    drop(senders);
+    mux.close().unwrap();
+    let seen = reader.join().unwrap();
+    assert_eq!(
+        (0..TRACKS).map(|t| seen.end_of(t)).collect::<Vec<_>>(),
+        [300; 3]
+    );
+    seen.is_chain_of(&dir);
+}
+
 /// A follower started at the end hands out only what is written later, with the definitions already held; one
 /// started at the newest piece begins with that piece's head.
 #[test]

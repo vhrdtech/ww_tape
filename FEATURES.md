@@ -355,7 +355,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
 - ✅ **READ-6 Followers of a live chain**
 
-  `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands out only blocks that check. A torn end is read again once a resume has cut it back, and a block the resume took back is never handed out. `TrackFollower` decodes one track and reports item-number gaps as lost items; `ChainFollower::track_of` follows one owner's track in a chain several owners write. `TimeMerge` merges chains by time, and `TapeMux::watch` shows readers in the writer's process what is written and synced.
+  `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands out only blocks that check. A torn end is read again once a resume has cut it back, and a block the resume took back is never handed out. `TrackFollower` decodes one track and reports item-number gaps as lost items; `ChainFollower::track_of` follows one owner's track in a chain several owners write. `ChainFollower::wake` hands out a `FollowWake`, a watch of its own that a thread waits on without holding the follower. `TimeMerge` merges chains by time, and `TapeMux::watch` shows readers in the writer's process what is written and synced.
 
   Read more: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written). Tests `follow.rs` (a writer process killed and resumed), `progress.rs`.
 

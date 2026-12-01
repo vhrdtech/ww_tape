@@ -20,7 +20,9 @@
 //! It wakes on inotify where there is one (Linux), else it looks again every [FollowOptions::poll]; the poll also
 //! bounds a wait under inotify, for file systems that don't report changes. A task waits as a thread does, in
 //! [ChainFollower::wait_next_async] and [TrackFollower::wait_next_async]: a thread of the follower's own does the
-//! waiting and wakes it, so they need no async runtime.
+//! waiting and wakes it, so they need no async runtime. A thread that must not hold the follower while it waits (one
+//! that shares it behind a lock) waits on a watch of its own ([ChainFollower::wake]), then reads with
+//! [ChainFollower::try_next].
 //!
 //! Several chains, one per process, merge by time in a [TimeMerge].
 
@@ -45,6 +47,8 @@ use ww_tape::{
 
 pub use merge::{Merged, TimeMerge};
 pub use track::{SeriesSamples, TrackError, TrackFollower, TrackItem, TrackItems};
+
+pub use wake::FollowWake;
 
 use crate::piece_name;
 use wake::Wake;
@@ -310,6 +314,15 @@ impl ChainFollower {
     /// Whether a change of the files wakes a wait (inotify), or only the poll interval does.
     pub fn is_woken(&self) -> bool {
         self.wake.watches()
+    }
+
+    /// A handle that waits for the chain's files to change without the follower: a watch of its own.
+    ///
+    /// A thread waits in [FollowWake::wait] while another holds the follower, then reads with [Self::try_next]. A
+    /// change after this returns, and before or during a wait, ends that wait. So a reader that waits with the
+    /// handle after a [Self::try_next] that found nothing misses no write.
+    pub fn wake(&self) -> FollowWake {
+        FollowWake::new(watched(&self.path, self.options.tapes))
     }
 
     /// The file of piece `seq`.
