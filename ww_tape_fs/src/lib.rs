@@ -12,6 +12,8 @@
 //!   [Integrity::Full](ww_tape::Integrity::Full) in place. [chain] opens a chain in a directory: [chain::create], [chain::resume].
 //! - [follow] reads a chain while another process writes it: [follow::ChainFollower] hands out each block once it
 //!   checks, [follow::TrackFollower] one track's items, [follow::TimeMerge] merges several chains by time.
+//! - [mapped] maps a tape file into memory ([mapped::MappedTape]): a chunk's items are slices of the mapping, held
+//!   alive by their hold, each payload segment checked once; a refresh sees the file grow and refuses one rewritten.
 //! - [mux] opens a chain in a directory written from a [TapeMux](ww_tape_mux::TapeMux)'s writing thread:
 //!   [mux::create], [mux::resume].
 //! - [check] verifies and range-hashes every piece named, one at a time or, with the `parallel` cargo feature, in
@@ -51,6 +53,8 @@ pub mod chain;
 pub mod check;
 pub mod follow;
 mod lock;
+#[cfg(unix)]
+pub mod mapped;
 pub mod mux;
 mod seal;
 mod sink;

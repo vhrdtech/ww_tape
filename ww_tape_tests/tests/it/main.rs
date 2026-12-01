@@ -48,6 +48,7 @@ mod keyed_carry;
 mod keyed_carry_torn;
 mod keyed_groups;
 mod lock;
+mod mapped;
 mod media;
 mod mem_pieces;
 mod mux;

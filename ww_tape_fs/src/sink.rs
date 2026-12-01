@@ -485,6 +485,21 @@ impl FileSource {
         })
     }
 
+    /// The open file `file`, read as the file at `path`.
+    pub(crate) fn from_file(file: File, path: &Path) -> Self {
+        Self {
+            file,
+            path: path.to_path_buf(),
+        }
+    }
+
+    /// A second handle of the open file, sharing its offset and lock state.
+    pub(crate) fn try_clone_file(&self) -> Result<File, FsError> {
+        self.file
+            .try_clone()
+            .map_err(io_err("opening the file again", &self.path))
+    }
+
     /// The metadata of the open file (`fstat`), not of whatever its path names now: a file replaced on disk by a
     /// rename after the open keeps the metadata it had. On unix its device and inode
     /// ([MetadataExt](std::os::unix::fs::MetadataExt)) tell it apart from the file the path names now.

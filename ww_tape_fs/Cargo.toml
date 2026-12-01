@@ -24,6 +24,8 @@ parallel = ["dep:rayon"]
 rayon = { workspace = true, optional = true }
 shrink_wrap = { workspace = true, features = ["std"] }
 ww_tape = { workspace = true, features = ["std"] }
+# the CRC of a chunk's payload segments, checked through a mapping (mapped)
+ww_tape_codecs.workspace = true
 ww_tape_mux.workspace = true
 
 [dev-dependencies]

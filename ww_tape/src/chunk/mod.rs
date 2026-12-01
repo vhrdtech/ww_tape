@@ -1440,6 +1440,13 @@ impl<'b> Chunk<'b> {
         self.seg_crcs.len()
     }
 
+    /// The CRC-32C the head states for segment `i` of the payload, None past the last. A reader that checks each
+    /// segment once and keeps the answer compares it with the segment's bytes, [Self::segment_len] of them from
+    /// `i` × that length (fewer in the last). Zero in a chunk [unchecked](Self::is_unchecked).
+    pub fn segment_crc(&self, i: usize) -> Option<u32> {
+        self.seg_crcs.get(i).map(|c| u32::from_le_bytes(*c))
+    }
+
     /// The segments with their CRCs, in order.
     fn segments(&self) -> impl Iterator<Item = (&'b [u8], u32)> + '_ {
         self.payload
