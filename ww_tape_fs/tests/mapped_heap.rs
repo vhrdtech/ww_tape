@@ -74,7 +74,9 @@ fn reading_items_allocates_nothing() {
     w.set_alignment(ALIGNMENT).unwrap();
     for k in 0..2 {
         let first = k * ITEMS;
-        let starts: Vec<i64> = (first..first + ITEMS).map(|i| i.cast_signed() * 10).collect();
+        let starts: Vec<i64> = (first..first + ITEMS)
+            .map(|i| i.cast_signed() * 10)
+            .collect();
         let payloads: Vec<Vec<u8>> = (first..first + ITEMS)
             .map(|i| vec![i as u8; 100 + (i % 900) as usize])
             .collect();

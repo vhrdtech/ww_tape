@@ -317,7 +317,7 @@ impl MappedBytes {
         })
     }
 
-    /// The hold alone: while it lives, the bytes stay where [Self::as_ptr] says. For code that frees a buffer
+    /// The hold alone: while it lives, the bytes stay where the slice's pointer says. For code that frees a buffer
     /// through a callback, such as a decoder's reference-counted packet buffer.
     pub fn hold(&self) -> Arc<dyn Any + Send + Sync> {
         let hold: Arc<dyn Any + Send + Sync> = Arc::<Backing>::clone(&self.backing);
