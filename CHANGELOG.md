@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-01
+
 ### Features
 
 - `ww_tape_fs::mapped`: a file mapped into memory, its items handed out as slices of the mapping (READ-7).
