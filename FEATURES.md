@@ -199,7 +199,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
   A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out. A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
 
-  Read more: [Bytes tracks](docs/format.md#bytes-tracks). Golden file `v1-bytes.hex`; tests `bytes.rs`, `bytes_heap.rs` (2 GiB in 32 MiB); fuzz targets `tape-bytes`, `tape-bytes-hostile`.
+  Read more: [Bytes tracks](docs/format.md#bytes-tracks). Golden file `v1-bytes.hex`; tests `bytes.rs`, `ww_tape_fs/tests/heap/bytes.rs` (2 GiB in 32 MiB); fuzz targets `tape-bytes`, `tape-bytes-hostile`.
 
 - ✅ **TRACK-12 First copies of every definition 4 KiB on**
 
@@ -277,7 +277,7 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 
   A chain cuts before a group, never inside it, and `GroupHandle` sends one through the mux. A relay holds each producer's group until its last block and writes it whole; it drops none without an error. A group's block of definitions written twice at once is one of its blocks; the copy follows the group. Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
 
-  Read more: [Groups of puts](docs/format.md#groups-of-puts), [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts). Tests `ww_tape_tests/tests/it/groups.rs`, `ww_tape_fs/tests/follow_heap.rs`.
+  Read more: [Groups of puts](docs/format.md#groups-of-puts), [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts). Tests `ww_tape_tests/tests/it/groups.rs`, `ww_tape_fs/tests/heap/follow.rs`.
 
 ## Writing from many threads (`MUX`)
 
@@ -370,7 +370,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
   Open: a refresh reads the unclosed piece again from its newest checkpoint.
 
-  Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/mapped_heap.rs`.
+  Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
 
 ## Files and locks (`FS`)
 

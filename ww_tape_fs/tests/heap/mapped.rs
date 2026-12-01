@@ -18,10 +18,7 @@ use ww_tape::{
     track_key,
 };
 use ww_tape_fs::mapped::MappedTape;
-use ww_tape_testalloc::{Counting, thread_heap_of};
-
-#[global_allocator]
-static ALLOC: Counting = Counting::new();
+use ww_tape_testalloc::thread_heap_of;
 
 /// Items per chunk.
 const ITEMS: u64 = 500;

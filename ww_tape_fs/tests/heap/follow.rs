@@ -19,10 +19,7 @@ use ww_tape::{
     TrackRepeat, TrackSpec, Version, clock_key, track_key,
 };
 use ww_tape_fs::follow::{ChainFollower, FollowOptions};
-use ww_tape_testalloc::{Counting, thread_heap_of};
-
-#[global_allocator]
-static ALLOC: Counting = Counting::new();
+use ww_tape_testalloc::thread_heap_of;
 
 /// Bytes of an item: one more than half a block of puts, so each item takes a block of its own.
 const ITEM: usize = (32 << 10) + 1;

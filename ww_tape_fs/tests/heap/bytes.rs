@@ -17,10 +17,7 @@ use ww_tape::{
     TapeReader, TrackKind, TrackRepeat, TrackSpec, clock_key, track_key,
 };
 use ww_tape_fs::FileSource;
-use ww_tape_testalloc::{Counting, thread_heap_of};
-
-#[global_allocator]
-static ALLOC: Counting = Counting::new();
+use ww_tape_testalloc::thread_heap_of;
 
 /// Bytes of the value.
 const VALUE_LEN: u64 = 2 << 30;
