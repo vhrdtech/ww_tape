@@ -2174,6 +2174,36 @@ kind it doesn't know by its length, as it skips definitions of a variant it does
 added within a version the same way. Header bits 1 and 3 belong to the contract, and every other flag only marks
 ([Header flags](#header-flags)).
 
+### 10.4 Mapped reads {#mapped-reads}
+
+`ww_tape_fs::mapped::MappedTape` maps a file and reads its chunks in place. It finds pieces, index entries and chunk
+heads by positional reads, as `TapeReader` does. It reads through the mapping only the sealed bytes:
+
+| Piece | Sealed up to |
+|---|---|
+| followed by another piece | its end |
+| closed (its close and tail are its last blocks) | its end |
+| the last, unclosed | its last close's tail or the end of the last block its index or scan lists, whichever is later |
+
+A resume cuts only bytes after the sealed ones ([What a resume keeps](#what-a-resume-keeps)). The mapping reserves room
+past them, twice the sealed bytes or `MAP_ROOM_MIN` (64 MiB) more. A file that outgrows the room gets a new mapping,
+and the holds of the old one keep it mapped.
+
+A chunk opened checks every column through the mapping but the payloads column of an events chunk read in place. An
+item read checks the segments its payload lies in. Each segment is checked once per tape, and its answer is kept by the
+chunk's offset. An lz4 payloads column is decoded once per chunk opened, and its items are slices of the decoded bytes.
+
+`MappedTape::refresh` reads the file again when its length or time of change differs. It refuses the file for good
+when any of these holds:
+
+- its path names another file (device and inode): `MapError::Replaced`;
+- it is shorter than before: `MapError::Shrunk`;
+- a piece read before is gone or has another head: `MapError::Rewritten`;
+- the sealed bytes are fewer than before: `MapError::Rewritten`.
+
+A seal writes a closed piece's head last, with its new integrity level, so a refresh after it refuses the file. A
+change by any other program between two refreshes is not seen.
+
 ## 11 Sessions, media and damage {#sessions-media-and-damage}
 
 [When bytes go bad](damage.md) and [Where the data ends on a raw card](raw_media.md) explain these rules with examples.

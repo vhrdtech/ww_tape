@@ -359,6 +359,19 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
   Read more: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written). Tests `follow.rs` (a writer process killed and resumed), `progress.rs`.
 
+- ✅ **READ-7 Mapped reads, items in place**
+
+  `ww_tape_fs::mapped::MappedTape` maps a file and hands out an item's payload as a slice of the mapping, with a hold that keeps the mapping alive:
+
+  - reading items allocates nothing;
+  - each payload segment's CRC is checked once per tape, and a bad one is refused by its file, chunk and number;
+  - only sealed bytes are mapped, those a resume never cuts;
+  - a refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal).
+
+  Open: a refresh reads the unclosed piece again from its newest checkpoint.
+
+  Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/mapped_heap.rs`.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

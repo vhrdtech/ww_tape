@@ -171,10 +171,14 @@ fn an_item_outlives_its_tape_and_chunk() {
     let e = entries(&r)[1];
     let want = read_items(&r, &e);
     let (item, hold) = {
+        // --8<-- [start:mapped]
         let mut m = MappedTape::open(&path).unwrap();
         let c = m.chunk(0, &e).unwrap();
+        // item 2's payload, a slice of the mapping; its segments are checked now, once
         let item = c.item(2).unwrap();
+        // what a decoder keeps until it frees the buffer
         let hold = item.hold();
+        // --8<-- [end:mapped]
         (item, hold)
     };
     assert_eq!(&*item, want[2].as_slice());

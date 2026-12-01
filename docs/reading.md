@@ -207,5 +207,27 @@ Once the reader has an entry, [`TapeReader::read_block`] reads the block and che
 | a [[summary block|summary]] | its nodes, a coarse view of a track | [Summaries](summaries.md) |
 
 A block that fails its CRC is damaged, and a reader skips it. Its index entry still says what it held: which track,
-which items and which ticks. [When bytes go bad](damage.md) shows how much of a damaged chunk still reads. The next
-chapter reads an events chunk in place, such as the frames on `can0` around the fault.
+which items and which ticks. [When bytes go bad](damage.md) shows how much of a damaged chunk still reads.
+
+## Reading items where they lie
+
+A decoder of video or audio takes a packet at a time, and a read into a buffer copies every packet once more. A
+mapped file avoids that copy. [`MappedTape`] maps a file into memory and hands out an item's [[payload]] as a slice of
+the mapping. A hold beside the slice keeps the mapping alive, so a decoder may keep the packet past the call:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/mapped.rs:mapped"
+```
+
+The checks stay, at a lower cost. An item read checks the [[segments|segment]] its payload lies in against their
+CRCs, and the tape keeps each answer. A seek into a large chunk thus checks one segment, and a second read of it checks
+none. A segment that fails is refused by its file, its chunk and its number, every time it is asked for.
+
+Only bytes that no writer takes back are mapped. A [[resume]] after a crash cuts the torn end of the last piece. The
+mapping therefore stops at the last block the index or a scan lists.
+
+[`MappedTape::refresh`] looks at a growing file again and finds the chunks written since. It refuses a file that was cut, replaced or rewritten, such as by a seal. A
+mapping of such a file would read bytes that are gone or changed. [Mapped reads](format.md#mapped-reads) lists what a
+refresh compares.
+
+The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.

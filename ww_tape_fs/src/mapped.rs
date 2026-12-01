@@ -7,7 +7,7 @@
 //!
 //! **Checks.** The file's pieces, index and chunk heads are found by a [TapeReader] over positional reads, as for any
 //! file. A chunk's payload is checked through the mapping in segments ([Chunk::segment_len], 64 KiB as writers make
-//! them), each segment once per mapping: the answer is kept and every later read of it costs nothing. An item read
+//! them), each segment once per tape: the answer is kept and every later read of it costs nothing. An item read
 //! checks the segments its payload lies in, so a seek into a large chunk checks one segment, not the chunk. The other
 //! columns of a chunk (times, lengths, flags, samples, an lz4 payloads column) are checked when the chunk is opened
 //! ([MappedTape::chunk]). A segment that fails is refused by name ([MapError::Segment]: the file, the chunk's offset
@@ -197,7 +197,7 @@ impl core::error::Error for MapError {
 /// What a [MappedTape] checked so far, over every chunk it opened.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapStats {
-    /// Segments whose CRC was computed: each at most once per mapping.
+    /// Segments whose CRC was computed: each at most once per tape, whatever its mappings.
     pub segments_checked: u64,
     /// Of those, the ones that didn't match.
     pub segments_bad: u64,

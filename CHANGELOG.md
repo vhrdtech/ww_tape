@@ -6,6 +6,11 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `ww_tape_fs::mapped`: a file mapped into memory, its items handed out as slices of the mapping (READ-7).
+- `Chunk::segment_crc`: the CRC a chunk's head states for a payload segment (READ-7).
+
 ## [0.17.0] - 2026-11-30
 
 ### Breaking
