@@ -174,10 +174,6 @@ pub struct ChainFollower {
 impl ChainFollower {
     /// Follow the chain at `path`: its directory, or with [PieceTapes::One] its file. Nothing needs to be there yet.
     pub fn new(path: &Path, options: FollowOptions) -> Result<Self, FollowError> {
-        let watched = match options.tapes {
-            PieceTapes::Each => path,
-            PieceTapes::One => path.parent().unwrap_or(Path::new(".")),
-        };
         let mut f = Self {
             path: path.to_path_buf(),
             options,
@@ -190,7 +186,7 @@ impl ChainFollower {
             closed: false,
             stopped: None,
             owner: None,
-            wake: Wake::new(watched),
+            wake: Wake::new(watched(path, options.tapes)),
         };
         match options.start {
             FollowStart::First => {}
@@ -618,10 +614,44 @@ fn held_back(block: &BlockBuf) -> bool {
     }
 }
 
+/// The directory whose changes wake a follower of the chain at `path`: the chain's directory, or the directory of
+/// its one file.
+fn watched(path: &Path, tapes: PieceTapes) -> &Path {
+    match tapes {
+        PieceTapes::Each => path,
+        // a bare file name has the empty path as its parent, which can't be watched
+        PieceTapes::One => path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    }
+}
+
 /// `n` as a u64, which holds every usize.
 pub(crate) fn wide(n: usize) -> u64 {
     const { assert!(usize::BITS <= u64::BITS, "a usize fits a u64") };
     #[expect(clippy::as_conversions, reason = "a usize fits a u64, asserted above")]
     let w = n as u64;
     w
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_of_one_file_named_bare_watches_the_current_directory() {
+        assert_eq!(
+            watched(Path::new("chain.wwt"), PieceTapes::One),
+            Path::new(".")
+        );
+        assert_eq!(
+            watched(Path::new("/data/chain.wwt"), PieceTapes::One),
+            Path::new("/data")
+        );
+        assert_eq!(
+            watched(Path::new("chains/a"), PieceTapes::Each),
+            Path::new("chains/a")
+        );
+    }
 }

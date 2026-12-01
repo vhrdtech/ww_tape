@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- A follower of a one-file chain named by a bare file name wakes on inotify, not only by poll (READ-6).
+
 ## [0.17.1] - 2026-12-01
 
 ### Features
