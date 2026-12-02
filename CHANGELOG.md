@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-02
+
 ### Features
 
 - `FollowFrom::after_close`: a follower of a one-file chain starts right after a closed piece, at the next piece's head (READ-6).
