@@ -867,20 +867,35 @@ impl Definitions {
     /// producer's: its track-0 records, checked as one batch; a producer, a layout, a typed item or a kind this crate
     /// doesn't know is passed over. How many are held.
     pub fn take_block(&mut self, b: &Block<'_>) -> Result<usize, DescribeError> {
-        // one allocation of the size the block's records need: a block of many definitions doubles no buffer
+        // one allocation of the size the block's records need
         let n = b
             .records()
             .filter(|r| r.as_ref().is_ok_and(|r| r.track.is_definitions()))
             .count();
-        let mut batch: Vec<(Describe<'_>, &[u8])> = Vec::with_capacity(n);
+        let mut items: Vec<&[u8]> = Vec::with_capacity(n);
         for r in b.records() {
             let r = r.map_err(DescribeError::Block)?;
-            if !r.track.is_definitions() {
-                continue;
+            if r.track.is_definitions() {
+                items.push(r.item);
             }
-            let d = Describe::from_ww_bytes(r.item).map_err(DescribeError::Decode)?;
+        }
+        self.take_items(items)
+    }
+
+    /// Hold the definitions `items`, encoded [Describe] items as a block of definitions holds them (those
+    /// [TapeReader::definitions_at](crate::TapeReader::definitions_at) gives), checked as one batch; a producer, a
+    /// layout, a typed item or a kind this crate doesn't know is passed over. How many are held.
+    pub fn take_items<'a>(
+        &mut self,
+        items: impl IntoIterator<Item = &'a [u8]>,
+    ) -> Result<usize, DescribeError> {
+        let items = items.into_iter();
+        // sized once from the items' count: a block of many definitions doubles no buffer
+        let mut batch: Vec<(Describe<'_>, &[u8])> = Vec::with_capacity(items.size_hint().0);
+        for item in items {
+            let d = Describe::from_ww_bytes(item).map_err(DescribeError::Decode)?;
             if is_held(&d) {
-                batch.push((d, r.item));
+                batch.push((d, item));
             }
         }
         self.check_batch(batch.iter().map(|(d, item)| (d, *item)))?;

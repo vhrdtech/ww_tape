@@ -369,6 +369,8 @@ pub struct PieceInfo {
     entries: Option<Vec<IndexEntry>>,
     /// The walk where a scan was cut: the sessions and seqs a block past the cut must go on with
     cut_walk: Option<SessionState>,
+    /// Where a walk goes on right after the newest checkpoint, for a piece found by its checkpoints
+    after_checkpoint: Option<(u64, SessionState)>,
     /// The links of a head of an integrity level this build refuses
     refused_link: Option<HeadLink>,
     /// The last close a scan read with its tail, while a later close it met has none yet: in force unless that one's
@@ -388,6 +390,16 @@ struct InForce {
 }
 
 impl PieceInfo {
+    /// Where a walk of the piece's bytes goes on right after its newest checkpoint: the offset in the byte source
+    /// right after the checkpoint block, with the gap rules the piece's definitions state. A follower that starts
+    /// there ([FileBlocks::resume](crate::FileBlocks::resume)) reads the blocks the checkpoint doesn't list, as this
+    /// reader scanned them. None for a piece not found by a checkpoint.
+    #[cfg(feature = "std")]
+    pub fn after_checkpoint(&self) -> Option<crate::WalkPoint> {
+        self.after_checkpoint
+            .map(|(offset, walk)| crate::WalkPoint::new(offset, walk))
+    }
+
     /// The piece's integrity level, as its head names it: which CRCs and hashes its writer computed.
     /// [Integrity::Full] for a piece without a head.
     pub fn integrity(&self) -> Integrity {
@@ -415,6 +427,7 @@ impl PieceInfo {
             version: None,
             entries: Some(Vec::new()),
             cut_walk: None,
+            after_checkpoint: None,
             refused_link: None,
             in_force: None,
             close_end: None,
@@ -997,6 +1010,7 @@ impl<S: ByteSource> TapeReader<S> {
             walk.set_layout(&layout);
         }
         piece.entries = Some(entries);
+        piece.after_checkpoint = Some((end, walk));
         self.scan_with(end, hi, piece, walk)
     }
 

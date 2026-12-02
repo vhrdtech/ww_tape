@@ -18,7 +18,8 @@ use ww_tape::{
     PieceStore, PieceTapes, SyncPolicy, TrackId, WriterOptions,
 };
 use ww_tape_fs::follow::{
-    ChainFollower, FollowOptions, FollowStart, Followed, TimeMerge, TrackItem, TrackItems,
+    ChainFollower, FollowFrom, FollowOptions, FollowStart, Followed, TimeMerge, TrackItem,
+    TrackItems,
 };
 use ww_tape_mux::{ChunkSender, MuxOptions, TapeMux};
 
@@ -664,6 +665,89 @@ fn a_follower_starts_at_the_end_or_the_newest_piece() {
     assert_eq!(seen.chunks.len(), 1);
     drop(senders);
     mux.close().unwrap();
+}
+
+/// A follower started right after a piece's newest checkpoint, as a reader of the piece found it, hands out what a
+/// follower from the first block hands out past that point, the writer writing on, and holds the same definitions.
+#[test]
+fn a_follower_from_a_checkpoint_reads_on_as_one_from_the_first_block() {
+    let dir = scratch("follow-checkpoint");
+    let mut opts = options(1_000_000);
+    opts.writer.index.bytes = exact_units::Bytes::new(2048);
+    let mux = ww_tape_fs::mux::create(&dir, OWNER, 0, &[], opts, MuxOptions::default()).unwrap();
+    let senders = define(&mux);
+    for k in 0..30 {
+        for (t, s) in senders.iter().enumerate() {
+            send(s, t as u64, k);
+        }
+    }
+    mux.flush().unwrap();
+
+    let bytes = std::fs::read(dir.join(ww_tape_fs::piece_name(0))).unwrap();
+    let reader = ww_tape::TapeReader::open(&bytes[..]).unwrap();
+    let from = FollowFrom::checkpoint(&reader, 0, 0)
+        .unwrap()
+        .expect("a piece found by its checkpoints");
+    let at = from.offset();
+    assert!(at > 0, "a checkpoint after the piece's head: {at}");
+    assert!(at < bytes.len() as u64, "blocks after the checkpoint: {at}");
+    let mut later = ChainFollower::from_checkpoint(&dir, FollowOptions::default(), from).unwrap();
+    let mut first = ChainFollower::new(&dir, FollowOptions::default()).unwrap();
+    let same = |first: &mut ChainFollower, later: &mut ChainFollower| {
+        let (mut all, mut on) = (Seen::default(), Seen::default());
+        all.drain(first);
+        on.drain(later);
+        let past: Vec<(u64, &[u8])> = all
+            .blocks
+            .iter()
+            .filter(|f| f.offset >= at)
+            .map(|f| (f.offset, f.block.bytes()))
+            .collect();
+        let got: Vec<(u64, &[u8])> = on
+            .blocks
+            .iter()
+            .map(|f| (f.offset, f.block.bytes()))
+            .collect();
+        assert_ne!(got.len(), 0, "blocks after the checkpoint");
+        assert_eq!(got, past);
+        let defs = |f: &ChainFollower| -> Vec<(ww_tape::Slot, Vec<u8>)> {
+            f.definitions()
+                .definitions()
+                .map(|(s, d)| (*s, d.to_vec()))
+                .collect()
+        };
+        assert_eq!(defs(later), defs(first));
+        assert_eq!(later.owner(), first.owner());
+    };
+    same(&mut first, &mut later);
+    for (t, s) in senders.iter().enumerate() {
+        send(s, t as u64, 30);
+    }
+    drop(senders);
+    mux.close().unwrap();
+    // the rest, to the close
+    let (mut all, mut on) = (Seen::default(), Seen::default());
+    all.drain(&mut first);
+    on.drain(&mut later);
+    let got: Vec<(u64, &[u8])> = on
+        .blocks
+        .iter()
+        .map(|f| (f.offset, f.block.bytes()))
+        .collect();
+    let want: Vec<(u64, &[u8])> = all
+        .blocks
+        .iter()
+        .map(|f| (f.offset, f.block.bytes()))
+        .collect();
+    assert_eq!(got, want);
+    assert!(
+        later.is_closed(),
+        "the follower from the checkpoint read the close"
+    );
+    assert!(
+        first.is_closed(),
+        "the follower from the first block read the close"
+    );
 }
 
 /// A track follower gives the track's events decoded, in item order, and a jump in item numbers as items lost.

@@ -81,6 +81,15 @@ thread that shares the follower with others, behind a lock, must not hold it whi
 from [`ChainFollower::wake`] instead, a watch of its own, and takes the lock only to read on. A write made after the
 handle was made ends its next wait at once. So no write is missed between a look that found nothing and the wait.
 
+### Starting after a checkpoint
+
+A follower that starts at a piece's first block reads the whole piece once, however long it is. A reader that has
+read the piece's index already knows what lies before the newest [[checkpoint]]. [`FollowFrom::checkpoint`] takes the
+place right after that checkpoint from such a reader, with the definitions in force there, and
+[`ChainFollower::from_checkpoint`] starts the follower there. It reads only the blocks after the checkpoint, so its
+start costs what the piece's last stretch costs. A piece found without a checkpoint gives no such place, and the
+follower starts at the first block.
+
 Three pieces build on the follower:
 
 - [`TrackFollower`] gives the items of one [[track]], decoded as their [[chunks|chunk]] land, and reports a jump in

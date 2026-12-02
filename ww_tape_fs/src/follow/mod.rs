@@ -40,9 +40,9 @@ use ww_tape::group_marks::{Link, Marks, link};
 use ww_tape::index::{IndexBlock, IndexKind};
 use ww_tape::piece::{PieceHeadBlock, Tail};
 use ww_tape::{
-    BlockBuf, BlockKind, Cut, Definitions, DescribeError, FLAG_GROUP, FLAG_GROUP_START,
-    FLAG_WITH_NEXT, FileBlocks, FileError, Medium, OwnerId, PieceTapes, RUN_BLOCKS_MAX,
-    RecordTrack, WalkPoint,
+    BlockBuf, BlockKind, ByteSource, Cut, Definitions, DescribeError, FLAG_GROUP, FLAG_GROUP_START,
+    FLAG_WITH_NEXT, FileBlocks, FileError, Medium, OwnerId, PieceTapes, RUN_BLOCKS_MAX, ReadError,
+    RecordTrack, TapeReader, WalkPoint,
 };
 
 pub use merge::{Merged, TimeMerge};
@@ -67,6 +67,63 @@ pub enum FollowStart {
     /// After the blocks there now: only blocks written later are handed out. The definitions of the newest piece
     /// are held from the start.
     End,
+}
+
+/// Where a [ChainFollower] starts right after the newest checkpoint of a piece that a reader found
+/// ([PieceInfo::after_checkpoint](ww_tape::PieceInfo::after_checkpoint)), holding the definitions in force there.
+///
+/// A reader that read the piece's index already hands its follower what lies before the checkpoint itself; the
+/// follower reads only the blocks after it: the end of a long piece costs what its last stretch costs.
+#[derive(Clone, Debug)]
+pub struct FollowFrom {
+    piece: u64,
+    point: WalkPoint,
+    defs: Definitions,
+    owner: Option<OwnerId>,
+}
+
+impl FollowFrom {
+    /// Right after the newest checkpoint of piece `i` of `reader`, whose file is piece file `seq` (0 with
+    /// [PieceTapes::One]). None when the piece wasn't found by a checkpoint, or a block of the definitions in force
+    /// there doesn't read: a follower then starts at the piece's first block.
+    pub fn checkpoint<S: ByteSource>(
+        reader: &TapeReader<S>,
+        i: usize,
+        seq: u64,
+    ) -> Result<Option<Self>, ReadError<S::Error>> {
+        let Some(info) = reader.pieces().get(i) else {
+            return Ok(None);
+        };
+        let Some(point) = info.after_checkpoint() else {
+            return Ok(None);
+        };
+        let Some(in_piece) = point.offset().checked_sub(info.start) else {
+            return Ok(None);
+        };
+        let at = reader.definitions_at(i, in_piece)?;
+        if !at.lost.is_empty() || !at.uncovered.is_empty() || at.spent {
+            return Ok(None);
+        }
+        let mut defs = Definitions::new();
+        if defs
+            .take_items(at.items.values().map(|s| s.item.as_slice()))
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let owner = info.head.as_ref().map(|(h, _)| h.ident.owner);
+        Ok(Some(Self {
+            piece: seq,
+            point,
+            defs,
+            owner,
+        }))
+    }
+
+    /// Where in its file the follower starts: every block before it is the reader's.
+    pub fn offset(&self) -> u64 {
+        self.point.offset()
+    }
 }
 
 /// Options of a [ChainFollower].
@@ -208,6 +265,27 @@ impl ChainFollower {
                 }
             }
         }
+        Ok(f)
+    }
+
+    /// Follow the chain at `path` as [Self::new] does, from `from` on: blocks before it are not handed out, and the
+    /// definitions they carry are held from the start. `options.start` is not read.
+    pub fn from_checkpoint(
+        path: &Path,
+        options: FollowOptions,
+        from: FollowFrom,
+    ) -> Result<Self, FollowError> {
+        let mut f = Self::new(
+            path,
+            FollowOptions {
+                start: FollowStart::First,
+                ..options
+            },
+        )?;
+        f.piece = Some(from.piece);
+        f.point = from.point;
+        f.defs = from.defs;
+        f.owner = from.owner;
         Ok(f)
     }
 

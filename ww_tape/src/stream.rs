@@ -429,6 +429,11 @@ impl WalkPoint {
         }
     }
 
+    /// The walk going on at `offset` with what `walk` knows.
+    pub(crate) fn new(offset: u64, walk: SessionState) -> Self {
+        Self { offset, walk }
+    }
+
     /// Medium offset where the walk goes on.
     pub fn offset(&self) -> u64 {
         self.offset
