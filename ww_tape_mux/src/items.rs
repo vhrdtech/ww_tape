@@ -38,6 +38,9 @@ pub enum ItemCarry {
 pub(crate) struct Held {
     piece: InPiece,
     items: Vec<(ItemHash, Vec<u8>, ItemCarry)>,
+    /// [Self::carry]'s owners due this call, kept between calls: a unit with no cut reuses its capacity, so a warm
+    /// chain's carry allocates nothing.
+    owners: Vec<OwnerId>,
 }
 
 /// The piece the chain writes, as the held items last saw it.
@@ -69,6 +72,7 @@ impl Held {
                 fresh: false,
             },
             items: Vec::new(),
+            owners: Vec::new(),
         }
     }
 
@@ -146,16 +150,16 @@ impl Held {
             return Ok(0);
         }
         let w = chain.writer()?;
-        let mut owners = if cut {
-            w.carried_owners(defs)
-        } else {
-            Vec::new()
-        };
-        owners.extend(wrote.iter().filter_map(|n| w.track_owner(defs, *n)));
+        self.owners.clear();
+        if cut {
+            self.owners.extend(w.carried_owners(defs));
+        }
+        self.owners
+            .extend(wrote.iter().filter_map(|n| w.track_owner(defs, *n)));
         let mut refused = 0_u64;
         for (hash, bytes, carry) in &self.items {
             let due = match carry {
-                ItemCarry::Owner(o) => owners.contains(o),
+                ItemCarry::Owner(o) => self.owners.contains(o),
                 ItemCarry::Every | ItemCarry::Once => cut,
             };
             if !due || piece.has.contains(hash) {
@@ -220,5 +224,118 @@ fn item_of<T: PieceStore>(bytes: &[u8]) -> Result<TypedItem<'_>, WriteError<T::E
     match Describe::from_ww_bytes(bytes).map_err(DescribeError::Decode)? {
         Describe::Item(item) => Ok(item),
         _ => Err(DescribeError::Unknown.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use shrink_wrap::prelude::RefVec;
+    use ww_tape::{
+        ChainOptions, ClockOrigin, ClockSpec, Magnitude, MemPieces, PieceTapes, Ratio64,
+        SyncPolicy, TrackKind, TrackRepeat, TrackSpec, TypeRef, Version, WriterOptions, clock_key,
+        track_key,
+    };
+    use ww_tape_testalloc::{Counting, thread_heap_of};
+
+    use super::*;
+
+    #[global_allocator]
+    static ALLOC: Counting = Counting::new();
+
+    const OWNER: OwnerId = OwnerId([0x11; 32]);
+    /// Calls before the count: the owners buffer grown to its steady size.
+    const WARM: u64 = 16;
+    /// Calls counted.
+    const CALLS: u64 = 256;
+
+    fn chain() -> PieceChain<MemPieces> {
+        let options = ChainOptions {
+            writer: WriterOptions {
+                sync: SyncPolicy::None,
+                ..WriterOptions::default()
+            },
+            tapes: PieceTapes::Each,
+            ..ChainOptions::default()
+        };
+        PieceChain::create_on(MemPieces::new(), OWNER, 0, &[], options).unwrap()
+    }
+
+    /// A clock and one track of all-zero owner, which [ww_tape::TapeWriter::track_owner] reads as the piece's own
+    /// ([OWNER]).
+    fn defs_with_a_track() -> (Definitions, TrackNum) {
+        let mut defs = Definitions::new();
+        let clock = defs
+            .define_clock(ClockSpec {
+                key: clock_key(0xa1, &[], 1),
+                rate: Magnitude::pow10(9).into(),
+                resolution: Magnitude::pow10(-9).into(),
+                origin: ClockOrigin::Boot,
+                label: "host",
+            })
+            .unwrap();
+        let track = defs
+            .define_track(TrackSpec {
+                key: track_key(0xa1, &[]),
+                clock,
+                dimensions: RefVec::Slice { slice: &[] },
+                items: ww_tape::Items::numbers::<i16>(None),
+                label: "data",
+                repeat: TrackRepeat::Stream,
+                kind: TrackKind::Series(ww_tape::GridDef::of::<i16>(
+                    1,
+                    Ratio64::new(1000, 1).unwrap(),
+                )),
+                relations: RefVec::Slice { slice: &[] },
+                owner: [0; 32],
+                defined_twice: false,
+            })
+            .unwrap();
+        (defs, track)
+    }
+
+    /// The encoded bytes of a typed item [Held::admit] and [Held::put] take, as [TapeMux::put_item](crate::TapeMux::put_item) encodes it.
+    fn encoded_item() -> Vec<u8> {
+        let item = TypedItem {
+            ty: TypeRef {
+                bundle: RefVec::Slice { slice: &[] },
+                krate: ww_tape::FullVersion::new("tests", Version::new(0, 1, 0)),
+                path: "Item",
+            },
+            value: RefVec::Slice { slice: b"x" },
+        };
+        ww_tape::open::encode(&Describe::Item(item)).unwrap()
+    }
+
+    /// A unit on `track` that writes nothing a cut would start allocates nothing building the owners due: the item
+    /// held of [ItemCarry::Owner] is due on every warm call, its owner looked up from `wrote` alone.
+    #[test]
+    fn a_unit_with_no_cut_allocates_nothing_building_the_owners_due() {
+        let (defs, track) = defs_with_a_track();
+        let mut chain = chain();
+        let mut held = Held::new(chain.seq());
+        let bytes = encoded_item();
+        held.admit(&bytes, ItemCarry::Owner(OWNER)).unwrap();
+        held.put::<MemPieces>(&mut chain, &defs, bytes, ItemCarry::Owner(OWNER))
+            .unwrap();
+        let wrote = [track];
+        for _ in 0..WARM {
+            chain
+                .as_carry(|chain| held.carry::<MemPieces>(chain, &defs, &wrote))
+                .unwrap();
+        }
+        let ((), heap) = thread_heap_of(|| {
+            for _ in 0..CALLS {
+                std::hint::black_box(
+                    chain
+                        .as_carry(|chain| held.carry::<MemPieces>(chain, &defs, &wrote))
+                        .unwrap(),
+                );
+            }
+        });
+        assert_eq!(
+            heap.allocations, 0,
+            "{} allocations over {CALLS} calls with no cut",
+            heap.allocations
+        );
     }
 }

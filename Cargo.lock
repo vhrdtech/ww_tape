@@ -1598,6 +1598,7 @@ dependencies = [
  "shrink_wrap",
  "ww_tape",
  "ww_tape_summary",
+ "ww_tape_testalloc",
 ]
 
 [[package]]

@@ -13,6 +13,7 @@ benchmarks, golden files and book pages.
 ### Fixes
 
 - A follower of a one-file chain named by a bare file name wakes on inotify, not only by poll (READ-6).
+- `TapeMux`'s writing thread no longer allocates building the owners due on a unit with no cut (MUX-4).
 
 ## [0.17.1] - 2026-12-01
 
