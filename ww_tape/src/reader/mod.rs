@@ -742,6 +742,36 @@ impl<S: ByteSource> TapeReader<S> {
         &self.pieces
     }
 
+    /// Where a walk of the byte source goes on right after the close of piece `i`: the end of its tail, where the
+    /// next piece starts, with the gap rules the piece's definitions state at its end, as a walk from the first block
+    /// holds them there. A follower that starts there ([FileBlocks::resume](crate::FileBlocks::resume)) reads the
+    /// next piece from its head. None for a piece found without its tail, or whose layout at its end doesn't read.
+    #[cfg(feature = "std")]
+    pub fn after_close(&self, i: usize) -> R<Option<crate::WalkPoint>, S> {
+        let piece = self.piece(i)?;
+        let Some(end) = piece
+            .tail
+            .as_ref()
+            .and_then(|t| piece.start.checked_add(t.piece_len))
+        else {
+            return Ok(None);
+        };
+        let at = self.definitions_of(i, u64::MAX, |s| *s == crate::state::Slot::Layout)?;
+        if !at.lost.is_empty() || !at.uncovered.is_empty() || at.spent {
+            return Ok(None);
+        }
+        let mut walk = SessionState::new(Medium::File);
+        if let Some(s) = at.items.get(&crate::state::Slot::Layout) {
+            match <crate::Describe<'_> as shrink_wrap::DeserializeShrinkWrap>::from_ww_bytes(
+                &s.item,
+            ) {
+                Ok(crate::Describe::Layout(l)) if l.is_valid() => walk.set_layout(&l),
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some(crate::WalkPoint::new(end, walk)))
+    }
+
     pub fn source(&self) -> &S {
         &self.src
     }

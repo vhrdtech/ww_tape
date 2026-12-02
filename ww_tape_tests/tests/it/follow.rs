@@ -667,6 +667,35 @@ fn a_follower_starts_at_the_end_or_the_newest_piece() {
     mux.close().unwrap();
 }
 
+/// Drain `first`, a follower from the first block, and `later`, one started at byte `at`: `later` hands out what
+/// `first` hands out from `at` on, some of it, and holds the same definitions and owner.
+fn same_past(first: &mut ChainFollower, later: &mut ChainFollower, at: u64) {
+    let (mut all, mut on) = (Seen::default(), Seen::default());
+    all.drain(first);
+    on.drain(later);
+    let past: Vec<(u64, &[u8])> = all
+        .blocks
+        .iter()
+        .filter(|f| f.offset >= at)
+        .map(|f| (f.offset, f.block.bytes()))
+        .collect();
+    let got: Vec<(u64, &[u8])> = on
+        .blocks
+        .iter()
+        .map(|f| (f.offset, f.block.bytes()))
+        .collect();
+    assert_ne!(got.len(), 0, "blocks after the start");
+    assert_eq!(got, past);
+    let defs = |f: &ChainFollower| -> Vec<(ww_tape::Slot, Vec<u8>)> {
+        f.definitions()
+            .definitions()
+            .map(|(s, d)| (*s, d.to_vec()))
+            .collect()
+    };
+    assert_eq!(defs(later), defs(first));
+    assert_eq!(later.owner(), first.owner());
+}
+
 /// A follower started right after a piece's newest checkpoint, as a reader of the piece found it, hands out what a
 /// follower from the first block hands out past that point, the writer writing on, and holds the same definitions.
 #[test]
@@ -693,33 +722,7 @@ fn a_follower_from_a_checkpoint_reads_on_as_one_from_the_first_block() {
     assert!(at < bytes.len() as u64, "blocks after the checkpoint: {at}");
     let mut later = ChainFollower::from_checkpoint(&dir, FollowOptions::default(), from).unwrap();
     let mut first = ChainFollower::new(&dir, FollowOptions::default()).unwrap();
-    let same = |first: &mut ChainFollower, later: &mut ChainFollower| {
-        let (mut all, mut on) = (Seen::default(), Seen::default());
-        all.drain(first);
-        on.drain(later);
-        let past: Vec<(u64, &[u8])> = all
-            .blocks
-            .iter()
-            .filter(|f| f.offset >= at)
-            .map(|f| (f.offset, f.block.bytes()))
-            .collect();
-        let got: Vec<(u64, &[u8])> = on
-            .blocks
-            .iter()
-            .map(|f| (f.offset, f.block.bytes()))
-            .collect();
-        assert_ne!(got.len(), 0, "blocks after the checkpoint");
-        assert_eq!(got, past);
-        let defs = |f: &ChainFollower| -> Vec<(ww_tape::Slot, Vec<u8>)> {
-            f.definitions()
-                .definitions()
-                .map(|(s, d)| (*s, d.to_vec()))
-                .collect()
-        };
-        assert_eq!(defs(later), defs(first));
-        assert_eq!(later.owner(), first.owner());
-    };
-    same(&mut first, &mut later);
+    same_past(&mut first, &mut later, at);
     for (t, s) in senders.iter().enumerate() {
         send(s, t as u64, 30);
     }
@@ -748,6 +751,87 @@ fn a_follower_from_a_checkpoint_reads_on_as_one_from_the_first_block() {
         first.is_closed(),
         "the follower from the first block read the close"
     );
+}
+
+/// A follower of a chain in one file started right after a closed piece, as a reader found its tail, reads on as one
+/// from the first block: the next piece from its head, the writer writing on, to the final close.
+#[test]
+fn a_follower_after_a_close_reads_on_as_one_from_the_first_block() {
+    let file = scratch("follow-after-close").join("chain.wwt");
+    let mut opts = options(3);
+    opts.tapes = PieceTapes::One;
+    let mux = ww_tape_fs::mux::create(&file, OWNER, 0, &[], opts, MuxOptions::default()).unwrap();
+    let senders = define(&mux);
+    for k in 0..6 {
+        for (t, s) in senders.iter().enumerate() {
+            send(s, t as u64, k);
+        }
+    }
+    mux.flush().unwrap();
+
+    let bytes = std::fs::read(&file).unwrap();
+    let reader = ww_tape::TapeReader::open(&bytes[..]).unwrap();
+    let pieces = reader.pieces();
+    assert!(pieces.len() > 3, "a cut every 3 chunks: {}", pieces.len());
+    let closed: Vec<usize> = (0..pieces.len())
+        .filter(|i| reader.after_close(*i).unwrap().is_some())
+        .collect();
+    assert!(
+        closed.len() > 2,
+        "closed pieces found by their tails: {closed:?}"
+    );
+    for i in &closed {
+        let at = reader.after_close(*i).unwrap().unwrap().offset();
+        assert_eq!(
+            Some(at),
+            pieces.get(i + 1).map(|p| p.start),
+            "piece {i}: the next starts at its close's end"
+        );
+    }
+    let i = *closed.last().unwrap();
+    let from = FollowFrom::after_close(&reader, i)
+        .unwrap()
+        .expect("a piece with its tail");
+    let at = from.offset();
+    let one = FollowOptions {
+        tapes: PieceTapes::One,
+        ..FollowOptions::default()
+    };
+    let mut later = ChainFollower::from_checkpoint(&file, one, from).unwrap();
+    let mut first = ChainFollower::new(&file, one).unwrap();
+    same_past(&mut first, &mut later, at);
+    for (t, s) in senders.iter().enumerate() {
+        send(s, t as u64, 6);
+    }
+    drop(senders);
+    mux.close().unwrap();
+    same_past(&mut first, &mut later, 0);
+    assert!(
+        later.is_closed(),
+        "the follower after the close read the final close"
+    );
+
+    let bytes = std::fs::read(&file).unwrap();
+    let reader = ww_tape::TapeReader::open(&bytes[..]).unwrap();
+    let last = reader.pieces().len() - 1;
+    let from = FollowFrom::after_close(&reader, last)
+        .unwrap()
+        .expect("the final close with its tail");
+    assert_eq!(
+        from.offset(),
+        bytes.len() as u64,
+        "nothing after the final close"
+    );
+    let mut done = ChainFollower::from_checkpoint(&file, one, from).unwrap();
+    assert!(
+        done.try_next().unwrap().is_none(),
+        "nothing to read after the final close"
+    );
+    assert!(
+        done.is_closed(),
+        "a follower after the final close knows the chain closed"
+    );
+    assert_eq!(done.owner(), first.owner());
 }
 
 /// A track follower gives the track's events decoded, in item order, and a jump in item numbers as items lost.
