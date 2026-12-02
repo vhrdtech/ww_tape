@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `PieceInfo::without_entries`: a piece as found, without the index entries a scan gave (READ-8).
+
 ## [0.17.3] - 2026-12-02
 
 ### Features

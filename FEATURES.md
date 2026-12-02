@@ -374,6 +374,12 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
   Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
 
+- ✅ **READ-8 Pieces kept without their entries**
+
+  `PieceInfo::without_entries` gives a piece as found without the index entries its scan or checkpoints gave, and copies none of them. A scanned piece's entries are most of what its `PieceInfo` holds: 11.6 MB for an unclosed piece of 877 MB. A caller that keeps the entries elsewhere keeps the lean copy, as eventfull's run readers keep their project file's pieces.
+
+  Tests: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

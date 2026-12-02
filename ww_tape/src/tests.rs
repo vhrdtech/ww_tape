@@ -1858,7 +1858,7 @@ fn a_walk_reads_a_chunk_with_its_payload_unchecked() {
 }
 
 /// Tracks 1 to `n` on [C1], each of its own id: what a test of tracks per piece needs; their ids by number.
-fn distinct_tracks(n: u32) -> (Definitions, std::collections::BTreeMap<u32, TrackId>) {
+pub(crate) fn distinct_tracks(n: u32) -> (Definitions, std::collections::BTreeMap<u32, TrackId>) {
     let mut out = test_definitions(C1, &(1..=n).collect::<Vec<_>>());
     let mut ids = std::collections::BTreeMap::new();
     for d in &mut out {
@@ -1873,7 +1873,7 @@ fn distinct_tracks(n: u32) -> (Definitions, std::collections::BTreeMap<u32, Trac
 }
 
 /// A records block numbered `id` of one record on each of `tracks`.
-fn records_on(id: BlockId, tracks: &[u32]) -> Vec<u8> {
+pub(crate) fn records_on(id: BlockId, tracks: &[u32]) -> Vec<u8> {
     let mut buf = vec![0u8; 4096];
     let mut w = BlockWriter::new(&mut buf, BlockKind::Records, id, &[C1]).unwrap();
     for t in tracks {

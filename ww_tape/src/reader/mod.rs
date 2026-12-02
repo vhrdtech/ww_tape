@@ -400,6 +400,57 @@ impl PieceInfo {
             .map(|(offset, walk)| crate::WalkPoint::new(offset, walk))
     }
 
+    /// The piece as found, without the index entries its scan or checkpoints gave, which are not copied: what a
+    /// caller keeps that holds the entries elsewhere or needs none. A scanned piece's entries are most of what it holds.
+    pub fn without_entries(&self) -> Self {
+        let Self {
+            start,
+            end,
+            head,
+            head_error,
+            close,
+            removed,
+            close_error,
+            close_offset,
+            tail,
+            found,
+            cut,
+            gaps,
+            replaced,
+            dropped_runs,
+            version,
+            entries: _,
+            cut_walk,
+            after_checkpoint,
+            refused_link,
+            in_force,
+            close_end,
+        } = self;
+        Self {
+            start: *start,
+            end: *end,
+            head: head.clone(),
+            head_error: *head_error,
+            close: close.clone(),
+            removed: removed.clone(),
+            close_error: *close_error,
+            close_offset: *close_offset,
+            tail: *tail,
+            found: *found,
+            cut: *cut,
+            gaps: gaps.clone(),
+            replaced: replaced.clone(),
+            dropped_runs: dropped_runs.clone(),
+            version: *version,
+            entries: None,
+            cut_walk: *cut_walk,
+            after_checkpoint: *after_checkpoint,
+            refused_link: *refused_link,
+            in_force: in_force.clone(),
+            close_end: *close_end,
+        }
+    }
+
     /// The piece's integrity level, as its head names it: which CRCs and hashes its writer computed.
     /// [Integrity::Full] for a piece without a head.
     pub fn integrity(&self) -> Integrity {
@@ -2458,6 +2509,36 @@ fn fits(grid: &SeriesGrid, period: Ratio64, e: &IndexEntry) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::read_len;
+
+    /// A piece without its entries keeps all else the scan of an unclosed piece found; its entries are not copied.
+    #[test]
+    fn a_piece_without_its_entries_keeps_the_rest() {
+        use crate::sink::MemSink;
+        use crate::tests::{distinct_tracks, records_on};
+        use crate::{SyncPolicy, TapeWriter};
+
+        let (defs, _) = distinct_tracks(3);
+        let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
+        let tape = w.sink().tape();
+        for k in 0..200 {
+            let b = records_on(w.next_id(), &[1 + k % 3]);
+            w.write_block(&defs, &b).unwrap();
+        }
+        let bytes = tape.to_vec().unwrap();
+        let t = super::TapeReader::open(&bytes[..]).unwrap();
+        let info = t.pieces().first().unwrap();
+        assert!(
+            info.entries.as_ref().is_some_and(|e| e.len() >= 200),
+            "an unclosed piece is scanned"
+        );
+        let lean = info.without_entries();
+        assert_eq!(lean.entries, None);
+        let again = super::PieceInfo {
+            entries: info.entries.clone(),
+            ..lean
+        };
+        assert_eq!(&again, info, "all but the entries kept");
+    }
 
     #[test]
     fn read_len_takes_the_buffer_past_4_gib() {
