@@ -9,6 +9,8 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `ChainFollower::wake`: a `FollowWake` that waits for the chain's files without holding the follower (READ-6).
+- `ChainFollower::from_checkpoint`: a follower that starts right after a piece's newest checkpoint a reader found (READ-6).
+- `Definitions::take_items` holds definitions given as items, as `TapeReader::definitions_at` gives them (READ-6).
 
 ### Fixes
 
