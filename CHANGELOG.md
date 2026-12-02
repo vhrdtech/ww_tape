@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-02
+
 ### Features
 
 - `ChainFollower::wake`: a `FollowWake` that waits for the chain's files without holding the follower (READ-6).
