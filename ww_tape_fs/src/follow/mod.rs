@@ -69,8 +69,10 @@ pub enum FollowStart {
     End,
 }
 
-/// Where a [ChainFollower] starts right after the newest checkpoint of a piece that a reader found
-/// ([PieceInfo::after_checkpoint](ww_tape::PieceInfo::after_checkpoint)), holding the definitions in force there.
+/// Where a [ChainFollower] starts after a checkpoint or close a reader found, holding the definitions in force there.
+///
+/// Right after a piece's newest checkpoint ([PieceInfo::after_checkpoint](ww_tape::PieceInfo::after_checkpoint)), or
+/// after its close ([TapeReader::after_close]).
 ///
 /// A reader that read the piece's index already hands its follower what lies before the checkpoint itself; the
 /// follower reads only the blocks after it: the end of a long piece costs what its last stretch costs.
@@ -80,6 +82,29 @@ pub struct FollowFrom {
     point: WalkPoint,
     defs: Definitions,
     owner: Option<OwnerId>,
+    /// The point is right after a close that names no next piece
+    closed: bool,
+}
+
+/// The definitions in force at byte `offset` of piece `i` of `reader` (`u64::MAX`: at its end), held; None when a
+/// block of them doesn't read, or the index doesn't cover all before `offset`.
+fn held<S: ByteSource>(
+    reader: &TapeReader<S>,
+    i: usize,
+    offset: u64,
+) -> Result<Option<Definitions>, ReadError<S::Error>> {
+    let at = reader.definitions_at(i, offset)?;
+    if !at.lost.is_empty() || !at.uncovered.is_empty() || at.spent {
+        return Ok(None);
+    }
+    let mut defs = Definitions::new();
+    if defs
+        .take_items(at.items.values().map(|s| s.item.as_slice()))
+        .is_err()
+    {
+        return Ok(None);
+    }
+    Ok(Some(defs))
 }
 
 impl FollowFrom {
@@ -100,23 +125,42 @@ impl FollowFrom {
         let Some(in_piece) = point.offset().checked_sub(info.start) else {
             return Ok(None);
         };
-        let at = reader.definitions_at(i, in_piece)?;
-        if !at.lost.is_empty() || !at.uncovered.is_empty() || at.spent {
+        let Some(defs) = held(reader, i, in_piece)? else {
             return Ok(None);
-        }
-        let mut defs = Definitions::new();
-        if defs
-            .take_items(at.items.values().map(|s| s.item.as_slice()))
-            .is_err()
-        {
-            return Ok(None);
-        }
+        };
         let owner = info.head.as_ref().map(|(h, _)| h.ident.owner);
         Ok(Some(Self {
             piece: seq,
             point,
             defs,
             owner,
+            closed: false,
+        }))
+    }
+
+    /// Right after the close of piece `i` of `reader`, a chain in one file ([PieceTapes::One]): at the next piece's
+    /// head, holding the definitions in force at the piece's end, as a follower from the first block holds them there.
+    /// None when the piece wasn't found with its tail, or a block of those definitions doesn't read: a follower then
+    /// starts at an older point. A piece just cut has no checkpoint yet: the close before it bounds the walk.
+    pub fn after_close<S: ByteSource>(
+        reader: &TapeReader<S>,
+        i: usize,
+    ) -> Result<Option<Self>, ReadError<S::Error>> {
+        let Some(point) = reader.after_close(i)? else {
+            return Ok(None);
+        };
+        let Some(info) = reader.pieces().get(i) else {
+            return Ok(None);
+        };
+        let Some(defs) = held(reader, i, u64::MAX)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            piece: 0,
+            point,
+            defs,
+            owner: info.head.as_ref().map(|(h, _)| h.ident.owner),
+            closed: info.tail.as_ref().is_some_and(|t| t.next.is_none()),
         }))
     }
 
@@ -286,6 +330,7 @@ impl ChainFollower {
         f.point = from.point;
         f.defs = from.defs;
         f.owner = from.owner;
+        f.closed = from.closed;
         Ok(f)
     }
 
