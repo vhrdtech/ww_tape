@@ -387,7 +387,9 @@ fn a_torn_end_stays_outside_the_mapping() {
     let last = *entries(m.reader()).last().unwrap();
     assert_eq!(sealed, last.offset + u64::from(last.len));
 
-    // the chunk block again, its second half missing
+    // the writer crashes, then the chunk block again, its second half missing; on Windows the writer's open would
+    // refuse a second open to write
+    drop(w);
     let bytes = std::fs::read(&path).unwrap();
     let block = &bytes[last.offset as usize..][..last.len as usize];
     let torn_at = bytes.len() as u64;
@@ -406,5 +408,4 @@ fn a_torn_end_stays_outside_the_mapping() {
         m.chunk_at(torn_at),
         Err(MapError::Unsealed { .. })
     ));
-    drop(w);
 }
