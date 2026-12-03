@@ -568,102 +568,144 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 
 Reading by position, checks and hashes, hostile bytes and live chains, in the crates `ww_tape` and `ww_tape_fs`.
 
-- ✅ **READ-1 Positional reader** · `v0.5`
+### ✅ READ-1 positional-reader · `v0.5`
 
-  The reader reads at offsets from any byte source: memory, a file or HTTP range requests in a browser. It finds pieces from their tails with one small read per piece, and opens an unclosed piece from its newest checkpoint. It needs no file system and no threads, and builds for wasm32.
+- The reader reads at offsets from any byte source: memory, a file or HTTP range requests in a browser.
+- It finds pieces from their tails with one small read per piece, and opens an unclosed piece from its newest
+  checkpoint.
+- It needs no file system and no threads, and builds for wasm32 (`just check`).
+- Lives in: `ww_tape::reader` (`TapeReader`, `OpenOptions`), `ByteSource`.
+- Tested: `reader.rs`, `tails.rs`; fuzz targets `tape-index`, `tape-reader`.
+- Docs: [Reading a tape](docs/reading.md).
 
-  Read more: [Reading a tape](docs/reading.md).
+### ✅ READ-2 no-panic-hostile-bytes · `v0.5`
 
-- ✅ **READ-2 No panic on hostile bytes** · `v0.5`
+- Every reader takes damaged or hostile bytes without a panic, an overflow or an unbounded allocation.
+- A number read from a block is a `FromFile<T>` and reaches a length or a loop only through a named cap.
+- The crate docs list the caps in one table.
+- Clippy's panic-class lints are denied, and each exception names its invariant.
+- Every decoder has a fuzz target that builds valid blocks with hostile fields, and their seeds replay in `just test`.
+- Lives in: `ww_tape_codecs::from_file`, `ww_tape_fuzz` (`hostile`, `seeds`).
+- Tested: the `*-hostile` fuzz targets; `crafted.rs`.
+- Docs: [What the checks cannot do](docs/damaged_pieces.md#what-the-checks-cannot-do).
 
-  Every reader takes damaged or hostile bytes without a panic, an overflow or an unbounded allocation. A number read from a block reaches a length or a loop only through a named cap. The crate docs list the caps in one table. Clippy's panic-class lints are denied, and each exception names its invariant. Every decoder has a fuzz target that builds valid blocks with hostile fields, and their seeds replay in `just test`.
+### ✅ READ-3 range-hashes-from-index
 
-  Read more: [What the checks cannot do](docs/damaged_pieces.md#what-the-checks-cannot-do).
+- A range hash folds each chunk by the hash its index entry states, without reading the chunk.
+- It is the writer's statement until a content check proves it.
+- The content check replays the piece and compares each index entry with its block and each close row with its track.
+- Lives in: `ww_tape::reader` (`RangeHash`), `ww_tape::reader::verify`.
+- Tested: `range_hash.rs`, `checks.rs`; fuzz target `tape-index`.
+- Docs: [Folding from the index](docs/track_hashes.md#folding-from-the-index).
 
-- ✅ **READ-3 Range hashes from the index**
+### ✅ READ-4 index-entries-checked
 
-  A range hash folds each chunk by the hash its index entry states, without reading the chunk. It is the writer's statement until a content check proves it. The content check replays the piece and compares each index entry with its block and each close row with its track.
+- A piece's index entries are sorted by offset.
+- Entries that name one block twice or overlap are refused wherever they came from.
+- A final index out of order is refused when it is read, so every call that gives entries agrees.
+- Lives in: `ww_tape::index`.
+- Tested: `index::tests`, `order.rs`; fuzz target `tape-index-hostile`.
+- Docs: [Finding blocks through the index](docs/reading.md#finding-blocks-through-the-index).
 
-  Read more: [Folding from the index](docs/track_hashes.md#folding-from-the-index). Fuzz target `tape-index`.
+### ✅ READ-5 typed-numbers-api
 
-- ✅ **READ-4 Index entries checked on every path**
+- Track and clock numbers, keys and ids are types of their own: `TrackNum`, `ClockNum`, `TrackKey`, `TrackId` and
+  `ClockKey`.
+- Each is exactly a `UNib32` or a `u64` on the wire.
+- An item's number on its track is an `ItemNum`, and a set of relations is a `RelationSet`.
+- Byte sizes in options and limits are exact_units `Bytes<T>`, and counts there are `Count<_, u64>`.
+- Offsets, seqs and plain counters stay bare, and a number read from a file stays a `FromFile<T>` (READ-2).
+- Lives in: `ww_tape::numbers`.
+- Docs: the crate docs of `ww_tape`.
 
-  A piece's index entries are sorted by offset. Entries that name one block twice or overlap are refused wherever they came from. A final index out of order is refused when it is read, so every call that gives entries agrees.
+### ✅ READ-6 live-chain-followers
 
-  Read more: [Finding blocks through the index](docs/reading.md#finding-blocks-through-the-index).
+- `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands
+  out only blocks that check.
+- A torn end is read again once a resume has cut it back; a block the resume took back is never handed out.
+- `TrackFollower` decodes one track and reports item-number gaps as lost items.
+- `ChainFollower::track_of` follows one owner's track in a chain several owners write.
+- `ChainFollower::wake` hands out a `FollowWake`, a watch a thread waits on without holding the follower.
+- `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint (`FollowFrom`), holding the
+  definitions in force there.
+- `FollowFrom::after_close` starts a follower of a one-file chain right after a closed piece.
+- `TimeMerge` merges chains by time, and `TapeMux::watch` (`ProgressWatch`) shows readers in the writer's process what
+  is written and synced.
+- Lives in: `ww_tape_fs::follow`, `ww_tape_mux::progress`.
+- Tested: `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`,
+  `ww_tape_fs/tests/heap/follow.rs`.
+- Docs: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written).
 
-- ✅ **READ-5 Typed numbers in the API**
+### ✅ READ-7 mapped-reads-in-place
 
-  Track and clock numbers, keys and ids are types of their own: `TrackNum`, `ClockNum`, `TrackKey`, `TrackId` and `ClockKey`. Each is exactly a `UNib32` or a `u64` on the wire. An item's number on its track is an `ItemNum`, and a set of relations is a `RelationSet`. Byte sizes in options and limits are exact_units `Bytes<T>`, and counts there are `Count<_, u64>`. Offsets, seqs and plain counters stay bare, and a number read from a file stays a `FromFile<T>` (READ-2).
+- `ww_tape_fs::mapped::MappedTape` maps a file and hands out an item's payload as a slice of the mapping, with a hold
+  that keeps the mapping alive.
+- Reading items allocates nothing.
+- Each payload segment's CRC is checked once per tape (`Chunk::segment_crc`); a bad one is refused by its file, chunk
+  and number.
+- Only sealed bytes are mapped, those a resume never cuts.
+- A refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal).
+- On Unix through `mmap`, on Windows through a view of a section of the sealed bytes; a seal in place works under a
+  mapping on both.
+- On Windows a resume's cut of a torn end waits until no reader maps the file (`FsError::Mapped`).
+- Lives in: `ww_tape_fs::mapped`.
+- Tested: `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
+- Docs: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie),
+  [Mapped reads](docs/format.md#mapped-reads).
+- Open: a refresh reads the unclosed piece again from its newest checkpoint.
 
-  Read more: the crate docs of `ww_tape`.
+### ✅ READ-8 pieces-without-entries
 
-- ✅ **READ-6 Followers of a live chain**
+- `PieceInfo::without_entries` gives a piece as found without the index entries its scan or checkpoints gave, and
+  copies none of them.
+- A scanned piece's entries are most of what its `PieceInfo` holds.
+- A caller that keeps the entries elsewhere keeps the lean copy, as eventfull's run readers keep their project file's
+  pieces.
+- Lives in: `ww_tape::reader` (`PieceInfo`).
+- Tested: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
 
-  `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands out only blocks that check. A torn end is read again once a resume has cut it back, and a block the resume took back is never handed out. `TrackFollower` decodes one track and reports item-number gaps as lost items; `ChainFollower::track_of` follows one owner's track in a chain several owners write. `ChainFollower::wake` hands out a `FollowWake`, a watch of its own that a thread waits on without holding the follower. `TimeMerge` merges chains by time, and `TapeMux::watch` shows readers in the writer's process what is written and synced.
+### ✅ READ-9 chunk-columns-from-prefix
 
-  `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint, as a reader found it (`FollowFrom`). It holds the definitions in force there, so its start costs what the piece's last stretch costs.
-
-  Read more: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written). Tests `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`.
-
-- ✅ **READ-7 Mapped reads, items in place**
-
-  `ww_tape_fs::mapped::MappedTape` maps a file and hands out an item's payload as a slice of the mapping, with a hold that keeps the mapping alive:
-
-  - reading items allocates nothing;
-  - each payload segment's CRC is checked once per tape, and a bad one is refused by its file, chunk and number;
-  - only sealed bytes are mapped, those a resume never cuts;
-  - a refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal);
-  - on Unix through `mmap`, on Windows through a view of a section of the sealed bytes;
-  - a seal in place works under a mapping on both;
-  - on Windows a resume's cut of a torn end waits until no reader maps the file.
-
-  Open: a refresh reads the unclosed piece again from its newest checkpoint.
-
-  Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
-
-- ✅ **READ-8 Pieces kept without their entries**
-
-  `PieceInfo::without_entries` gives a piece as found without the index entries its scan or checkpoints gave, and copies none of them. A scanned piece's entries are most of what its `PieceInfo` holds: 11.6 MB for an unclosed piece of 877 MB. A caller that keeps the entries elsewhere keeps the lean copy, as eventfull's run readers keep their project file's pieces.
-
-  Tests: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
-
-- ✅ **READ-9 A chunk's columns from a prefix**
-
-  A reader that needs only some columns of a chunk fetches the block's first bytes and reads them alone. An events chunk's times so read without its payloads:
-
-  - `prefix_len` gives how many bytes: the head, then the payload up to the segment holding the last byte the columns need. That is the whole block where it reaches the last segment.
-  - `Chunk::read_prefix` checks the head and each segment the prefix holds against its CRC. It gives the columns it holds whole as the whole block does; the others are absent.
-  - A prefix cut inside a segment asks for the bytes up to its end. A bad segment is `BlockError::BadSegment`. A prefix holding the whole block is checked as `Block::read` checks it.
-
-  A writer that puts the time columns first, as eventfull's does, lets a times read take the head and the first segment.
-
-  Tests: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; the chunk fuzz target reads a prefix of every input.
+- A reader that needs only some columns of a chunk fetches the block's first bytes and reads them alone.
+- An events chunk's times so read without its payloads.
+- `prefix_len` gives how many bytes: the head, then the payload up to the segment holding the last byte the columns
+  need.
+- `Chunk::read_prefix` checks the head and each segment the prefix holds against its CRC, and gives the columns it
+  holds whole; the others are absent.
+- A prefix cut inside a segment asks for the bytes up to its end; a bad segment is `BlockError::BadSegment`.
+- A prefix holding the whole block is checked as `Block::read` checks it.
+- A writer that puts the time columns first, as eventfull's does, lets a times read take the head and the first
+  segment.
+- Lives in: `ww_tape::chunk`.
+- Tested: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; fuzz target
+  `tape-chunk` reads a prefix of every input.
 
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.
 
-- ✅ **FS-1 Files, file sinks and locks** · `v0.5`
+### ✅ FS-1 files-sinks-locks · `v0.5`
 
-  A new file is created exclusively under its final name, then the file and its directory are synced. A sync policy syncs data by block count or time, and a failed write or sync ends the file without a retry. A file sink holds the kernel's lock on its open file, so a second writer is refused and a crash leaves nothing behind. A file on a network or user-space file system gets a typed warning (`FsWarning`), and writing goes on.
+- A new file is created exclusively under its final name, then the file and its directory are synced.
+- A sync policy syncs data by block count or time; a failed write or sync ends the file without a retry.
+- A file sink holds the kernel's lock on its open file, so a second writer is refused and a crash leaves nothing
+  behind.
+- A file on a network or user-space file system gets a typed warning (`FsWarning`), and writing goes on.
+- Lives in: `ww_tape_fs::sink` (`FileSink`, `FilePieces`, `FileSource`), `ww_tape_fs::lock`, `ww_tape_fs::writer`,
+  `ww_tape_fs::chain`.
+- Tested: `files.rs`, `durable.rs`, `lock.rs`.
+- Docs: [Files and syncing](docs/files.md), [Writing a file durably](docs/format.md#writing-a-file-durably).
 
-  Read more: [Files and syncing](docs/files.md), [Writing a file durably](docs/format.md#writing-a-file-durably).
+### ✅ FS-2 parallel-verify-range-hash
 
-- ✅ **FS-2 Verifying and range-hashing pieces in parallel**
-
-  Each piece's `verify` or `range_hash` is independent of every other piece's. `ww_tape_fs::check` gives both over
-  many piece files at once:
-
-  - `verify_each` and `range_hash_each`: one piece at a time.
-  - `verify_each_parallel` and `range_hash_each_parallel`: the same pieces over rayon's thread pool, behind the
-    cargo feature `parallel`, the same results in the same order (a test proves it).
-
-  A bench measured this first: pieces in parallel won clearly, over one piece at a time and over BLAKE3's own
-  multithreaded hashing of one piece.
-
-  Read more: [Checking many pieces at once](docs/check_pieces.md). Tests
-  `ww_tape_tests/tests/it/check_parallel.rs`.
+- Each piece's `verify` or `range_hash` is independent of every other piece's.
+- `verify_each` and `range_hash_each` check many piece files one piece at a time.
+- `verify_each_parallel` and `range_hash_each_parallel` check the same pieces over rayon's thread pool, behind the
+  cargo feature `parallel`, with the same results in the same order.
+- Pieces in parallel beat one piece at a time and BLAKE3's own multithreaded hashing of one piece.
+- Lives in: `ww_tape_fs::check`.
+- Tested: `check_parallel.rs`; bench `archive_parallel`.
+- Docs: [Checking many pieces at once](docs/check_pieces.md).
 
 ## Codecs (`CODEC`)
 
