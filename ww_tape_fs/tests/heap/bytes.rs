@@ -136,10 +136,11 @@ fn a_2_gib_value_is_written_and_read_in_32_mib() {
         rss_peak_bytes()
     );
     println!(
-        "heap peak: write {} bytes, read {} bytes; rss peak {}; write {written:?}, all {:?}",
+        "heap peak: write {} bytes, read {} bytes; write {written:?}, all {:?}",
         write_heap.peak_bytes,
         read_heap.peak_bytes,
-        rss_peak_bytes(),
         started.elapsed()
     );
+    #[cfg(target_os = "linux")]
+    println!("rss peak: {} bytes", rss_peak_bytes());
 }
