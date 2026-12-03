@@ -224,85 +224,160 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 
 ## Tracks, clocks and definitions (`TRACK`)
 
-Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate `ww_tape`.
+Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate
+`ww_tape`.
 
-- ✅ **TRACK-1 Clocks, clock maps and typed items** · `v0.5`
+### ✅ TRACK-1 clocks-typed-items · `v0.5`
 
-  A record's time is a signed 64-bit tick count of its track's clock. Times are deltas per clock, so a block reads alone and holds no wall time. A clock has a stable key and an exact rate and resolution. A clock map turns one clock's ticks into another's with a named rounding. A track names its clock, its dimensions and its item type, and a typed item carries any WireWeaver value by that type.
+- A record's time is a signed 64-bit tick count of its track's clock.
+- Times are deltas per clock, so a block reads alone and holds no wall time.
+- A clock has a stable key and an exact rate and resolution.
+- A clock map turns one clock's ticks into another's with a named rounding.
+- A track names its clock, its dimensions and its item type; a typed item carries any WireWeaver value by that type.
+- Lives in: `ww_tape::clock`, `ww_tape::describe` (`ClockMap`, `TrackDef`).
+- Tested: `clock.rs`, `definitions.rs`.
+- Docs: [Clocks and ticks](docs/clocks.md#clocks-and-ticks).
 
-  Read more: [Clocks and ticks](docs/clocks.md#clocks-and-ticks).
+### ✅ TRACK-2 track-identity-name-path · `v0.5`
 
-- ✅ **TRACK-2 Track identity by name path** · `v0.5`
+- A track's key hashes the names of its resource, its array indices and the keys of keyed arrays.
+- Two runs that number things differently so get the same ids.
+- A resource renamed with `#[moved_from]` keeps its key; one moved to another trait gets a new key.
+- Lives in: `ww_tape::numbers` (`TrackKey`, `TrackId`); WireWeaver's crate `ww_tape_bundle` computes the names from an
+  API bundle.
+- Tested: WireWeaver's `tests/tape_identity`.
+- Docs: [Track identity](docs/format.md#track-identity).
+- Refs: API-67, INT-17.
 
-  A track's key hashes the names of its resource, its array indices and the keys of keyed arrays. Two runs that number things differently so get the same ids (API-67). A resource renamed with `#[moved_from]` keeps its key (INT-17); one moved to another trait gets a new key. WireWeaver's crate `ww_tape_bundle` computes the names from an API bundle.
+### ✅ TRACK-3 definitions-track-0 · `v0.5`
 
-  Read more: [Track identity](docs/format.md#track-identity). Tests in WireWeaver's `tests/tape_identity`.
+- Definitions are plain records on track 0: the producer, the layout, bundles, clocks, maps, tracks and typed items.
+- Each has a slot, and the newest record per slot counts.
+- The application holds its definitions (`Definitions`) and passes them with each write; data of a track it does not
+  hold is refused.
+- A state item is put again only where the same item does not lie close behind.
+- The index lists state records, so a reader looks state up anywhere, damage included.
+- Lives in: `ww_tape::describe`, `ww_tape::open` (`Definitions`), `ww_tape::state`, `ww_tape::reader::state`.
+- Tested: `definitions.rs`, `puts.rs`; fuzz target `tape-state-hostile`; bench `tracks`.
+- Docs: [Definitions](docs/definitions.md#what-a-definition-says),
+  [State tracks](docs/tape.md#state-tracks-and-near-use).
 
-- ✅ **TRACK-3 Definitions on track 0, state near its use** · `v0.5`
+### ✅ TRACK-4 what-items-are
 
-  Definitions are plain records on track 0: the producer, the layout, bundles, clocks, maps, tracks and typed items. Each has a slot, and the newest record per slot counts. The application holds its definitions and passes them with each write; data of a track it does not hold is refused. A state item is put again only where the same item does not lie close behind. The index lists state records, so a reader looks state up anywhere, damage included.
+- A track's definition says what its items are (`Items`): a WireWeaver stream's values, a ShrinkWrap type, plain
+  bytes, numbers or a foreign format.
+- A foreign format has a name, a media type and a version, and may carry its schema in the tape.
+- Numbers are of an element the definition describes, of any width and byte order; series samples are numbers too.
+- `Items` is evolvable: a variant from a newer ww_tape reads as unknown, and the rest of the definition stays intact.
+- Lives in: `ww_tape::describe` (`Items`).
+- Tested: `raw.rs`, `iq8.rs`, `series.rs`; fuzz targets `tape-series`, `tape-samples`, `tape-samples-hostile`.
+- Docs: [What a track's items are](docs/items.md#what-a-tracks-items-are),
+  [Items of a track](docs/format.md#items-of-a-track).
 
-  Read more: [Definitions](docs/definitions.md#what-a-definition-says), [State tracks](docs/tape.md#state-tracks-and-near-use); `just bench-tracks` measures the cost. Fuzz target `tape-state-hostile`.
+### ✅ TRACK-5 definitions-carried-new-piece
 
-- ✅ **TRACK-4 What a track's items are**
+- A cut puts the definition of every track the new piece's head carries right after the head, with its clocks, maps
+  and bundles.
+- Dropping older pieces so keeps a quiet track's kind, clock and label.
+- The carried definitions come in blocks of at most 4 KiB (`CARRIED_BLOCK_LEN`), so damage costs only those tracks.
+- Past the index policy's room the tracks with the oldest data are left out: the head marks them, and a reader names
+  them (`DefinitionsAt::not_carried`).
+- A state track's newest item is carried beside its definition.
+- Lives in: `ww_tape::writer::carried`.
+- Tested: golden files `v1-not-carried.hex`, `v1-carried-state.hex`; `quiet.rs`; bench `carried`.
+- Docs: [The definitions a new piece carries](docs/carried_definitions.md),
+  [What they cost](docs/carried_definitions.md#what-they-cost).
 
-  A track's definition says what its items are (`Items`): a WireWeaver stream's values, a ShrinkWrap type, plain bytes, numbers or a foreign format. A foreign format has a name, a media type and a version, and may carry its schema in the tape. Numbers are of an element the definition describes, of any width and byte order; series samples are numbers too. `Items` is evolvable: a variant from a newer ww_tape reads as unknown, and the rest of the definition stays intact.
+### ✅ TRACK-6 layout-producer-copies
 
-  Read more: [What a track's items are](docs/items.md#what-a-tracks-items-are), [Items of a track](docs/format.md#items-of-a-track). Tests `raw.rs`, `iq8.rs`, `series.rs`; fuzz targets `tape-series`, `tape-samples`, `tape-samples-hostile`.
+- Every call that puts a definition or a state item also keeps track 0's copies of the layout and the producer.
+- The first copy comes 4 KiB on (TRACK-12), later ones 1 MiB apart (`COPY_SPACING`).
+- Losing a piece's first blocks so loses neither, and a scan past the newest checkpoint takes its gap rules from the
+  copy.
+- A raw-media walk that starts before the first copy gets them from `OpenOptions::layout`.
+- Lives in: `ww_tape::writer::near`.
+- Tested: `head_copies.rs`.
+- Docs: [When bytes go bad](docs/damaged_pieces.md#the-first-4-kib-lost).
 
-- ✅ **TRACK-5 Definitions carried into each new piece**
+### 🚧 TRACK-7 numbers-from-definitions
 
-  A cut puts the definition of every track the new piece's head carries right after the head, with its clocks, maps and bundles. Dropping older pieces so keeps a quiet track's kind, clock and label. The carried definitions come in blocks of at most 4 KiB with their own tracks' clocks and maps, so damage costs only those tracks. Past the index policy's room the tracks with the oldest data are left out: the head marks them and a reader names them (`DefinitionsAt::not_carried`). A state track's newest item is carried beside its definition.
+- An application defines a track or a clock without a number (`TrackSpec`, `ClockSpec`), and `Definitions` gives it
+  the lowest number not taken.
+- The same track identity (key, dimensions, owner) or clock key gets its number back, also after a close.
+- A number never goes to another track or clock.
+- A resume reads the numbers back (`Resumed::numbers`, `Definitions::with_numbers`); a chain's resume reads every
+  piece present and counts unread definitions (`Resumed::numbers_unread`).
+- A track or clock defined only in a removed piece loses its number.
+- A reader finds a track's number by its id (`DefinitionsAt::track_number`).
+- Lives in: `ww_tape::open` (`Definitions`, `Numbers`), `ww_tape::writer::resume`.
+- Tested: `chain_numbers.rs`.
+- Docs: [Number, key and id](docs/tracks.md#number-key-and-id),
+  [The definitions an application holds](docs/definitions.md#the-definitions-an-application-holds).
+- Open: `TapeWriter::resume_on` alone, outside a chain, reads a closed piece's numbers only from its head's puts and
+  after its last close.
 
-  Read more: [The definitions a new piece carries](docs/carried_definitions.md), [What they cost](docs/carried_definitions.md#what-they-cost) (`just bench-carried`). Tests `quiet.rs`.
+### ✅ TRACK-8 keyed-state-tracks
 
-- ✅ **TRACK-6 Layout and producer copied through the piece**
+- A keyed state track (`TrackRepeat::Keyed`) holds one slot per key of at most 1024 bytes (`STATE_KEY_LEN_MAX`), the
+  newest record per key in force.
+- `put_key` and `delete_key` put a key's value or end it, on the writer, a chain and the mux's `StateHandle`.
+- The index lists each record by its key's first 8 bytes, length and 64-bit hash.
+- `key_entries` and `key_slots` find a key's records and a prefix's live keys from the index alone.
+- `key_at`, `key_history` and `keys_at` read the records; the full key decides a hash collision.
+- A cut carries every live key into the new piece and never leaves a keyed track out.
+- It marks the head row (`TrackStart::keys_carried`) when the writer knew every key, so a piece read alone holds the
+  keys in force at its start.
+- A reader names a piece without them (`KeysAt::not_carried`).
+- Refused: a put that would make the carry too large (`InputError::CarryFull`), a key with another live key's id
+  (`DescribeError::KeyCollision`).
+- Lives in: `ww_tape::writer::keyed`, `ww_tape::state`, `ww_tape::reader::state`.
+- Tested: golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; `keyed.rs`, `keyed_carry.rs`, `keyed_carry_torn.rs`,
+  `keyed_groups.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
+- Docs: [Keyed state tracks](docs/format.md#keyed-state-tracks), [State entries](docs/format.md#state-entries).
 
-  Every call that puts a definition or a state item also keeps track 0's copies of the layout and the producer. The first copy comes 4 KiB on (TRACK-12), later ones 1 MiB apart. Losing a piece's first blocks so loses neither, and a scan past the newest checkpoint takes its gap rules from the copy. A raw-media walk that starts before the first copy gets them from `OpenOptions::layout`.
+### ✅ TRACK-9 definitions-written-twice
 
-  Read more: [When bytes go bad](docs/damaged_pieces.md#the-first-4-kib-lost). Tests `head_copies.rs`.
+- A track whose definition says `defined_twice` has every definition it needs written twice: its clock chain, its
+  bundles and its own.
+- The first record goes into a block marked `FLAG_TWICE` inside its run.
+- Its copy follows right after the block that ends the run and belongs with no other block.
+- In a piece under 1 MiB each definition so reads after any one damaged block.
+- A resume writes the copies a crash cut off, so the bytes equal those written without the crash.
+- Lives in: `ww_tape::writer::twice`.
+- Tested: `definitions_twice.rs`.
+- Docs: [Definitions written twice at once](docs/format.md#definitions-written-twice-at-once).
 
-- 🚧 **TRACK-7 Track and clock numbers given by the definitions**
+### ✅ TRACK-10 bytes-tracks
 
-  An application defines a track or a clock without a number (`TrackSpec`, `ClockSpec`), and `Definitions` gives it the lowest number not taken. The same track identity (key, dimensions, owner) or clock key gets its number back, also after a close. A number never goes to another track or clock. A resume reads the numbers back (`Resumed::numbers`, `Definitions::with_numbers`), a chain's from every piece present, counting unread ones (`Resumed::numbers_unread`). A track or clock defined only in a removed piece loses its number, and a reader finds a track's number by its id (`DefinitionsAt::track_number`).
+- A track of `TrackKind::Bytes` holds values of any length, each written streamed as parts and read whole with its
+  BLAKE3 hash checked.
+- A part is an events chunk of one item, its bytes first.
+- A flags word marks a value's first part and its seal; the seal holds the length and hash.
+- `BytesWriter` cuts a value into parts for a writer or a chain; the mux's `BytesHandle` (`TapeMux::bytes`) sends them
+  through its queue.
+- Either holds one part's bytes at a time.
+- `read_value` finds the parts by number in each piece's index, never by byte offset, across cuts and piece files.
+- A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out.
+- A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
+- Lives in: `ww_tape::bytes_track`, `ww_tape_mux::bytes`.
+- Tested: golden file `v1-bytes.hex`; `bytes.rs`, `ww_tape_fs/tests/heap/bytes.rs` (2 GiB in 32 MiB); fuzz targets
+  `tape-bytes`, `tape-bytes-hostile`.
+- Docs: [Bytes tracks](docs/format.md#bytes-tracks).
 
-  Open: `TapeWriter::resume_on` alone, outside a chain, reads a closed piece's numbers only from its head's puts and after its last close.
+### ✅ TRACK-12 first-copies-4kib
 
-  Read more: [Number, key and id](docs/tracks.md#number-key-and-id), [The definitions an application holds](docs/definitions.md#the-definitions-an-application-holds), `ww_tape_tests/tests/it/chain_numbers.rs`.
-
-- ✅ **TRACK-8 Keyed state tracks**
-
-  A keyed state track (`TrackRepeat::Keyed`) holds many slots, one per key of at most 1024 bytes, the newest record per key in force. `put_key` and `delete_key` put a key's value or end it, on the writer, a chain and the mux's `StateHandle`, near its use per key. The index lists each record by its key's first 8 bytes, length and 64-bit hash. A key's records and a prefix's live keys so are found without reading blocks (`key_entries`, `key_slots`). `key_at`, `key_history` and `keys_at` read the records, and the full key decides a hash collision.
-
-  A cut carries every live key into the new piece and never leaves a keyed track out. It marks the head row (`TrackStart::keys_carried`) when the writer knew every key. A piece read alone then holds the keys in force at its start, also after a chain cut by itself or resumed after a crash.
-
-  A reader names a piece without them (`KeysAt::not_carried`). A put that would make the carry too large is refused naming the limit (`InputError::CarryFull`). So is a key with another live key's id (`DescribeError::KeyCollision`).
-
-  Read more: [Keyed state tracks](docs/format.md#keyed-state-tracks), [State entries](docs/format.md#state-entries). Golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; tests `keyed.rs`, `keyed_carry.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
-
-- ✅ **TRACK-9 Definitions written twice at once**
-
-  A track whose definition says `defined_twice` has every definition it needs written twice: its clock chain, its bundles and its own. The first record goes into a block marked `FLAG_TWICE` inside its run. Its copy follows right after the block that ends the run and belongs with no other block. In a piece under 1 MiB each definition so reads after any one damaged block. A resume writes the copies a crash cut off, so the bytes equal those written without the crash.
-
-  Read more: [Definitions written twice at once](docs/format.md#definitions-written-twice-at-once). Tests `definitions_twice.rs`.
-
-- ✅ **TRACK-10 Bytes tracks: values written as parts, read whole**
-
-  A track of `TrackKind::Bytes` holds values of any length. Each is written streamed as parts and read whole with its BLAKE3 hash checked. A part is an events chunk of one item, its bytes first. A flags word marks a value's first part and its seal; the seal holds the length and hash.
-
-  `BytesWriter` cuts a value into parts for a writer or a chain; the mux's `BytesHandle` sends them through its queue. Either holds one part's bytes at a time. `read_value` finds the parts by number in each piece's index, never by byte offset, across cuts and piece files.
-
-  A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out. A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
-
-  Read more: [Bytes tracks](docs/format.md#bytes-tracks). Golden file `v1-bytes.hex`; tests `bytes.rs`, `ww_tape_fs/tests/heap/bytes.rs` (2 GiB in 32 MiB); fuzz targets `tape-bytes`, `tape-bytes-hostile`.
-
-- ✅ **TRACK-12 First copies of every definition 4 KiB on**
-
-  Every definition and plain state item first written in a piece gets a copy `NearPolicy::copy_first` (4 KiB) on, without waiting for a use. The next call that writes a run writes it. The layout and the producer get theirs the same way.
-
-  Losing a piece's first 4 KiB so loses no definition. A raw-media walk past the loss reads past gaps without `OpenOptions::layout`. Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2. Keyed items and group records get copies at uses only. A piece that ends within 4 KiB of its first data holds each definition once.
-
-  Read more: [Puts and copies](docs/format.md#puts-and-copies), [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost). Tests `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Every definition and plain state item first written in a piece gets a copy `NearPolicy::copy_first` (4 KiB) on,
+  without waiting for a use.
+- The next call that writes a run writes it; the layout and the producer get theirs the same way.
+- Losing a piece's first 4 KiB so loses no definition, and a raw-media walk reads past gaps without
+  `OpenOptions::layout`.
+- Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2.
+- Keyed items and group records get copies at uses only.
+- A piece that ends within 4 KiB of its first data holds each definition once.
+- Lives in: `ww_tape::writer::near` (`NearPolicy`), `ww_tape::describe` (`StatePolicy`).
+- Tested: `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Docs: [Puts and copies](docs/format.md#puts-and-copies),
+  [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost).
 
 ## Writer (`WRITE`)
 
