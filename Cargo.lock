@@ -1570,6 +1570,7 @@ dependencies = [
  "rayon",
  "rustix",
  "shrink_wrap",
+ "windows-sys",
  "ww_tape",
  "ww_tape_codecs",
  "ww_tape_mux",

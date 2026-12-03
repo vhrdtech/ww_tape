@@ -224,10 +224,12 @@ CRCs, and the tape keeps each answer. A seek into a large chunk thus checks one 
 none. A segment that fails is refused by its file, its chunk and its number, every time it is asked for.
 
 Only bytes that no writer takes back are mapped. A [[resume]] after a crash cuts the torn end of the last piece. The
-mapping therefore stops at the last block the index or a scan lists.
+mapping therefore stops at the last block the index or a scan lists. Mapped reads work on Unix and on Windows. Windows
+refuses to cut a mapped file, so a resume there waits until no reader maps it.
 
-[`MappedTape::refresh`] looks at a growing file again and finds the chunks written since. It refuses a file that was cut, replaced or rewritten, such as by a seal. A
-mapping of such a file would read bytes that are gone or changed. [Mapped reads](format.md#mapped-reads) lists what a
-refresh compares.
+[`MappedTape::refresh`] looks at a growing file again and finds the chunks written since. It refuses a file that was
+cut, replaced or rewritten, such as by a seal. A mapping of such a file would read bytes that are gone or changed. After
+a seal, [`MappedTape::open`] maps the sealed file again, while the old mapping lives on in its holds.
+[Mapped reads](format.md#mapped-reads) lists what a refresh compares.
 
 The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.

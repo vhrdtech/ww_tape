@@ -53,7 +53,7 @@ pub mod chain;
 pub mod check;
 pub mod follow;
 mod lock;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub mod mapped;
 pub mod mux;
 mod seal;

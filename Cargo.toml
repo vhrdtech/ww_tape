@@ -60,7 +60,7 @@ libm = { version = "0.2", default-features = false, features = ["arch"] }
 lz4_flex = { version = "=0.14.0", default-features = false, features = ["safe-decode", "checked-decode"] }
 # example_ethernet's triage: the chunks of a piece decoded in parallel; never a dependency of a ww_tape library
 rayon = { version = "1.10", default-features = false }
-# ww_tape_fs on unix: a file sink's flock and the file system type of its file (fstatfs)
+# ww_tape_fs on unix: a file sink's flock, the file system type of its file (fstatfs) and the mapped read's mmap
 rustix = { version = "1.1", default-features = false, features = ["event", "fs", "mm", "pipe", "std"] }
 # the bench reports, and the book's figures that read them
 serde = { version = "1", default-features = false, features = ["std"] }
@@ -70,6 +70,9 @@ smol = { version = "2", default-features = false }
 # ww_tape_tests and example_drive's tests: the mux's and the followers' futures run on tokio's schedulers, without
 # its I/O or time drivers
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"] }
+# ww_tape_fs on Windows: the mapped read's section and view, and a file's id (FILE_ID_INFO); already in the lock
+# through clap, where memmap2 would add a crate for the mapping alone
+windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Memory"] }
 
 # exact_units' panic-class lints for every crate: no panic, overflow or unchecked index reachable from file bytes
 # (READ-2). Every exception is an #[expect(.., reason = "..")] naming its invariant. Tests, benches, the figures and

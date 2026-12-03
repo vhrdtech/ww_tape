@@ -3,13 +3,17 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+use ww_tape::WriteError;
 use ww_tape::index::IndexEntry;
 use ww_tape::payloads::{EncodedPayloads, PayloadCodec, Payloads};
 use ww_tape::times::EncodedTimes;
 use ww_tape::{
-    ALIGNMENT, BlockKind, Codec, ColumnKind, Integrity, ItemNum, PieceTapes, SyncPolicy,
-    TapeReader, TapeWriter, TrackNum,
+    ALIGNMENT, BlockKind, Codec, ColumnKind, Integrity, ItemNum, Layout, PieceTapes, SyncPolicy,
+    TapeReader, TapeWriter, TrackNum, WriterOptions,
 };
+#[cfg(windows)]
+use ww_tape_fs::FsError;
 use ww_tape_fs::mapped::{MapError, MappedTape};
 use ww_tape_fs::{FileSink, FileSource};
 
@@ -312,6 +316,7 @@ fn a_block_past_the_sealed_bytes_is_not_mapped() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_cut_file_is_refused() {
     let path = closed_file("mapped_cut");
@@ -331,6 +336,35 @@ fn a_cut_file_is_refused() {
     assert!(matches!(m.chunk(0, &e), Err(MapError::Refused { .. })));
     assert!(matches!(m.refresh(), Err(MapError::Refused { .. })));
     assert_eq!(&*item, payload(1).as_slice(), "what was handed out stays");
+}
+
+/// Windows refuses to cut a file below a mapping of it: the cut fails, the mapped bytes stay, and once the last hold
+/// is gone the file can be cut.
+#[cfg(windows)]
+#[test]
+fn a_mapped_file_is_not_cut() {
+    /// `ERROR_USER_MAPPED_FILE`
+    const USER_MAPPED_FILE: i32 = 1224;
+    let path = closed_file("mapped_cut");
+    let mut m = MappedTape::open(&path).unwrap();
+    let e = entries(m.reader())[0];
+    let item = m.chunk(0, &e).unwrap().item(1).unwrap();
+    let len = std::fs::metadata(&path).unwrap().len();
+    let cut = |to| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(to)
+    };
+    let refused = cut(len - 100).unwrap_err();
+    assert_eq!(refused.raw_os_error(), Some(USER_MAPPED_FILE), "{refused}");
+    assert!(!m.refresh().unwrap(), "the file is as it was");
+    assert_eq!(&*item, payload(1).as_slice());
+    drop(m);
+    assert!(cut(len - 100).is_err(), "the item holds the mapping");
+    drop(item);
+    cut(len - 100).unwrap();
 }
 
 #[test]
@@ -372,10 +406,28 @@ fn a_sealed_piece_is_refused_as_rewritten() {
     );
     let after: Vec<Vec<u8>> = (0..c.len()).map(|i| c.item(i).unwrap().to_vec()).collect();
     assert_eq!(before, after, "a seal writes payloads as they were");
+
+    // a new tape maps the sealed file while the old mapping lives in `c`, and checks its payload CRCs now
+    let mut sealed = MappedTape::open(&path).unwrap();
+    assert_eq!(sealed.reader().pieces()[0].integrity(), Integrity::Full);
+    let chunk = sealed
+        .reader()
+        .entries(0)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.kind == BlockKind::Events)
+        .unwrap();
+    let c2 = sealed.chunk(0, &chunk).unwrap();
+    let again: Vec<Vec<u8>> = (0..c2.len())
+        .map(|i| c2.item(i).unwrap().to_vec())
+        .collect();
+    assert_eq!(before, again);
+    assert!(sealed.stats().segments_checked > 0);
+    assert_eq!(sealed.stats().segments_bad, 0);
 }
 
 /// The torn end a crash leaves (a block cut off mid-write) stays outside the sealed bytes: a resume cuts it, so it is
-/// never read through the mapping.
+/// never read through the mapping. Windows refuses the cut while the file is mapped ([FsError::Mapped]).
 #[test]
 fn a_torn_end_stays_outside_the_mapping() {
     let path = scratch("mapped_torn").join("tape.wwt");
@@ -408,4 +460,39 @@ fn a_torn_end_stays_outside_the_mapping() {
         m.chunk_at(torn_at),
         Err(MapError::Unsealed { .. })
     ));
+
+    // a resume cuts the torn end and writes on after it; on Unix while the sealed bytes are mapped
+    let item = m.chunk(0, &last).unwrap().item(2).unwrap();
+    let options = WriterOptions {
+        layout: Layout::ALIGNED,
+        ..WriterOptions::default()
+    };
+    // Windows refuses to cut a mapped file: the resume is refused until the tape and its last hold are gone
+    #[cfg(windows)]
+    {
+        let torn_len = std::fs::metadata(&path).unwrap().len();
+        let r = ww_tape_fs::writer::resume(&path, options.clone());
+        assert!(
+            matches!(&r, Err(WriteError::Sink { error: FsError::Mapped(p), .. }) if *p == path),
+            "{:?}",
+            r.err()
+        );
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), torn_len);
+        assert_eq!(&*item, payload(2).as_slice());
+        drop(m);
+        drop(item);
+    }
+    let (mut w, _) = ww_tape_fs::writer::resume(&path, options).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), torn_at);
+    write_chunk(&mut w, 12, 12, payload, PayloadCodec::Raw);
+    w.close().unwrap();
+    #[cfg(unix)]
+    assert_eq!(&*item, payload(2).as_slice());
+    let mut again = MappedTape::open(&path).unwrap();
+    let es = entries(again.reader());
+    assert_eq!(es.len(), 2);
+    assert_eq!(
+        &*again.chunk(0, &es[1]).unwrap().item(3).unwrap(),
+        payload(15).as_slice()
+    );
 }

@@ -40,6 +40,9 @@ pub enum FsError {
     /// The front of the file of a chain whose pieces are all in one ([ww_tape::PieceTapes::One]) at `path` is not
     /// freed: a file keeps every byte ([ww_tape::PieceStore::drop_front]).
     Whole(PathBuf),
+    /// The file at `path` is mapped ([crate::mapped]) and Windows refuses to cut a mapped file
+    /// (`ERROR_USER_MAPPED_FILE`): a resume cuts its torn end once every mapping of it, in any process, is gone.
+    Mapped(PathBuf),
 }
 
 impl core::fmt::Display for FsError {
@@ -53,6 +56,7 @@ impl core::fmt::Display for FsError {
             Self::NotAFile(p) => write!(f, "{}: not a regular file", p.display()),
             Self::NoPiece(p) => write!(f, "{}: no piece to resume", p.display()),
             Self::ReadOnly(p) => write!(f, "{}: on a read-only file system", p.display()),
+            Self::Mapped(p) => write!(f, "{}: mapped by a reader, not cut", p.display()),
             Self::Whole(p) => write!(
                 f,
                 "{}: a file keeps every byte, its front is not freed",
@@ -78,10 +82,16 @@ impl core::error::Error for FsError {
     }
 }
 
-/// An [FsError::Io] of `what` on `path`, or [FsError::ReadOnly] when its file system takes no writes.
+/// An [FsError::Io] of `what` on `path`, [FsError::ReadOnly] when its file system takes no writes, or
+/// [FsError::Mapped] when Windows refuses to cut a mapped file.
 pub(crate) fn io_err(what: &'static str, path: &Path) -> impl FnOnce(io::Error) -> FsError {
+    /// `ERROR_USER_MAPPED_FILE`
+    const USER_MAPPED_FILE: i32 = 1224;
     move |error| match error.kind() {
         io::ErrorKind::ReadOnlyFilesystem => FsError::ReadOnly(path.to_path_buf()),
+        _ if cfg!(windows) && error.raw_os_error() == Some(USER_MAPPED_FILE) => {
+            FsError::Mapped(path.to_path_buf())
+        }
         _ => FsError::Io {
             what,
             path: path.to_path_buf(),
