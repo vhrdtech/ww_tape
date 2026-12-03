@@ -814,134 +814,212 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 
 The pages in `docs/`.
 
-- ✅ **BOOK-1 The book as a site of its own**
+### ✅ BOOK-1 book-own-site
 
-  The pages build as a Zensical site of their own, and a broken link or anchor fails `just book-check` in CI. The book links the WireWeaver and logring books and includes neither. It is published from main to https://tape.vhrd.tech/ once CI passes.
+- The pages build as a Zensical site of their own (`zensical.toml`), and a broken link or anchor fails
+  `just book-check` in CI.
+- The book links the WireWeaver and logring books and includes neither.
+- It is published from main to https://tape.vhrd.tech/ once CI passes.
+- Lives in: `docs/`, `.github/workflows/book.yml`.
+- Tested: `just book-check`; `doc_links.rs` checks the links from the repository's own Markdown.
+- Docs: [Tapes](docs/index.md).
 
-  Read more: [Tapes](docs/index.md).
+### 🚧 BOOK-2 book-teaches-format
 
-- 🚧 **BOOK-2 A book that teaches the format**
+- The book runs in parts by reading level (BOOK-8): a first tape, then building, writing, reading and damage, then
+  options and internals.
+- Glossary terms and code links carry a card on hover, and a stale name fails `just book-check`.
+- The pages' `rust` blocks are sections of tests that run, their figures are drawn from real blocks, and their numbers
+  come from bench reports.
+- A format reference with numbered sections holds the detail.
+- Lives in: `docs/`, `docs/glossary.toml`, `ww_tape_figures`, `ww_tape_book_outputs`.
+- Tested: `book_pages.rs`, `book.rs`; `just book-check`.
+- Docs: [For writers](docs/writers.md), [Glossary](docs/glossary.md).
+- Open: tested code in the guide chapters still without (`aligned.md`, `damage.md`, `damaged_pieces.md`,
+  `integrity.md`).
+- Open: screenshots of autorange and damage once eventfull draws them.
 
-  The book runs in parts by reading level: a first tape, then building, writing, reading and damage, then options and internals. Glossary terms and code links carry a card on hover, and a stale name fails `just book-check`. The pages' `rust` blocks are sections of tests that run, their figures are drawn from real blocks, and their numbers come from bench reports. A format reference with numbered sections holds the detail.
+### ✅ BOOK-5 fields-images-over-time
 
-  Open: the chapters that are still stubs, tested code in every guide chapter, and screenshots of autorange and damage once eventfull draws them.
+- A chapter explains grid tracks: fixed axes, tiles and the box query.
+- It covers the time pyramid of a region and the space overviews, with the level a viewer picks, and shows where
+  per-tile overviews end.
+- Two cases run in tests: `example_thermal`, a plate of sensors, and `example_images`, an image sequence in three tile
+  sizes.
+- Every number on the page comes from their runs.
+- Lives in: `docs/grids.md`, `examples/example_thermal`, `examples/example_images`.
+- Tested: `thermal.rs`, `images.rs`.
+- Docs: [Fields and images over time](docs/grids.md), [example_thermal](examples/example_thermal/README.md),
+  [example_images](examples/example_images/README.md).
 
-  Read more: [For writers](docs/writers.md), [Glossary](docs/glossary.md).
+### ✅ BOOK-6 book-kit-own-repo
 
-- ✅ **BOOK-5 Fields and images over time**
+- The book kit, `vhrd_zensical`, lives in a repository of its own and replaces spirit_level's book extension.
+- `vz prep` writes the code index, the cards and the footer stamp (`just book-refs`).
+- The lexers are `vz-console` and `vz-rust`.
+- The long forms of `abbreviation-first-use` live in `docs/abbreviations.toml`, read by the kit.
+- Lives in: `justfile` (`kit`), `zensical.toml`, `docs/abbreviations.toml`.
+- Refs: BOOK-7 (where the kit comes from).
 
-  A chapter explains grid tracks: fixed axes, tiles and the box query. It covers the time pyramid of a region and the space overviews, with the level a viewer picks. It also shows where per-tile overviews end. Two cases run in tests: `example_thermal`, a plate of sensors, and `example_images`, an image sequence in three tile sizes. Every number on the page comes from their runs.
+### ✅ BOOK-7 book-kit-pypi
 
-  Read more: [Fields and images over time](docs/grids.md), [example_thermal](examples/example_thermal/README.md), [example_images](examples/example_images/README.md). Tests `thermal.rs`, `images.rs`.
+- The justfile pins `vhrd-zensical[zensical]` at one version from PyPI, not a git tag.
+- `just book-check` installs a wheel and compiles nothing.
+- Lives in: `justfile` (`kit`).
+- Docs: [For writers](docs/writers.md).
 
-- ✅ **BOOK-6 The book kit from its own repository**
+### ✅ BOOK-8 book-parts-reading-level
 
-  The book pins `vhrd_zensical` in the justfile; `vz prep` writes the code index, the cards and the footer stamp,
-  replacing spirit_level's book extension. The lexers are now `vz-console` and `vz-rust`, and the long forms of
-  `abbreviation-first-use` live in `docs/abbreviations.toml`, read by the kit, not `spirit_level.toml`.
-
-- ✅ **BOOK-7 The book kit from PyPI**
-
-  The justfile pins `vhrd-zensical[zensical]` at one version from PyPI, not a git tag: `just book-check` installs a
-  wheel and compiles nothing.
-
-  Read more: [For writers](docs/writers.md).
-
-- ✅ **BOOK-8 The book in parts by reading level**
-
-  The book runs Introduction, Basic, Advanced and Nomicon, then the Reference and Articles shelves. Each part opens with
-  a landing page.
-
-  - `vz check` keeps the order from `book_checks.toml` in `just test` and `just book-check`: no step down a level, a
-    level on every page, no bare `rust` fence, no stale generated file.
-  - Every `rust` block includes a section of a test that runs.
-  - Tests write every program output a page shows into `docs/generated/`.
-  - The pages meet spl's reading lints, apart from a snippet include that spl counts as prose.
-  - The format reference shows each byte layout as a table, which a test holds to the module docs.
-
-  Read more: [For writers](docs/writers.md).
+- The book runs Introduction, Basic, Advanced and Nomicon, then the Reference and Articles shelves.
+- Each part opens with a landing page.
+- `vz check` keeps the order from `book_checks.toml` in `just test` and `just book-check`: no step down a level, a
+  level on every page, no bare `rust` fence, no stale generated file.
+- Every `rust` block includes a section of a test that runs.
+- Tests write every program output a page shows into `docs/generated/` (`ww_tape_book_outputs`, `just book-outputs`).
+- The pages meet spl's reading lints, apart from a snippet include that spl counts as prose.
+- The format reference shows each byte layout as a table, which a test holds to the module docs.
+- Lives in: `book_checks.toml`, `zensical.toml`, `docs/generated/`, `ww_tape_book_outputs`.
+- Tested: `book_pages.rs`, `book.rs`; `just book-check`.
+- Docs: [For writers](docs/writers.md).
 
 ## Example and cases (`EX`)
 
-The book's running example and its other cases: `example_drive`, `example_rf`, `example_ethernet` and `example_wideband`, with what they share in `example_capture`.
+The book's running example and its other cases: `example_drive`, `example_rf`, `example_ethernet`,
+`example_wideband`, `example_settings`, `example_thermal` and `example_images`, with what they share in
+`example_capture`.
 
-- ✅ **EX-1 The drive's hour as code**
+### ✅ EX-1 drive-hour-as-code
 
-  `example_drive` records the drive motor controller's hour: log lines, mode, CAN frames, phase current with summaries and temperature, in a chain of pieces. `Drive::scaled` shrinks the data and the byte policies for figures, and a crash at any byte resumes to the bytes of the run without it. The RF capture (`example_rf`) records ComplexI16 IQ at 20 MS/s as the book's case for high rates. `cargo run -p example_drive` prints the story's numbers, and the tests pin them.
+- `example_drive` records the drive motor controller's hour: log lines, mode, CAN frames, phase current with
+  summaries and temperature, in a chain of pieces.
+- `Drive::scaled` shrinks the data and the byte policies for figures.
+- A crash at any byte resumes to the bytes of the run without it.
+- The RF capture (`example_rf`) records ComplexI16 IQ at 20 MS/s as the book's case for high rates.
+- `cargo run -p example_drive` prints the story's numbers, and the tests pin them.
+- Lives in: `examples/example_drive`, `examples/example_rf`.
+- Tested: `story.rs`, `damage.rs`, `rf.rs`; benches `drive`, `rf_core`, `rf_chain`.
+- Docs: [example_drive](examples/example_drive/README.md), [example_rf](examples/example_rf/README.md).
 
-  Read more: [example_drive](examples/example_drive/README.md), [example_rf](examples/example_rf/README.md). Tests `story.rs`, `damage.rs`, `rf.rs`.
+### ✅ EX-2 ethernet-wideband-cases
 
-- ✅ **EX-2 A 10 Gbps link and a 1 GS/s receiver**
+- `example_ethernet` records a protocol analyser on both directions of a 10 Gbps link: frames as raw-bytes events,
+  decoded headers as tracks related to their frames.
+- `example_wideband` records a 1 GS/s receiver in channels, each a series track with its own producer thread, over
+  several muxes and chains.
+- `just bench-ethernet` and `just bench-wideband` measure how much of the link and the band one PC keeps.
+- Lives in: `examples/example_ethernet`, `examples/example_wideband`.
+- Tested: `ethernet.rs`, `wideband.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  `example_ethernet` records a protocol analyser on both directions of a 10 Gbps link: frames as raw-bytes events, decoded headers as tracks related to their frames. `example_wideband` records a 1 GS/s receiver in channels, each a series track with its own producer thread, over several muxes and chains. `just bench-ethernet` and `just bench-wideband` measure how much of the link and the band one PC keeps.
+### ✅ EX-3 example-through-mux
 
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Tests `ethernet.rs`, `wideband.rs`.
+- `Drive::record` writes through a `TapeMux` from one thread in the story's fixed order, so the placement is the same
+  every run.
+- Each source uses the handle that fits it, and `Crashed::resume` resumes the mux to the bytes of the whole run.
+- The book's writer code comes from this path, and `example_drive::handles::record` runs one thread per source.
+- Lives in: `examples/example_drive` (`handles`).
+- Tested: `handles.rs`.
+- Docs: [The drive with one thread per source](docs/writing_thread.md#the-drive-with-one-thread-per-source).
 
-- ✅ **EX-3 The example writes through the mux**
+### ✅ EX-4 capture-memory-keep
 
-  `Drive::record` writes through a `TapeMux` from one thread in the story's fixed order, so the placement is the same every run. Each source uses the handle that fits it, and `Crashed::resume` resumes the mux to the bytes of the whole run. The book's writer code comes from this path, and `example_drive::handles::record` runs one thread per source.
+- `example_capture::window` runs a capture into chains of pieces in memory, each written by a mux of its own.
+- An analyser on a thread per chain reads each piece as it closes.
+- The pieces it keeps, with their neighbours, are copied to a store of their own; the rest leave memory unwritten.
+- `example_ethernet::ram` captures the 10 Gbps link in a chain per port and keeps the pieces around each TCP reset.
+- It writes the resets it finds to a results chain.
+- `example_wideband::ram` captures a 250 MS/s receiver and keeps the pieces around each burst, found by energy
+  detection on the summary nodes alone.
+- `just bench-ethernet` and `just bench-wideband` measure the capture's pace, the triage's speed and the bytes kept.
+- Lives in: `examples/example_capture` (`window`), `examples/example_ethernet` (`ram`), `examples/example_wideband`
+  (`ram`).
+- Tested: `window.rs`, `ethernet_ram.rs`, `wideband_ram.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  Read more: [The drive with one thread per source](docs/writing_thread.md#the-drive-with-one-thread-per-source). Tests `handles.rs`.
+### ✅ EX-5 crate-per-case
 
-- ✅ **EX-4 Capture into memory, keep what matters**
+- Each case is a crate of its own: `example_drive`, `example_rf`, `example_ethernet`, `example_wideband`,
+  `example_settings`, `example_thermal` and `example_images`.
+- What they share, the memory window and the RF signal, is in `example_capture`, so no case depends on another.
+- `window::start` and each capture case's `start` return a running pipeline.
+- It hands out its memory window, the pieces in memory and each mux's watch, so a viewer follows it live.
+- Each capture case has a headless binary whose `main` reads like a block diagram of its threads.
+- Lives in: `examples/`.
+- Tested: `window.rs`.
+- Docs: [The pipeline](docs/protocol_analyser.md#the-pipeline), [example_capture](examples/example_capture/README.md).
 
-  `example_capture::window` runs a capture into chains of pieces in memory, each written by a mux of its own. An analyser on a thread per chain reads each piece as it closes. The pieces it keeps, with their neighbours, are copied to a store of their own, and the rest leave memory unwritten.
+### ✅ EX-6 payload-compression-measured
 
-  `example_ethernet::ram` captures the 10 Gbps link in a chain per port and keeps the pieces around each TCP reset. It writes the resets it finds to a results chain. `example_wideband::ram` captures a 250 MS/s receiver and keeps the pieces around each burst, found by energy detection on the summary nodes alone. `just bench-ethernet` and `just bench-wideband` measure the capture's pace, the triage's speed and the bytes kept.
+- `example_ethernet` records its `frames` payloads raw, as its payloads are random like encrypted traffic.
+- `Link::payload(PayloadMix::Plain)` makes a synthetic plaintext mix whose payloads compress.
+- `just bench-ethernet` measures both mixes with `PayloadCodec` Raw and Auto: the bytes kept and the CPU time a frame
+  takes.
+- `just bench-wideband` measures the bytes and CPU time a sample takes under each sample codec.
+- Lives in: `examples/example_ethernet`, `examples/example_wideband`.
+- Tested: `ethernet.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Tests `window.rs`, `ethernet_ram.rs`, `wideband_ram.rs`.
+### 🚧 EX-8 rayon-case-triage
 
-- ✅ **EX-5 A crate per case, its pipeline a library**
-
-  Each case is a crate of its own: `example_drive` the book's running example, `example_rf`, `example_ethernet` and `example_wideband`. What they share, the memory window and the RF signal, is in `example_capture`, so no case depends on another. `window::start` and each case's `start` return a running pipeline. It hands out its memory window, the pieces in memory and each mux's watch, so a viewer follows it live. Each case has a headless binary whose `main` reads like a block diagram of its threads.
-
-  Read more: [The pipeline](docs/protocol_analyser.md#the-pipeline), [example_capture](examples/example_capture/README.md). Tests `window.rs`.
-
-- ✅ **EX-6 Payload compression measured on the cases**
-
-  `example_ethernet` records its `frames` payloads raw, as its payloads are random like encrypted traffic, and `Link::payload(PayloadMix::Plain)` makes a synthetic plaintext mix whose payloads compress. `just bench-ethernet` measures both mixes with `PayloadCodec` Raw and Auto: the bytes kept and the CPU time a frame takes. `just bench-wideband` measures the bytes and CPU time a sample takes under each sample codec.
-
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Test `ethernet.rs`.
-
-- 🚧 **EX-8 Rayon on the cases' captured data**
-
-  `example_ethernet`'s triage decodes the chunks of a closed piece on a rayon pool. `RamCapture::triage_threads` sets its size, by default 2 threads a chain. `just bench-ethernet` runs the largest capture with each size of the pool. rayon is a dependency of the example crates only. The kept pieces' copy and `example_wideband`'s triage stay sequential.
-
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md). Test `ethernet_ram.rs`.
+- `example_ethernet`'s triage decodes the chunks of a closed piece on a rayon pool.
+- `RamCapture::triage_threads` sets its size, by default 2 threads a chain.
+- `just bench-ethernet` runs the largest capture with each size of the pool.
+- rayon is a dependency of the example crates only.
+- Lives in: `examples/example_ethernet` (`ram`).
+- Tested: `ethernet_ram.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md).
+- Open: the kept pieces' copy (`example_capture::window`) and `example_wideband`'s triage stay sequential.
 
 ## Repository (`REPO`)
 
 Crates, checks, fuzzing and benches.
 
-- ✅ **REPO-84 spirit_level checks in `just lint`**
+### 🚧 REPO-1 crates-by-what-they-touch
 
-  `just lint` and CI run `spl check` with every lint of `spirit_level.toml`. The prose lints read the book, the READMEs, AGENTS.md and the CHANGELOG. Every crate inherits the workspace lints, the panic-class set included.
+- `ww_tape` writes and reads tapes on sinks and sources without std.
+- `ww_tape_codecs` holds the codecs, `ww_tape_summary` the summaries, and `ww_tape_fs` everything that names a path.
+- The writer, chain and resume build with alloc only, and the codecs build for wasm32 without std (`just check`).
+- The codecs work on slices.
+- Memory tapes keep their bytes in extents that never move, and `MemPieces::drop_front` frees a tape's oldest pieces.
+- A reader checks payload CRCs as `OpenOptions::check_payloads` says: by default a file is checked and a memory tape
+  of this process is not.
+- Lives in: the workspace crates; features `alloc` and `std` of `ww_tape`.
+- Tested: `just check`; fuzz target `tape-stores`.
+- Docs: [The crates](docs/tape.md#the-crates).
+- Open: definition records without std (`ww_tape`'s owned describe records need `std`), which wait on owned types in
+  `shrink_wrap` and `ww_version`.
 
-- ✅ **REPO-85 Benches that rerun the book's numbers**
+### ✅ REPO-84 spirit-level-in-lint
 
-  Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and records the machine and its load with each table. `just bench-book` reruns every number of "Sizes and speeds" into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64`. `ww_tape_figures` draws each chart and table with every machine, named by its hardware, and a test keeps them and the numbers of the prose current.
+- `just lint` and CI run `spl check` with every lint of `spirit_level.toml`.
+- The prose lints read the book, the READMEs, AGENTS.md, the CHANGELOG and this file.
+- Every crate inherits the workspace lints, the panic-class set included.
+- Lives in: `spirit_level.toml`, `justfile` (`lint`).
 
-  Read more: [Sizes and speeds](docs/sizes.md).
+### ✅ REPO-85 benches-rerun-book-numbers
 
-- ✅ **REPO-86 The big tier of spirit_level, with a crate map**
+- Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and
+  records the machine and its load with each table.
+- `just bench-book` reruns every number of "Sizes and speeds" into the running machine's directory,
+  `docs/bench/x86_64` or `docs/bench/aarch64`.
+- `ww_tape_figures` draws each chart and table with every machine, named by its hardware.
+- A test keeps the figures and the numbers of the prose current.
+- Lives in: `ww_tape_bench`, `ww_tape_bench_report`, `ww_tape_benchmarks`, `ww_tape_figures`.
+- Docs: [Sizes and speeds](docs/sizes.md), [Running the benches](docs/benches.md).
 
-  `spirit_level.toml` extends the big tier, the ai add-on and the units sets.
+### ✅ REPO-86 spirit-level-big-tier
 
-  - The crate map puts every crate in a layer, from the codecs up to the figures. spl checks each edge of cargo's graph against it.
-  - `ww_tape_codecs`, `ww_tape` and `ww_tape_summary` are marked no_std and wasm, and spl builds them so.
-  - The workspace forbids unsafe code. The crates the map marks unsafe allow it in their own `[lints]`.
-  - Heap tests, the memory bench and fuzz cases count allocations through one allocator, `ww_tape_testalloc`.
-  - Clippy's pedantic and cargo groups are on.
-
-- 🚧 **REPO-1 Crates by what they touch**
-
-  `ww_tape` writes and reads tapes on sinks and sources without std, `ww_tape_codecs` holds the codecs and `ww_tape_summary` the summaries. `ww_tape_fs` holds everything that names a path. The writer, chain and resume build with alloc only, and the codecs build for wasm32 without std.
-
-  The codecs work on slices. Memory tapes keep their bytes in extents that never move, and `MemPieces::drop_front` frees a tape's oldest pieces. A reader checks payload CRCs as `OpenOptions::check_payloads` says: by default a file is checked and a memory tape of this process is not.
-
-  Open: std-free definition records (owned types in `shrink_wrap` and `ww_version`), integrity levels, a seal.
-
-  Read more: [The crates](docs/tape.md#the-crates).
+- `spirit_level.toml` extends the big tier, the ai add-on and the units sets.
+- The crate map puts every crate in a layer, from the codecs up to the figures; spl checks each edge of cargo's graph
+  against it.
+- `ww_tape_codecs`, `ww_tape` and `ww_tape_summary` are marked no_std and wasm, and spl builds them so.
+- The workspace forbids unsafe code; the crates the map marks unsafe allow it in their own `[lints]`.
+- Heap tests, the memory bench and fuzz cases count allocations through one allocator, `ww_tape_testalloc`.
+- Clippy's pedantic and cargo groups are on.
+- Lives in: `spirit_level.toml`, `Cargo.toml` (`[workspace.lints]`), `ww_tape_testalloc`.
 
 ## Dropped and superseded
 
@@ -949,7 +1027,8 @@ Nothing yet.
 
 ## Former ids
 
-The first entries came from WireWeaver with `STD` ids, and later ones took `TAPE` ids. Entries moved between areas keep a row here too.
+The first entries came from WireWeaver with `STD` ids, and later ones took `TAPE` ids. Entries moved between areas keep
+a row here too.
 
 | Former | Now |
 | --- | --- |
