@@ -2185,9 +2185,13 @@ heads by positional reads, as `TapeReader` does. It reads through the mapping on
 | closed (its close and tail are its last blocks) | its end |
 | the last, unclosed | its last close's tail or the end of the last block its index or scan lists, whichever is later |
 
-A resume cuts only bytes after the sealed ones ([What a resume keeps](#what-a-resume-keeps)). The mapping reserves room
-past them, twice the sealed bytes or `MAP_ROOM_MIN` (64 MiB) more. A file that outgrows the room gets a new mapping,
-and the holds of the old one keep it mapped.
+A resume cuts only bytes after the sealed ones ([What a resume keeps](#what-a-resume-keeps)). On Unix the mapping
+reserves room past them, twice the sealed bytes or `MAP_ROOM_MIN` (64 MiB) more. A file that outgrows the room gets a
+new mapping, and the holds of the old one keep it mapped.
+
+On Windows a mapping covers the sealed bytes exactly, since a read-only section can't reach past the file's end. Each
+refresh that finds more sealed bytes maps the file again. Windows refuses to make a file shorter while any section of
+it exists. A resume that must cut a torn end is refused there with `FsError::Mapped` until every mapping is gone.
 
 A chunk opened checks every column through the mapping but the payloads column of an events chunk read in place. An
 item read checks the segments its payload lies in. Each segment is checked once per tape, and its answer is kept by the
@@ -2196,13 +2200,19 @@ chunk's offset. An lz4 payloads column is decoded once per chunk opened, and its
 `MappedTape::refresh` reads the file again when its length or time of change differs. It refuses the file for good
 when any of these holds:
 
-- its path names another file (device and inode): `MapError::Replaced`;
+- its path names another file (device and inode on Unix, volume serial number and file id on Windows):
+  `MapError::Replaced`;
 - it is shorter than before: `MapError::Shrunk`;
 - a piece read before is gone or has another head: `MapError::Rewritten`;
 - the sealed bytes are fewer than before: `MapError::Rewritten`.
 
-A seal writes a closed piece's head last, with its new integrity level, so a refresh after it refuses the file. A
-change by any other program between two refreshes is not seen.
+A seal writes a closed piece's head last, with its new integrity level, so a refresh after it refuses the file. The
+seal writes every block over itself at the same length, in the same file. It cuts and replaces nothing, so it works
+under a mapping on Windows too. A new `MappedTape::open` maps the sealed file while the old mapping lives on in its
+holds.
+
+A change by any other program between two refreshes is not seen. On Unix a cut into the sealed bytes ends the reader
+with `SIGBUS`; Windows refuses any cut while a mapping lives.
 
 ## 11 Sessions, media and damage {#sessions-media-and-damage}
 

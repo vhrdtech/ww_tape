@@ -40,6 +40,9 @@ pub enum FsError {
     /// The front of the file of a chain whose pieces are all in one ([ww_tape::PieceTapes::One]) at `path` is not
     /// freed: a file keeps every byte ([ww_tape::PieceStore::drop_front]).
     Whole(PathBuf),
+    /// The file at `path` is mapped ([crate::mapped]) and Windows refuses to cut a mapped file
+    /// (`ERROR_USER_MAPPED_FILE`): a resume cuts its torn end once every mapping of it, in any process, is gone.
+    Mapped(PathBuf),
 }
 
 impl core::fmt::Display for FsError {
@@ -53,6 +56,7 @@ impl core::fmt::Display for FsError {
             Self::NotAFile(p) => write!(f, "{}: not a regular file", p.display()),
             Self::NoPiece(p) => write!(f, "{}: no piece to resume", p.display()),
             Self::ReadOnly(p) => write!(f, "{}: on a read-only file system", p.display()),
+            Self::Mapped(p) => write!(f, "{}: mapped by a reader, not cut", p.display()),
             Self::Whole(p) => write!(
                 f,
                 "{}: a file keeps every byte, its front is not freed",
@@ -78,10 +82,16 @@ impl core::error::Error for FsError {
     }
 }
 
-/// An [FsError::Io] of `what` on `path`, or [FsError::ReadOnly] when its file system takes no writes.
+/// An [FsError::Io] of `what` on `path`, [FsError::ReadOnly] when its file system takes no writes, or
+/// [FsError::Mapped] when Windows refuses to cut a mapped file.
 pub(crate) fn io_err(what: &'static str, path: &Path) -> impl FnOnce(io::Error) -> FsError {
+    /// `ERROR_USER_MAPPED_FILE`
+    const USER_MAPPED_FILE: i32 = 1224;
     move |error| match error.kind() {
         io::ErrorKind::ReadOnlyFilesystem => FsError::ReadOnly(path.to_path_buf()),
+        _ if cfg!(windows) && error.raw_os_error() == Some(USER_MAPPED_FILE) => {
+            FsError::Mapped(path.to_path_buf())
+        }
         _ => FsError::Io {
             what,
             path: path.to_path_buf(),
@@ -186,9 +196,13 @@ impl TapeSink for FileSink {
     type Error = FsError;
 
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), FsError> {
-        self.file
-            .file_mut()
-            .write_all(bytes)
+        let file = self.file.file_mut();
+        // on Windows the file is open to write, not to append (lock::open_file), and a positional read moves its
+        // pointer
+        #[cfg(windows)]
+        io::Seek::seek(file, io::SeekFrom::End(0))
+            .map_err(io_err("writing the file", &self.path))?;
+        file.write_all(bytes)
             .map_err(io_err("writing the file", &self.path))
     }
 
@@ -534,6 +548,13 @@ pub(crate) fn none_at(path: &Path) -> bool {
 
 /// Sync the directory a file is in, so a new name survives a crash. Windows has no such call (NTFS
 /// journals names itself).
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the same signature as on unix, where the sync can fail"
+    )
+)]
 fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -609,6 +630,7 @@ mod tests {
 
     /// A file on a network or user-space file system (a fake NFS type here) gets a warning naming it; writing goes
     /// on. A local one gets none.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn a_shared_file_system_is_a_warning() {
         let dir = std::env::temp_dir().join(format!("ww_tape_sink_warn_{}", std::process::id()));
@@ -633,6 +655,30 @@ mod tests {
         let sink = FileSink::reopen(&path).unwrap().unwrap();
         lock::FAKE_MAGIC.with(|m| m.set(None));
         assert_eq!(sink.warning(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A reopened file is cut to a length and appended to after it, also after a positional read: a resume's cut of
+    /// a torn end. On Windows a file opened to append can't be cut.
+    #[test]
+    fn a_reopened_file_is_cut_and_appended_to() {
+        let dir = std::env::temp_dir().join(format!("ww_tape_sink_cut_{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.wwt");
+        let mut sink = FileSink::create(&path).unwrap();
+        sink.write_all(b"abcdef").unwrap();
+        drop(sink);
+        let mut sink = FileSink::reopen(&path).unwrap().unwrap();
+        sink.truncate(3).unwrap();
+        let mut b = [0; 2];
+        sink.read_at(0, &mut b).unwrap();
+        assert_eq!(&b, b"ab");
+        sink.write_all(b"xy").unwrap();
+        sink.read_at(1, &mut b).unwrap();
+        sink.write_all(b"z").unwrap();
+        drop(sink);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcxyz");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

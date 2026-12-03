@@ -110,7 +110,12 @@ fn open_file(path: &Path, how: Access) -> Result<File, FsError> {
     let mut options = OpenOptions::new();
     options.read(true).create_new(new);
     match how {
+        // a handle opened to append on Windows has no FILE_WRITE_DATA, which a resume's cut of a torn end needs: it
+        // opens to write there, and the sink's appends seek to the end first (FileSink's write_all)
+        #[cfg(not(windows))]
         Access::Create | Access::Append => options.append(true),
+        #[cfg(windows)]
+        Access::Create | Access::Append => options.write(true),
         Access::Overwrite => options.write(true),
     };
     #[cfg(windows)]
@@ -512,7 +517,7 @@ pub(crate) fn warning(file: &File, path: &Path) -> Option<FsWarning> {
     shared_fs(file).map(|fs| FsWarning::new(path, fs))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 thread_local! {
     /// A file system type number tests make every file of this thread report.
     pub(crate) static FAKE_MAGIC: core::cell::Cell<Option<u32>> = const { core::cell::Cell::new(None) };

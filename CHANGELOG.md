@@ -6,6 +6,16 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `ww_tape_fs::mapped` on Windows: a view of the sealed bytes, files known by volume serial and file id (READ-7).
+- `FsError::Mapped`: Windows refuses a resume's cut of a file a reader maps (READ-7).
+
+### Fixes
+
+- A resume on Windows cuts a torn end; it failed with access denied (WRITE-2).
+- `ww_tape_fs` and its heap tests build for Windows without warnings (READ-6, TRACK-10).
+
 ## [0.17.4] - 2026-12-02
 
 ### Features

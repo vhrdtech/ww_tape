@@ -20,21 +20,32 @@
 //! Bytes past them (a block being written) are read, if at all, by positional reads.
 //!
 //! **Growth.** A file being written grows: [MappedTape::refresh] looks at it again and sees the chunks appended since.
-//! The mapping reserves room past the file's end, so it grows without a new mapping until the file outgrows that room;
-//! a new, larger mapping then serves the chunks opened after it, and the holds of the old one keep it as long as they
-//! live. A refresh reads the pieces again from their tails, and the unclosed one from its newest checkpoint.
+//! On Unix the mapping reserves room past the file's end, so it grows without a new mapping until the file outgrows
+//! that room. On Windows a mapping covers the sealed bytes exactly, so each refresh that finds more of them maps
+//! again. A new mapping serves the chunks opened after it, and the holds of the old one keep it as long as they live.
+//! A refresh reads the pieces again from their tails, and the unclosed one from its newest checkpoint.
 //!
 //! **Rewrites are refused.** A mapped file must only be appended to, as the format's writers do. A refresh refuses a
 //! file whose name now leads to another file ([MapError::Replaced]), one shorter than before ([MapError::Shrunk]),
 //! and one whose pieces read before changed: a piece gone, its head changed, its sealed bytes fewer
 //! ([MapError::Rewritten]). A seal ([crate::writer::seal]) is such a change: it writes a closed piece's blocks over
 //! themselves, payloads as they were, and its head last. After a refusal the tape opens no more chunks; what was
-//! handed out stays readable.
+//! handed out stays readable. A new [MappedTape::open] maps the sealed file, while the old mapping lives on in its
+//! holds.
 //!
 //! What the refresh cannot see is a change by something other than the format's writers between two looks: such a
-//! program could cut the file under the mapping, which ends this process with `SIGBUS`, as for any mapped file.
+//! program could cut the file under the mapping, which ends this process with `SIGBUS` on Unix, as for any mapped
+//! file.
 //!
-//! Unix only: the mapping is `mmap(2)`.
+//! **Systems.** On Unix the mapping is `mmap(2)`, and a file is known by its device and inode. On Windows it is a
+//! read-only section of the sealed bytes and a view of it (`CreateFileMappingW`, `MapViewOfFile`), and a file is known
+//! by its volume's serial number and its 128-bit file id.
+//!
+//! Windows refuses to make a file shorter while any section of it exists, in any process (`ERROR_USER_MAPPED_FILE`),
+//! however far past the mapped bytes the cut lies. Appends and a seal work under a mapping on both systems: a seal
+//! writes every block in place, at the same length, into the same file. A resume that must cut a torn end is refused
+//! there with [FsError::Mapped] until every tape mapping the file and every hold of it is gone. A cut by another
+//! program fails the same way, where Unix would end the reader with `SIGBUS`.
 
 use core::any::Any;
 use core::fmt;
@@ -43,7 +54,6 @@ use core::ptr::NonNull;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
@@ -60,8 +70,21 @@ use ww_tape_codecs::crc32c::Crc32c;
 
 use crate::sink::{FileSource, FsError};
 
-/// Bytes the mapping reserves past the sealed bytes at least, so a growing file needs a new mapping rarely: the room
-/// doubles with the file beyond this.
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as sys;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as sys;
+
+use sys::FileId;
+
+/// Bytes a mapping reserves past the sealed bytes at least, on Unix.
+///
+/// A growing file needs a new mapping rarely: the room doubles with the file beyond this. A mapping on Windows covers
+/// the sealed bytes exactly.
 pub const MAP_ROOM_MIN: usize = 64 << 20;
 
 /// Why a mapped tape can't be read on.
@@ -201,7 +224,7 @@ pub struct MapStats {
     pub segments_checked: u64,
     /// Of those, the ones that didn't match.
     pub segments_bad: u64,
-    /// Mappings made: one, and one more each time the file outgrew the room reserved.
+    /// Mappings made: one, and one more each time the sealed bytes outgrew the mapping (the [module docs](self)).
     pub mappings: u64,
 }
 
@@ -226,28 +249,12 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
-    /// `cap` bytes of `file` mapped from its start; `cap` may reach past the file's end.
+    /// `cap` bytes of `file` mapped from its start; on Unix `cap` may reach past the file's end.
     fn new(file: &File, cap: usize) -> io::Result<Self> {
-        use rustix::mm::{MapFlags, ProtFlags, mmap};
-        #[expect(
-            unsafe_code,
-            reason = "mmap: the mapping a mapped read hands out slices of"
-        )]
-        // SAFETY: a new mapping at an address the kernel picks, of a file this process holds open; it is read only
-        // and unmapped in Drop. Only pages of sealed bytes are ever read (MappedTape keeps every range below its
-        // sealed length), which lie within the file.
-        let p = unsafe {
-            mmap(
-                core::ptr::null_mut(),
-                cap,
-                ProtFlags::READ,
-                MapFlags::SHARED,
-                file,
-                0,
-            )
-        }?;
-        let ptr = NonNull::new(p.cast::<u8>()).ok_or_else(|| io::Error::other("null mapping"))?;
-        Ok(Self { ptr, cap })
+        Ok(Self {
+            ptr: sys::map(file, cap)?,
+            cap,
+        })
     }
 
     /// The bytes at `range` of the file; None past the mapping. The caller asks only for sealed bytes.
@@ -267,12 +274,7 @@ impl Mapping {
 
 impl Drop for Mapping {
     fn drop(&mut self) {
-        // SAFETY: the mapping made in Mapping::new, of `cap` bytes, unmapped once: no slice of it outlives it (every
-        // MappedBytes holds the Arc it lives in).
-        #[expect(unsafe_code, reason = "munmap of the mapping made in Mapping::new")]
-        let r = unsafe { rustix::mm::munmap(self.ptr.as_ptr().cast(), self.cap) };
-        // an unmap of a valid mapping fails only on an invalid argument: nothing to do about it in a drop
-        _ = r;
+        sys::unmap(self.ptr, self.cap);
     }
 }
 
@@ -573,8 +575,6 @@ fn padded(column: &Column<'_>, payload_len: usize) -> Range<usize> {
 /// The file as last looked at: what tells a refresh whether to read it again.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct Seen {
-    dev: u64,
-    ino: u64,
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -582,8 +582,6 @@ struct Seen {
 impl Seen {
     fn of(meta: &std::fs::Metadata) -> Self {
         Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
             len: meta.len(),
             modified: meta.modified().ok(),
         }
@@ -594,6 +592,8 @@ impl Seen {
 pub struct MappedTape {
     path: Arc<Path>,
     file: File,
+    /// The file mapped, which its path must still name
+    id: FileId,
     reader: TapeReader<FileSource>,
     seen: Seen,
     sealed: u64,
@@ -625,6 +625,13 @@ impl MappedTape {
         }
         let path: Arc<Path> = Arc::from(path);
         let file = src.try_clone_file().map_err(MapError::Fs)?;
+        let id = FileId::of_file(&file, &meta).map_err(|error| {
+            MapError::Fs(FsError::Io {
+                what: "reading the file's identity",
+                path: path.to_path_buf(),
+                error,
+            })
+        })?;
         let reader = TapeReader::open(src).map_err(|error| MapError::Read {
             path: Arc::clone(&path),
             error,
@@ -632,6 +639,7 @@ impl MappedTape {
         let mut t = Self {
             path,
             file,
+            id,
             reader,
             seen: Seen::of(&meta),
             sealed: 0,
@@ -693,8 +701,8 @@ impl MappedTape {
                 .map_err(|e| self.io("reading the file's metadata", e))?,
         );
         let named =
-            std::fs::metadata(&self.path).map_err(|e| self.io("looking at the file's name", e))?;
-        if (named.dev(), named.ino()) != (self.seen.dev, self.seen.ino) {
+            FileId::of_path(&self.path).map_err(|e| self.io("looking at the file's name", e))?;
+        if named != self.id {
             return Err(MapError::Replaced {
                 path: Arc::clone(&self.path),
             });
@@ -922,7 +930,7 @@ impl MappedTape {
         Ok(sealed)
     }
 
-    /// Map the file anew when the sealed bytes outgrew the mapping: room for twice them, or [MAP_ROOM_MIN] more.
+    /// Map the file anew when the sealed bytes outgrew the mapping, with the room the system's mapping takes.
     fn grow_map(&mut self) -> Result<(), MapError> {
         let need = usize::try_from(self.sealed)
             .ok()
@@ -934,10 +942,7 @@ impl MappedTape {
         if need == 0 || need <= cap {
             return Ok(());
         }
-        let room = need
-            .saturating_mul(2)
-            .max(need.saturating_add(MAP_ROOM_MIN));
-        let m = Mapping::new(&self.file, room).map_err(|e| self.map_error(e))?;
+        let m = Mapping::new(&self.file, sys::room(need)).map_err(|e| self.map_error(e))?;
         self.map = Some(Arc::new(Backing::Map(m)));
         self.mappings = self.mappings.saturating_add(1);
         Ok(())

@@ -14,6 +14,9 @@ homepage.workspace = true
 libc.workspace = true
 rustix.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
 [features]
 # Verifies and range-hashes many pieces at once, spread over rayon's thread pool, instead of one at a time
 # (FS-2). ww_tape's own core keeps no thread pool and builds without std; this feature is ww_tape_fs's own, std

@@ -368,7 +368,10 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
   - reading items allocates nothing;
   - each payload segment's CRC is checked once per tape, and a bad one is refused by its file, chunk and number;
   - only sealed bytes are mapped, those a resume never cuts;
-  - a refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal).
+  - a refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal);
+  - on Unix through `mmap`, on Windows through a view of a section of the sealed bytes;
+  - a seal in place works under a mapping on both;
+  - on Windows a resume's cut of a torn end waits until no reader maps the file.
 
   Open: a refresh reads the unclosed piece again from its newest checkpoint.
 

@@ -40,7 +40,13 @@ pub struct FollowWake {
 
 impl FollowWake {
     /// A watch of `dir` of its own; the poll alone when one can't be had.
-    pub(crate) fn new(dir: &Path) -> Self {
+    pub(crate) fn new(
+        #[cfg_attr(
+            not(target_os = "linux"),
+            expect(unused_variables, reason = "only inotify watches the directory")
+        )]
+        dir: &Path,
+    ) -> Self {
         Self {
             #[cfg(target_os = "linux")]
             inotify: inotify(dir).map(Arc::new),
