@@ -711,67 +711,104 @@ Everything that names a path, in the crate `ww_tape_fs`.
 
 Column codecs with no notion of a block, in the crate `ww_tape_codecs`.
 
-- ✅ **CODEC-1 Sample codecs** · `v0.5`
+### ✅ CODEC-1 sample-codecs · `v0.5`
 
-  A sample column holds one element type, such as `I16`, `F32` or `ComplexI16`, in one or more channels. Any range of samples decodes in place. Raw device formats are stored as sent, big-endian or packed in 10, 12 or 24 bits, and converted on read. Integers code as deltas, bit-packed in groups of 128, so damage costs only its groups.
+- A sample column holds one element type, such as `I16`, `F32` or `ComplexI16`, in one or more channels.
+- Any range of samples decodes in place.
+- Raw device formats are stored as sent, big-endian or packed in 10, 12 or 24 bits, and converted on read.
+- Integers code as deltas, bit-packed in groups of 128, so damage costs only its groups.
+- Lives in: `ww_tape_codecs::samples`, `ww_tape_codecs::bitpack`.
+- Tested: golden file `v1-samples.hex`; `sample_codecs.rs`; fuzz targets `tape-samples`, `tape-samples-hostile`.
+- Docs: [Sample codecs](docs/format.md#sample-codecs).
 
-  Read more: [Sample codecs](docs/format.md#sample-codecs). Golden file `v1-samples.hex`; fuzz target `tape-samples`.
+### ✅ CODEC-2 event-times · `v0.5`
 
-- ✅ **CODEC-2 Event times** · `v0.5`
+- An event's start is implicit, from a period, or from a linear fit per group of 128 with bit-packed residuals.
+- Its end is absent, the next start, or a packed duration.
+- Times are searched and read in place, and a damaged column marks only the bad groups' items as suspect.
+- The bit-pack kernels have AVX-512, AVX2 and NEON paths, each checked against the scalar one.
+- Lives in: `ww_tape_codecs::times`, `ww_tape_codecs::bitpack`.
+- Tested: golden file `v1-times.hex`; fuzz targets `tape-times`, `tape-times-hostile`; bench `event_times`.
+- Docs: [Event times](docs/columns.md#event-times).
 
-  An event's start is implicit, from a period, or from a linear fit per group of 128 with bit-packed residuals. Its end is absent, the next start, or a packed duration. Times are searched and read in place, and a damaged column marks only the bad groups' items as suspect. The bit-pack kernels have AVX-512, AVX2 and NEON paths, each checked against the scalar one.
+### ✅ CODEC-3 payloads · `v0.5`
 
-  Read more: [Event times](docs/columns.md#event-times). Golden file `v1-times.hex`; fuzz target `tape-times`.
+- Item payloads are a column of bit-packed lengths and a column of bytes, stored raw or as lz4.
+- The writer picks the codec per track: by default whichever is smaller, raw always for payloads that don't compress,
+  or a named codec (`PayloadCodec`).
+- A later codec is a new entry in a registry, never a format break.
+- A damaged column is salvaged group by group, and only a bad group's items are marked.
+- Lives in: `ww_tape_codecs::lengths`, `ww_tape_codecs::lz4`, `ww_tape::payloads`.
+- Tested: golden file `v1-payloads.hex`; `payload_check.rs`; fuzz targets `tape-payloads`, `tape-payloads-hostile`.
+- Docs: [Payloads](docs/columns.md#payloads), [Adding a codec](docs/format.md#adding-a-payload-codec).
 
-- ✅ **CODEC-3 Payloads** · `v0.5`
+### ✅ CODEC-4 alp-floats · `v0.5`
 
-  Item payloads are a column of bit-packed lengths and a column of bytes, stored raw or as lz4. The writer picks the codec per track: by default whichever is smaller, raw always for payloads that don't compress, or a named codec. A later codec is a new entry in a registry, never a format break. A damaged column is salvaged group by group, and only a bad group's items are marked.
+- ALP codes floats that began as decimals as bit-packed integers, after Afroozeh, Kuffó and Boncz (SIGMOD 2024).
+- Other floats are coded by their front bits.
+- The codec is lossless, a group never takes more than 7 bytes over raw, and the same input gives the same bytes on
+  every platform.
+- Fixed point stays smaller than any float codec measured.
+- Lives in: `ww_tape_codecs::samples`.
+- Tested: fuzz target `tape-samples`; `ww_tape_codecs_benchmarks`.
+- Docs: [Samples: fixed point first](docs/sizes.md#samples-fixed-point-first).
 
-  Read more: [Payloads](docs/columns.md#payloads), [Adding a codec](docs/format.md#adding-a-payload-codec). Golden file `v1-payloads.hex`; fuzz target `tape-payloads`.
+### ✅ CODEC-5 crc32c-hardware
 
-- ✅ **CODEC-4 ALP for floats** · `v0.5`
+- Every block kind checks its CRC-32C with one table, or with the CPU's CRC instruction where there is one.
+- The ARMv8 path runs in CI.
+- Lives in: `ww_tape_codecs::crc32c`.
+- Tested: tests check every kernel against the table.
+- Docs: [Checks at three levels](docs/damage.md#checks-at-three-levels).
 
-  ALP codes floats that began as decimals as bit-packed integers, after Afroozeh, Kuffó and Boncz (SIGMOD 2024). Other floats are coded by their front bits. The codec is lossless, a group never takes more than 7 bytes over raw, and the same input gives the same bytes on every platform. Fixed point stays smaller than any float codec measured.
+### 💡 CODEC-6 vector-sample-encoders
 
-  Read more: [Samples: fixed point first](docs/sizes.md#samples-fixed-point-first). Fuzz target `tape-samples`.
-
-- ✅ **CODEC-5 CRC-32C with hardware kernels**
-
-  Every block kind checks its CRC-32C with one table, or with the CPU's CRC instruction where there is one. On x86-64 the instruction reaches 31 to 37 GiB/s on large buffers, and the ARMv8 path runs in CI. Tests check every kernel against the table.
-
-  Read more: [Checks at three levels](docs/damage.md#checks-at-three-levels).
-
-- 💡 **CODEC-6 Vector kernels for the sample encoders**
-
-  `DELTA` and the packed codecs encode through a scalar 64-bit path, while their decoders have vector kernels. On one core the encoder limits the writer: packed at 12 bits, the codec takes 58 % of the writer's time on IQ. Vector kernels for 16-bit values would lift that limit, and the bytes must stay the same.
-
-  Read more: [How fast a radio capture records](docs/sizes.md#how-fast-a-radio-capture-records) (`just bench-rf-core`).
+- `DELTA` and the packed codecs encode through a scalar 64-bit path, while their decoders have vector kernels.
+- On one core the encoder limits the writer: on x86-64 the codec takes more time than writing the chunk.
+- Vector kernels for 16-bit values would lift that limit; the bytes must stay the same.
+- Lives in: `ww_tape_codecs::bitpack` (decoders only: `avx2`, `neon`).
+- Tested: bench `rf_core`.
+- Docs: [How fast a radio capture records](docs/sizes.md#how-fast-a-radio-capture-records).
 
 ## Summaries (`SUM`)
 
 Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_codecs`.
 
-- ✅ **SUM-1 Summary blocks** · `v0.5`
+### ✅ SUM-1 summary-blocks · `v0.5`
 
-  A summary block stores one level of a track's summary tree. Nodes run over item numbers, so the nodes of different pieces line up. An event tree holds the first and last tick, flags and latest end per node. A series summary holds minimum, maximum, sums and counts per channel. Every statistic merges in item order to the bits the writer stores, and an overview of a billion items reads about 630 KB.
+- A summary block stores one level of a track's summary tree.
+- Nodes run over item numbers, so the nodes of different pieces line up.
+- An event tree (`EventTree`) holds the first and last tick, flags and latest end per node.
+- A series summary (`SeriesSummaries`) holds minimum, maximum, sums and counts per channel (`ChannelStats`).
+- Every statistic merges in item order to the bits the writer stores.
+- Lives in: `ww_tape_summary` (`tree`, `series`, `nodes`), `ww_tape::summary`.
+- Tested: golden file `v1-summary.hex`; `ww_tape_summary` tests; fuzz targets `tape-summary`, `tape-summary-hostile`.
+- Docs: [Summaries](docs/summaries.md).
 
-  Read more: [Summaries](docs/summaries.md). Golden file `v1-summary.hex`; fuzz target `tape-summary`.
+### ✅ SUM-2 summaries-across-scales · `v0.5`
 
-- ✅ **SUM-2 Summaries across a change of scale** · `v0.5`
+- A node holding samples of two scales keeps them at their common scale, so minimum and maximum stay exact.
+- A value past its type, or a scale that is not a ratio of integers, is a typed error rather than a silent mix.
+- Lives in: `ww_tape_summary::series`.
+- Tested: `ww_tape_summary` tests.
+- Docs: [How nodes merge](docs/summaries.md#how-nodes-merge).
 
-  A node holding samples of two scales keeps them at their common scale, so minimum and maximum stay exact. A value past its type, or a scale that is not a ratio of integers, is a typed error rather than a silent mix.
+### ✅ SUM-3 summary-kernels-one-pass · `v0.5`
 
-  Read more: [How nodes merge](docs/summaries.md#how-nodes-merge).
+- A batch of samples is summarised in one pass, fast enough to keep up with ingest.
+- Any order of addition gives the same result.
+- Kernels for AVX2 and AVX-512 are picked at run time and checked against the scalar model.
+- Lives in: `ww_tape_codecs::kernel`.
+- Tested: `kernel_tests`; bench `summaries`.
+- Docs: [Summaries](docs/sizes.md#how-fast-summaries-keep-up).
 
-- ✅ **SUM-3 Summary kernels in one pass** · `v0.5`
+### 💡 SUM-4 minmax-element-width
 
-  A batch of samples is summarised in one pass, fast enough to keep up with ingest, and any order of addition gives the same result. Kernels for AVX2 and AVX-512 are picked at run time and checked against the scalar model.
-
-  Read more: [Summaries](docs/sizes.md#how-fast-summaries-keep-up); `just bench-summaries` measures them.
-
-- 💡 **SUM-4 Minimum and maximum at the element's width**
-
-  A series node stores its minimum and maximum in 8 bytes per component, whatever the element. A `ComplexI16` node so spends 32 bytes on them. At the element's width the RF capture's nodes would take 16 bytes for them instead of 40 bytes. It is a format change: the summary block's version and its readers change with it.
+- A series node stores its minimum and maximum in 8 bytes per component, whatever the element.
+- A `ComplexI16` node so spends 32 bytes on them; at the element's width the RF capture's nodes would take 16 bytes
+  for them instead of 40.
+- It is a format change: the summary block's version and its readers change with it.
+- Lives in: `ww_tape_summary::series`.
 
 ## Book (`BOOK`)
 
