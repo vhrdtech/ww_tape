@@ -517,7 +517,7 @@ pub(crate) fn warning(file: &File, path: &Path) -> Option<FsWarning> {
     shared_fs(file).map(|fs| FsWarning::new(path, fs))
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
 thread_local! {
     /// A file system type number tests make every file of this thread report.
     pub(crate) static FAKE_MAGIC: core::cell::Cell<Option<u32>> = const { core::cell::Cell::new(None) };

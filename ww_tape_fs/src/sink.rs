@@ -620,6 +620,7 @@ mod tests {
 
     /// A file on a network or user-space file system (a fake NFS type here) gets a warning naming it; writing goes
     /// on. A local one gets none.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     #[test]
     fn a_shared_file_system_is_a_warning() {
         let dir = std::env::temp_dir().join(format!("ww_tape_sink_warn_{}", std::process::id()));
