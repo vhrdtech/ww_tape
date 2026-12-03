@@ -51,6 +51,11 @@
 //! usually a single segment; a codec may still salvage items from it by checking its own group headers against
 //! [Chunk::column_damaged].
 //!
+//! A reader that needs only some columns fetches the block's first bytes, as many as [prefix_len] says, and reads
+//! them with [Chunk::read_prefix]: the head and each segment they hold are checked, the rest of the block is never
+//! read. Columns written first, such as an events chunk's times before its payloads, so cost a reader the head and
+//! the segments holding them, however large the columns after them.
+//!
 //! An overview chunk (byte 83 not 0, [grid](crate::grid#overviews)) holds one [ColumnKind::OverviewMin],
 //! [ColumnKind::OverviewMax] and [ColumnKind::OverviewMean] column each, coded as samples columns, and no
 //! [ColumnKind::Samples] column; any other chunk holds none of the three.
@@ -386,6 +391,52 @@ impl ChunkHead {
             .map(|h| h.head)
             .map_err(BlockError::Chunk)
     }
+}
+
+/// Bytes of a chunk block, from its start, that a reader fetches to read only the columns `wanted` picks.
+///
+/// They are the head, then the payload up to the end of the segment holding the last byte of those columns and of
+/// the [PAYLOAD_PADDING] bytes after each, for [Chunk::read_prefix]. The whole block when that reaches the payload's
+/// last segment; the head alone when `wanted` picks none.
+///
+/// `head` is the block's first [ChunkHead::head_len] bytes or more, checked as [ChunkHead::read_head] checks them:
+/// head CRC, ranges, column entries.
+pub fn prefix_len(head: &[u8], wanted: impl Fn(ColumnKind) -> bool) -> Result<usize, BlockError> {
+    let payload_at = ChunkHead::head_len(head)?;
+    let len = crate::block_len(head)?;
+    let bytes = head
+        .get(..payload_at)
+        .ok_or(BlockError::Short { needed: payload_at })?;
+    let h = HeadBytes::read(bytes, len).map_err(BlockError::Chunk)?;
+    let columns_len = h
+        .layout
+        .columns_len(payload_at)
+        .map_err(BlockError::Chunk)?;
+    let payload_len = columns_len.saturating_add(PAYLOAD_PADDING);
+    // offsets were checked ascending and within the columns when the head was read
+    let offsets = h
+        .entries
+        .iter()
+        .map(|e| column_offset(e).within(columns_len).unwrap_or(columns_len));
+    let ends = offsets.skip(1).chain(core::iter::once(columns_len));
+    let need = h
+        .entries
+        .iter()
+        .zip(ends)
+        .filter(|([kind, ..], _)| wanted(ColumnKind::from_u8(*kind)))
+        .map(|(_, end)| end.saturating_add(PAYLOAD_PADDING))
+        .max();
+    let Some(need) = need else {
+        return Ok(payload_at);
+    };
+    let held = need
+        .checked_next_multiple_of(h.layout.seg_len.get())
+        .unwrap_or(payload_len);
+    Ok(if held >= payload_len {
+        len
+    } else {
+        payload_at.saturating_add(held)
+    })
 }
 
 /// A column to write: what it is and how long its bytes are.
@@ -1117,6 +1168,15 @@ fn payload_offset(header: &[u8], block_len: usize) -> Result<usize, ChunkHeadErr
 }
 
 impl Layout {
+    /// Bytes of the columns in a block whose payload starts at `payload_at`: the payload lies between the head and
+    /// the block CRC, its padding last.
+    fn columns_len(&self, payload_at: usize) -> Result<usize, ChunkHeadError> {
+        self.payload_end
+            .checked_sub(payload_at)
+            .and_then(|n| n.checked_sub(PAYLOAD_PADDING))
+            .ok_or(ChunkHeadError::BadHead)
+    }
+
     /// The layout of a chunk block of `block_len` bytes whose head is `head` (its bytes up to the payload offset,
     /// [payload_offset]).
     fn of(head: &[u8], block_len: usize) -> Result<Self, ChunkHeadError> {
@@ -1262,12 +1322,7 @@ impl<'b> HeadBytes<'b> {
         {
             return Err(ChunkHeadError::BadHead);
         }
-        // the payload lies between the head and the block CRC, its padding last
-        let columns_len = l
-            .payload_end
-            .checked_sub(bytes.len())
-            .and_then(|n| n.checked_sub(PAYLOAD_PADDING))
-            .ok_or(ChunkHeadError::BadHead)?;
+        let columns_len = l.columns_len(bytes.len())?;
         let mut prev = 0usize;
         for (i, e) in entries.iter().enumerate() {
             let off = column_offset(e)
@@ -1306,9 +1361,13 @@ pub struct Chunk<'b> {
     entries: &'b [[u8; COLUMN_ENTRY_LEN]],
     /// One CRC per segment of the payload
     seg_crcs: &'b [[u8; SEGMENT_CRC_LEN]],
-    /// The columns, then [PAYLOAD_PADDING] bytes
+    /// The columns, then [PAYLOAD_PADDING] bytes; in a chunk read from a prefix ([Self::read_prefix]), the whole
+    /// segments of them the prefix holds
     payload: &'b [u8],
-    block_crc: u32,
+    /// Bytes of the columns, without the padding, in the whole block
+    columns_len: usize,
+    /// None for a chunk read from a prefix that doesn't hold the block's CRC
+    block_crc: Option<u32>,
     seg_len: NonZeroUsize,
     /// End of the column entries in the head
     table_end: usize,
@@ -1322,21 +1381,79 @@ impl<'b> Chunk<'b> {
     /// CRC, ranges. The payload is not checked here.
     pub(crate) fn read_head(block: &'b [u8]) -> Result<Self, ChunkHeadError> {
         let payload_at = payload_offset(block, block.len())?;
-        let head_bytes = block.get(..payload_at).ok_or(ChunkHeadError::BadHeadCrc)?;
-        let h = HeadBytes::read(head_bytes, block.len())?;
+        let chunk = Self::read_from(block, payload_at, block.len())?;
+        if chunk.block_crc.is_none()
+            || chunk.payload.len() != chunk.columns_len.saturating_add(PAYLOAD_PADDING)
+        {
+            return Err(ChunkHeadError::BadHead);
+        }
+        Ok(chunk)
+    }
+
+    /// The chunk of a block of `block_len` bytes whose payload starts at `payload_at`, from its first bytes `bytes`:
+    /// the head checked (CRC, ranges), the payload taken as far as `bytes` hold it, not checked.
+    fn read_from(
+        bytes: &'b [u8],
+        payload_at: usize,
+        block_len: usize,
+    ) -> Result<Self, ChunkHeadError> {
+        let head_bytes = bytes.get(..payload_at).ok_or(ChunkHeadError::BadHeadCrc)?;
+        let h = HeadBytes::read(head_bytes, block_len)?;
+        let payload_end = h.layout.payload_end;
         Ok(Chunk {
             head: h.head,
             head_bytes,
             entries: h.entries,
             seg_crcs: h.seg_crcs,
-            payload: block
-                .get(payload_at..h.layout.payload_end)
+            payload: bytes
+                .get(payload_at..payload_end.min(bytes.len()))
                 .ok_or(ChunkHeadError::BadHead)?,
-            block_crc: le_u32(block, h.layout.payload_end).ok_or(ChunkHeadError::BadHead)?,
+            columns_len: h.layout.columns_len(payload_at)?,
+            block_crc: le_u32(bytes, payload_end),
             seg_len: h.layout.seg_len,
             table_end: h.layout.table_end,
-            unchecked: le_u16(block, 6).is_some_and(|f| f & crate::FLAG_PAYLOAD_UNCHECKED != 0),
+            unchecked: le_u16(bytes, 6).is_some_and(|f| f & crate::FLAG_PAYLOAD_UNCHECKED != 0),
         })
+    }
+
+    /// The chunk of a block read from its first bytes `prefix`, as many as [prefix_len] says: its head checked as
+    /// [ChunkHead::read_head] checks it and each payload segment `prefix` holds against its CRC, the bytes after the
+    /// prefix neither read nor checked. The columns `prefix` holds whole, with the [PAYLOAD_PADDING] bytes after
+    /// them, read in place as in the whole block ([Self::column]); the others are absent, so a reader of them finds
+    /// them missing. A prefix holding the whole block is read as [Block::read](crate::Block::read) reads it.
+    ///
+    /// Refused: a prefix that ends inside a segment ([BlockError::Short], the bytes up to that segment's end), one
+    /// holding a segment that doesn't match its CRC ([BlockError::BadSegment]), a damaged head, a block that is
+    /// not a chunk block this reader reads.
+    pub fn read_prefix(prefix: &'b [u8]) -> Result<Self, BlockError> {
+        let payload_at = ChunkHead::head_len(prefix)?;
+        let len = crate::block_len(prefix)?;
+        let chunk = Self::read_from(prefix, payload_at, len).map_err(|e| match e {
+            // the head is cut short: what it needs is the head, not damage
+            ChunkHeadError::BadHeadCrc if prefix.len() < payload_at => {
+                BlockError::Short { needed: payload_at }
+            }
+            e => BlockError::Chunk(e),
+        })?;
+        if chunk.block_crc.is_some() {
+            return if chunk.check_payload() {
+                Ok(chunk)
+            } else {
+                Err(BlockError::BadCrc)
+            };
+        }
+        let held = chunk.payload.len();
+        if held % chunk.seg_len != 0 {
+            let needed = held
+                .next_multiple_of(chunk.seg_len.get())
+                .saturating_add(payload_at)
+                .min(len);
+            return Err(BlockError::Short { needed });
+        }
+        if let Some(segment) = chunk.bad_segments().next() {
+            return Err(BlockError::BadSegment { segment });
+        }
+        Ok(chunk)
     }
 
     /// Whether the chunk's writer computed no CRCs over its payload
@@ -1380,7 +1497,8 @@ impl<'b> Chunk<'b> {
         self.head_bytes.len()
     }
 
-    /// The payload: the columns, then [PAYLOAD_PADDING] bytes (zeros in an intact block).
+    /// The payload: the columns, then [PAYLOAD_PADDING] bytes (zeros in an intact block); in a chunk read from a
+    /// prefix ([Self::read_prefix]), the whole segments of them the prefix holds.
     pub fn payload(&self) -> &'b [u8] {
         self.payload
     }
@@ -1389,10 +1507,11 @@ impl<'b> Chunk<'b> {
         self.entries.len()
     }
 
-    /// Column `i`, None past the last.
+    /// Column `i`, None past the last and, in a chunk read from a prefix ([Self::read_prefix]), for a column the
+    /// prefix doesn't hold whole with the [PAYLOAD_PADDING] bytes after it.
     pub fn column(&self, i: usize) -> Option<Column<'b>> {
         let entry = self.entries.get(i)?;
-        let columns_len = self.payload.len().checked_sub(PAYLOAD_PADDING)?;
+        let columns_len = self.columns_len;
         // offsets were checked ascending and within the columns when the head was read
         let offset = column_offset(entry).within(columns_len).ok()?;
         let end = match self.entries.get(i.checked_add(1)?) {
@@ -1405,7 +1524,10 @@ impl<'b> Chunk<'b> {
             codec: Codec(codec),
             param: u16::from_le_bytes([p0, p1]),
             offset,
-            bytes: self.payload.get(offset..end)?,
+            bytes: self
+                .payload
+                .get(offset..end.checked_add(PAYLOAD_PADDING)?)?
+                .get(..end.checked_sub(offset)?)?,
         })
     }
 
@@ -1474,9 +1596,12 @@ impl<'b> Chunk<'b> {
     /// payload. A chunk marked [FLAG_PAYLOAD_UNCHECKED](crate::FLAG_PAYLOAD_UNCHECKED) has its block CRC checked
     /// over its head alone and its padding read; its segment CRC slots must be zero.
     pub(crate) fn check_payload(&self) -> bool {
+        let Some(block_crc) = self.block_crc else {
+            return false;
+        };
         let mut combined = CRC.checksum(self.head_bytes);
         if self.unchecked {
-            return combined == self.block_crc
+            return combined == block_crc
                 && self.seg_crcs.iter().all(|c| *c == [0; SEGMENT_CRC_LEN])
                 && self
                     .payload
@@ -1490,7 +1615,7 @@ impl<'b> Chunk<'b> {
             }
             combined = crc32c_combine(combined, c, len_u64(s.len()));
         }
-        combined == self.block_crc
+        combined == block_crc
             && self
                 .payload
                 .last_chunk::<PAYLOAD_PADDING>()

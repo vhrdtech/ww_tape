@@ -979,3 +979,164 @@ fn overview_levels_are_checked_on_read() {
     assert!(Block::read(&bad).map_or(true, |b| b.chunk().is_none()));
     assert!(ChunkHead::read_head(&bad).is_err());
 }
+
+/// An events chunk of 64 items with real time columns (starts, durations, flags) and 3000-byte payloads after them:
+/// four segments of payload, the time columns in the first.
+fn timed_chunk() -> (Vec<u8>, Vec<i64>, Vec<i64>, Vec<u32>) {
+    let starts: Vec<i64> = (0..64).map(|i| 5_000 + 17 * i).collect();
+    let ends: Vec<i64> = starts
+        .iter()
+        .enumerate()
+        .map(|(i, s)| s + (i as i64 % 4) * 3)
+        .collect();
+    let flags: Vec<u32> = (0..64).map(|i| i % 3).collect();
+    let times = crate::times::EncodedTimes::encode(&starts, Some(&ends), Some(&flags)).unwrap();
+    // bytes that don't compress: a payload codec keeps them raw
+    let mut x = 0x9e37_79b9_u32;
+    let mut byte = || {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        x as u8
+    };
+    let payloads: Vec<Vec<u8>> = (0..64)
+        .map(|_| (0..3000).map(|_| byte()).collect())
+        .collect();
+    let payloads =
+        crate::payloads::EncodedPayloads::encode(payloads.iter().map(Vec::as_slice)).unwrap();
+    let cols: Vec<(ColumnSpec, &[u8])> = times.columns().chain(payloads.columns()).collect();
+    let head = times
+        .head
+        .chunk_head(TrackId::new(9), TrackNum::new(1), ItemNum::new(64));
+    (encode(&head, &cols, 1, 0), starts, ends, flags)
+}
+
+fn is_time(kind: ColumnKind) -> bool {
+    matches!(
+        kind,
+        ColumnKind::Starts | ColumnKind::Ends | ColumnKind::Flags
+    )
+}
+
+/// A prefix holds the head and the segment of the time columns: they read and check as in the whole block, the
+/// payload columns are absent, and nothing after the prefix is read.
+#[test]
+fn a_prefix_reads_the_time_columns_alone() {
+    let (bytes, starts, ends, flags) = timed_chunk();
+    let whole = Block::read(&bytes).unwrap().chunk().unwrap();
+    let payload_at = whole.payload_offset();
+    let head = ChunkHead::head_len(&bytes[..CHUNK_HEAD_PREFIX]).unwrap();
+    assert_eq!(head, payload_at);
+    let n = prefix_len(&bytes[..head], is_time).unwrap();
+    assert_eq!(
+        n,
+        payload_at + (1 << SEGMENT_SHIFT),
+        "the head and the first segment"
+    );
+    assert!(n < bytes.len() / 2, "the payloads are not fetched");
+    // bytes past the prefix are never looked at: damage there doesn't matter
+    let mut torn = bytes[..n].to_vec();
+    torn.extend(core::iter::repeat_n(0xee, bytes.len() - n));
+    let c = Chunk::read_prefix(&torn[..n]).unwrap();
+    assert_eq!(c.head(), whole.head());
+    for kind in [ColumnKind::Starts, ColumnKind::Ends, ColumnKind::Flags] {
+        assert_eq!(c.find(kind, 0), whole.find(kind, 0), "{kind:?}");
+    }
+    assert_eq!(
+        c.find(ColumnKind::Payloads, 0),
+        None,
+        "the payloads are past the prefix"
+    );
+    let held: Vec<ColumnKind> = c.columns().map(|c| c.kind).collect();
+    assert_eq!(
+        held,
+        [
+            ColumnKind::Starts,
+            ColumnKind::Ends,
+            ColumnKind::Flags,
+            ColumnKind::PayloadLengths
+        ],
+        "the columns the prefix holds whole: the lengths after the times too"
+    );
+    let t = crate::times::EventTimes::read(&c).unwrap();
+    for i in 0..64 {
+        assert_eq!(
+            (t.start(i), t.end(i), t.flag(i)),
+            (starts[i], ends[i], flags[i]),
+            "item {i}"
+        );
+    }
+    assert!(
+        crate::payloads::Payloads::read(&c).is_err(),
+        "no payload columns to read"
+    );
+    assert_eq!(c.bad_segments().count(), 0);
+    // no column picked: the head alone; every column: the whole block, its CRC checked
+    assert_eq!(prefix_len(&bytes[..head], |_| false).unwrap(), payload_at);
+    assert_eq!(prefix_len(&bytes[..head], |_| true).unwrap(), bytes.len());
+    let all = Chunk::read_prefix(&bytes).unwrap();
+    assert_eq!(all.columns().count(), whole.columns().count());
+    assert_eq!(all.payload(), whole.payload());
+}
+
+/// A prefix cut inside a segment or inside the head asks for the bytes it needs; a held segment that doesn't match
+/// its CRC, a damaged head or a damaged whole block is refused.
+#[test]
+fn a_torn_or_corrupt_prefix_is_refused() {
+    let (bytes, ..) = timed_chunk();
+    let head = ChunkHead::head_len(&bytes[..CHUNK_HEAD_PREFIX]).unwrap();
+    let n = prefix_len(&bytes[..head], is_time).unwrap();
+    assert_eq!(
+        Chunk::read_prefix(&bytes[..n - 1]).unwrap_err(),
+        BlockError::Short { needed: n }
+    );
+    assert_eq!(
+        Chunk::read_prefix(&bytes[..=head]).unwrap_err(),
+        BlockError::Short { needed: n }
+    );
+    assert_eq!(
+        Chunk::read_prefix(&bytes[..head - 1]).unwrap_err(),
+        BlockError::Short { needed: head }
+    );
+    assert_eq!(
+        Chunk::read_prefix(&bytes[..bytes.len() - 1]).unwrap_err(),
+        BlockError::Short {
+            needed: bytes.len()
+        },
+        "the last segment held, the block CRC not"
+    );
+    assert_eq!(
+        prefix_len(&bytes[..head - 1], is_time).unwrap_err(),
+        BlockError::Short { needed: head }
+    );
+    for at in [head, head + 100, n - 1] {
+        let mut bad = bytes[..n].to_vec();
+        bad[at] ^= 0x10;
+        assert_eq!(
+            Chunk::read_prefix(&bad).unwrap_err(),
+            BlockError::BadSegment { segment: 0 },
+            "flip at {at}"
+        );
+    }
+    for at in (0..head).filter(|at| !(8..12).contains(at)) {
+        let mut bad = bytes[..n].to_vec();
+        bad[at] ^= 0x04;
+        assert!(Chunk::read_prefix(&bad).is_err(), "head flip at {at}");
+        assert!(
+            prefix_len(&bad[..head], is_time).is_err(),
+            "head flip at {at}"
+        );
+    }
+    let mut bad = bytes.clone();
+    let last = bytes.len() - CRC_LEN - 1;
+    bad[last] ^= 0x01;
+    assert_eq!(
+        Chunk::read_prefix(&bad).unwrap_err(),
+        BlockError::BadCrc,
+        "a whole block is checked whole"
+    );
+    assert!(
+        Chunk::read_prefix(&bad[..n]).is_ok(),
+        "the damage is past the prefix"
+    );
+}

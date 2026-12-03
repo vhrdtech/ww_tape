@@ -383,6 +383,18 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
   Tests: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
 
+- ✅ **READ-9 A chunk's columns from a prefix**
+
+  A reader that needs only some columns of a chunk fetches the block's first bytes and reads them alone. An events chunk's times so read without its payloads:
+
+  - `prefix_len` gives how many bytes: the head, then the payload up to the segment holding the last byte the columns need. That is the whole block where it reaches the last segment.
+  - `Chunk::read_prefix` checks the head and each segment the prefix holds against its CRC. It gives the columns it holds whole as the whole block does; the others are absent.
+  - A prefix cut inside a segment asks for the bytes up to its end. A bad segment is `BlockError::BadSegment`. A prefix holding the whole block is checked as `Block::read` checks it.
+
+  A writer that puts the time columns first, as eventfull's does, lets a times read take the head and the first segment.
+
+  Tests: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; the chunk fuzz target reads a prefix of every input.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

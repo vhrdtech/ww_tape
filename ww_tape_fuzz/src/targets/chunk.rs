@@ -1,12 +1,13 @@
 //! ww_tape chunk blocks on any bytes, and on chunks built from the input with one byte flipped: reading, reading
-//! unverified and salvaging never panic, a block that reads also reads unverified, a salvaged chunk's head reads back, alone too, a byte flipped in the payload of a good chunk costs exactly the
+//! unverified, reading a prefix and salvaging never panic, a column a prefix gives is the whole block's, a block that reads also reads unverified, a salvaged chunk's head reads back, alone too, a byte flipped in the payload of a good chunk costs exactly the
 //! segment it is in, and a block given another session and seq stays good.
 use ww_tape::TrackId;
 use ww_tape::TrackNum;
 use ww_tape::chunk::{chunk_len, write_chunk};
+use ww_tape::times::EventTimes;
 use ww_tape::{
-    Block, BlockId, BlockKind, ChunkHead, Codec, ColumnKind, ColumnSpec, EndMode, SessionTag,
-    block_len, set_id,
+    Block, BlockId, BlockKind, Chunk, ChunkHead, Codec, ColumnKind, ColumnSpec, EndMode,
+    SessionTag, block_len, prefix_len, set_id,
 };
 
 /// Look at everything a block read or salvaged from `data` gives. The head read alone, from the bytes up to the
@@ -42,6 +43,7 @@ pub(crate) fn walk(data: &[u8]) {
             }
         }
     }
+    prefix(data);
     // an unverified read checks a subset of what a read checks: it takes every block a read takes, alike
     let unverified = Block::read_unverified(data);
     if let Ok(u) = &unverified {
@@ -59,6 +61,32 @@ pub(crate) fn walk(data: &[u8]) {
         set_id(&mut copy, id).expect("a good block renumbers");
         let again = Block::read(&copy).expect("still good");
         assert_eq!((again.session, again.seq), (id.session, id.seq));
+    }
+}
+
+/// A prefix read of `data`'s time columns, and of `data` as it is: never a panic, and where the whole block reads, each
+/// column the prefix gives is the block's.
+fn prefix(data: &[u8]) {
+    let _ = Chunk::read_prefix(data);
+    let times = |k| matches!(k, ColumnKind::Starts | ColumnKind::Ends | ColumnKind::Flags);
+    let Ok(n) = prefix_len(data, times) else {
+        return;
+    };
+    let Ok(p) = Chunk::read_prefix(data.get(..n).unwrap_or(data)) else {
+        return;
+    };
+    let _ = EventTimes::read(&p);
+    if let Some(c) = Block::read(data).ok().and_then(|b| b.chunk()) {
+        assert_eq!(p.head(), c.head(), "the head of the whole block");
+        for i in 0..p.column_count() {
+            if let Some(col) = p.column(i) {
+                assert_eq!(
+                    Some(col),
+                    c.column(i),
+                    "column {i} as the whole block holds it"
+                );
+            }
+        }
     }
 }
 

@@ -230,7 +230,7 @@ pub mod chunk;
 pub mod times;
 pub use chunk::{
     CHUNK_HEAD_PREFIX, Chunk, ChunkError, ChunkHead, ChunkHeadError, ChunkWriter, Codec,
-    ColumnKind, ColumnSpec, EndMode,
+    ColumnKind, ColumnSpec, EndMode, prefix_len,
 };
 
 pub use flag_runs::{FlagRun, FlagRuns, FlagRunsError};
@@ -1026,6 +1026,10 @@ pub enum BlockError {
     /// A block marked [FLAG_PAYLOAD_UNCHECKED] of a kind or version this reader doesn't know ([Checked::Unchecked])
     /// met right after damage: its CRC can't be checked, so a walk never goes on there.
     Unverified,
+    /// A payload segment of a chunk read from a prefix ([Chunk::read_prefix]) doesn't match its CRC.
+    BadSegment {
+        segment: usize,
+    },
 }
 
 impl core::fmt::Display for BlockError {
@@ -1044,6 +1048,9 @@ impl core::fmt::Display for BlockError {
                 f,
                 "a block whose CRC this reader can't check, right after damage"
             ),
+            Self::BadSegment { segment } => {
+                write!(f, "payload segment {segment} doesn't match its CRC")
+            }
             Self::UnhandledIntegrity { level } => {
                 write!(
                     f,
