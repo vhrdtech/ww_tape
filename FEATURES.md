@@ -383,111 +383,186 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.
 
-- ✅ **WRITE-1 Pieces and chains** · `v0.5`
+### ✅ WRITE-1 pieces-and-chains · `v0.5`
 
-  A recording is cut into complete pieces by bytes (the final index counted, the carry left out), chunks or age. The cut comes before a chunk or a call of puts, never leaves a piece empty and always makes progress, however large the carry. Each piece names the one before by its id and content hash. A chain check reports gaps, broken links, an open end and a lost first piece.
+- A recording is cut into complete pieces by bytes (`CutPolicy`: the final index counted, the carry left out), chunks
+  or age.
+- The cut comes before a chunk or a call of puts, never leaves a piece empty and always makes progress, however large
+  the carry.
+- Each piece names the one before by its id and content hash.
+- A chain check reports gaps, broken links, an open end and a lost first piece (`ChainReport`).
+- Lives in: `ww_tape::piece` (`PieceChain`, `ChainReport`).
+- Tested: `chains.rs`, `pieces.rs`, `cut_progress.rs`.
+- Docs: [Anatomy of a piece](docs/anatomy.md), [Pieces and chains](docs/pieces.md).
 
-  Read more: [Anatomy of a piece](docs/anatomy.md), [Pieces and chains](docs/pieces.md).
+### ✅ WRITE-2 resume-after-crash · `v0.5`
 
-- ✅ **WRITE-2 Resume after a crash** · `v0.5`
+- A writer reopens an unclosed piece (`TapeWriter::resume_on`) and keeps every block up to the last whole one.
+- The resumed piece ends with the same bytes as a write that never stopped.
+- A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece.
+- Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
+  memory.
+- Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
+- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; fuzz target
+  `tape-resume`.
+- Docs: [When the power fails](docs/crashes.md).
 
-  A writer reopens an unclosed piece and keeps every block up to the last whole one. The resumed piece ends with the same bytes as a write that never stopped. A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece. Writers write through a sink and chains through a store of tapes, so the same code writes files and memory.
+### ✅ WRITE-3 writes-return-placement
 
-  Read more: [When the power fails](docs/crashes.md). Tests cut pieces and chains at every block and at random bytes; fuzz target `tape-resume`.
+- Each write of a chunk or a block returns the offset and length of the block it wrote.
+- A chain also returns the piece the block landed in.
+- Lives in: `ww_tape::writer`, `ww_tape::piece`.
+- Tested: `placed.rs` reads each returned offset back.
 
-- ✅ **WRITE-3 Each write returns where it landed**
+### ✅ WRITE-4 writer-checks-by-cost
 
-  Each write of a chunk or a block returns the offset and length of the block it wrote. A chain also returns the piece the block landed in.
+- The writer checks the head of a chunk it encodes, not the encoded bytes.
+- A block the caller encoded is read once, with its CRCs checked.
+- `just bench-chunks` measures what the checks cost per MiB.
+- Lives in: `ww_tape::writer`.
+- Tested: bench `chunks`.
+- Docs: [What the writer checks](docs/writer_adds.md#what-the-writer-checks).
 
-  Read more: tests `placed.rs` read each returned offset back.
+### ✅ WRITE-5 pieces-in-memory
 
-- ✅ **WRITE-4 Writer checks in proportion to their cost**
+- A memory sink reserves room for a whole piece, so a reader waits only for the bytes being appended.
+- A closed piece can be taken out of memory, and readers holding it read on.
+- `MemPieces::drop_front` frees a tape's oldest pieces; a chain in memory resumes after its first pieces are taken out
+  (WRITE-16).
+- Lives in: `ww_tape::sink::mem` (`MemSink`, `MemPieces`).
+- Tested: `mem_pieces.rs`, `chain_removal.rs`; fuzz target `tape-stores`; bench `mem_reader`.
+- Docs: [Reading while the writer writes](docs/live_feeds.md#reading-while-the-writer-writes).
 
-  The writer checks the head of a chunk it encodes, not the encoded bytes. A block the caller encoded is read once, with its CRCs checked. On a 1 MiB series chunk this costs 466 µs past the encoding.
+### ✅ WRITE-6 one-file-chain-owners-hashes
 
-  Read more: [What the writer checks](docs/writer_adds.md#what-the-writer-checks).
+- A chain writes one file per piece, or all its pieces into one file, where each session that opens the file adds a
+  piece.
+- A sink is the only writer of its bytes, and a second writer is refused.
+- Tracks of one identity are told apart by an owner.
+- A running hash per track is the same whether the track is written alone or interleaved, in one piece or many.
+- Lives in: `ww_tape::piece` (`PieceTapes`), `ww_tape_fs::chain`.
+- Tested: `track_hash.rs`, `chains.rs`; fuzz target `tape-resume`.
+- Docs: [Writing a chain into one file](docs/pieces.md#writing-a-chain-into-one-file),
+  [Track owners and hashes](docs/track_hashes.md).
 
-- ✅ **WRITE-5 Pieces in memory**
+### ✅ WRITE-7 append-closed-piece
 
-  A memory sink reserves room for a whole piece, so a reader waits at most 0.16 ms while a 256 MiB piece is written. A closed piece can be taken out of memory, and readers holding it read on.
+- A close ends a write session, not the piece: a writer resumed on a closed piece appends after its tail and closes
+  again.
+- Nothing before the append moves, and each close hashes the close before it and the bytes since.
+- Readers take the last close whose tail is whole and read bytes after it as an unclosed tail, never as damage.
+- A resume cuts back only a torn end and refuses damage.
+- Lives in: `ww_tape::writer::resume`, `ww_tape::piece` (`Close`).
+- Tested: golden file `v1-append.hex`; `reclose.rs`, `appends.rs`; fuzz target `tape-reclose`.
+- Docs: [Reading a growing piece](docs/growing_pieces.md), [The close in force](docs/format.md#the-close-in-force).
 
-  Open: resuming a chain in memory whose first pieces were taken out.
+### ✅ WRITE-8 pieces-removed-on-purpose
 
-  Read more: [Reading while the writer writes](docs/live_feeds.md#reading-while-the-writer-writes).
+- A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash.
+- `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names
+  them again.
+- The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows.
+- Removing the piece that holds the rows means naming them again.
+- Lives in: `ww_tape::writer`, `ww_tape::piece`.
+- Tested: golden file `v1-removed.hex`; `removed.rs`.
+- Docs: [Pieces removed on purpose](docs/old_pieces.md#pieces-removed-on-purpose).
 
-- ✅ **WRITE-6 A chain in one file, track owners and running hashes**
+### ✅ WRITE-16 resume-after-removed-pieces
 
-  A chain writes one file per piece, or all its pieces into one file, where each session that opens the file adds a piece. A sink is the only writer of its bytes, and a second writer is refused. Tracks of one identity are told apart by an owner. A running hash per track is the same whether the track is written alone or interleaved, in one piece or many.
+- A chain resumes from its lowest piece at hand, so retention and a writer that restarts work together.
+- A hole in the middle is walked over when the closes at hand name its pieces as removed on purpose; any other hole is
+  refused.
+- `PieceChain::remove` removes closed pieces in one call: it names them in the piece written, closes and syncs it
+  (`TapeWriter::close_and_go_on`), then takes them out of the store.
+- A store implements `PieceStore::first_from`, `remove` and `drop_front`.
+- Lives in: `ww_tape::piece::writer`.
+- Tested: `chain_removal.rs`; fuzz target `tape-stores`.
+- Docs: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written).
 
-  Read more: [Writing a chain into one file](docs/pieces.md#writing-a-chain-into-one-file), [Track owners and hashes](docs/track_hashes.md). Fuzz target `tape-resume`.
+### ✅ WRITE-17 groups-of-puts
 
-- ✅ **WRITE-7 Appending to a closed piece**
-
-  A close ends a write session, not the piece: a writer resumed on a closed piece appends after its tail and closes again. Nothing before the append moves, and each close hashes the close before it and the bytes since. Readers take the last close whose tail is whole and read bytes after it as an unclosed tail, never as damage. A resume cuts back only a torn end and refuses damage.
-
-  Read more: [Reading a growing piece](docs/growing_pieces.md), [The close in force](docs/format.md#the-close-in-force). Fuzz target `tape-reclose`.
-
-- ✅ **WRITE-8 Pieces removed on purpose**
-
-  A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash. `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names them again. The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows. Removing the piece that holds the rows means naming them again.
-
-  Read more: [Pieces removed on purpose](docs/old_pieces.md#pieces-removed-on-purpose). Golden file `v1-removed.hex`.
-
-- ✅ **WRITE-16 Resume after removed pieces**
-
-  A chain resumes from its lowest piece at hand, so retention and a writer that restarts work together. A hole in the middle is walked over when the closes at hand name its pieces as removed on purpose. Any other hole is refused. `PieceChain::remove` removes closed pieces in one call. It names them in the piece written, closes and syncs it (`TapeWriter::close_and_go_on`), then takes the pieces out of the store.
-
-  Read more: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written). Tests `ww_tape_tests/tests/it/chain_removal.rs`.
-
-- ✅ **WRITE-17 Groups of puts taken whole**
-
-  `TapeWriter::put_group` puts items on several state tracks as one group, and every reader takes all of it or none. The group is a run of blocks of puts marked `FLAG_WITH_NEXT`, so a crash inside it leaves a run without its last block. A scan lists such a run in `PieceInfo::dropped_runs` and none of its records. A follower hands out none of it, and a resume drops it and names it in `Resumed::dropped_run`.
-
-  Each of its blocks carries `FLAG_GROUP` and its first `FLAG_GROUP_START`. A scan and a lookup through the index so drop a damaged group whole and keep one that starts after damage.
-
-  A chain cuts before a group, never inside it, and `GroupHandle` sends one through the mux. A relay holds each producer's group until its last block and writes it whole; it drops none without an error. A group's block of definitions written twice at once is one of its blocks; the copy follows the group. Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
-
-  Read more: [Groups of puts](docs/format.md#groups-of-puts), [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts). Tests `ww_tape_tests/tests/it/groups.rs`, `ww_tape_fs/tests/heap/follow.rs`.
+- `TapeWriter::put_group` (and `PieceChain::put_group`) puts items on several state tracks as one group, and every
+  reader takes all of it or none.
+- The group is a run of blocks of puts marked `FLAG_WITH_NEXT`, so a crash inside it leaves a run without its last
+  block.
+- A scan lists such a run in `PieceInfo::dropped_runs` and none of its records; a follower hands out none of it.
+- A resume drops it and names it in `Resumed::dropped_run`.
+- Each of its blocks carries `FLAG_GROUP` and its first `FLAG_GROUP_START`.
+- A scan and an index lookup so drop a damaged group whole and keep one that starts after damage.
+- A chain cuts before a group, never inside it, and `GroupHandle` (`TapeMux::group`) sends one through the mux.
+- A relay holds each producer's group until its last block and writes it whole; it drops none without an error.
+- A group's block of definitions written twice at once is one of its blocks; the copy follows the group.
+- Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
+- Lives in: `ww_tape::writer::group_records`, `ww_tape::group_marks`, `ww_tape::reader::runs`.
+- Tested: `groups.rs`, `keyed_groups.rs`, `ww_tape_fs/tests/heap/follow.rs`; fuzz targets `tape-runs`,
+  `tape-runs-hostile`.
+- Docs: [Groups of puts](docs/format.md#groups-of-puts),
+  [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts).
 
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.
 
-- ✅ **MUX-1 One writing thread, handles on any thread**
+### ✅ MUX-1 writing-thread-handles
 
-  A `TapeMux` owns a chain and its definitions on a writing thread; producers on other threads send through handles. `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and `StateHandle` puts on change. All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts. The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle. A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
+- A `TapeMux` owns a chain and its definitions on a writing thread; producers on other threads send through handles.
+- `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and
+  `StateHandle` puts on change.
+- All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts.
+- The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle.
+- A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
+- Lives in: `ww_tape_mux` (`TapeMux`, `handle`, `queue`, `thread`), `ww_tape_fs::mux`.
+- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`.
+- Docs: [Writing from many threads](docs/writing_thread.md).
 
-  Read more: [Writing from many threads](docs/writing_thread.md). Tests `mux.rs`, `item_gap.rs`, `mux_multi.rs`.
+### ✅ MUX-2 typed-handles-encode
 
-- ✅ **MUX-2 Typed handles that encode on the producer's thread**
+- `EventsHandle` (`TapeMux::events`) takes the items of one events track, `GridHandle` (`TapeMux::grid`) samples on a
+  grid, each checked at the call.
+- Each encodes its chunks, hashes their payload and computes the leaves of the track's summaries on its own thread.
+- The writing thread joins the leaves into one summary tree per track and piece.
+- A resumed mux rebuilds the trees of the torn piece from its kept chunks.
+- The chain then ends with the bytes of a run without the crash.
+- Lives in: `ww_tape_mux::events`, `ww_tape_mux::grid`, `ww_tape_mux::summaries`.
+- Tested: `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `series_flags.rs`; bench `handles`.
+- Docs: [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread).
+- Open: a resumed chain's track starts come from the caller (`EventsOptions::first_item`), not yet from the mux.
 
-  `EventsHandle` takes the items of one events track and `SeriesHandle` samples on a grid, each checked at the call. Each encodes its chunks, hashes their payload and computes the leaves of the track's summaries on its own thread. The writing thread joins the leaves into one summary tree per track and piece. A resumed mux rebuilds the trees of the torn piece from its kept chunks. The chain then ends with the bytes of a run without the crash.
+### ✅ MUX-3 async-waits
 
-  Open: a resumed chain's track starts come from the caller (`first_item`), not yet from the mux.
+- Every call of the mux, its handles and the followers that waits has an `_async` twin.
+- Threads and tasks wait in the same line, in arrival order, and a blocking call parks its thread on the same future.
+- No crate depends on an async runtime: the writing thread, or a follower's own waiting thread, wakes the task.
+- A send dropped while it waits leaves the line, and a typed handle sends the chunks a dropped push completed on its
+  next call.
+- Lives in: `ww_tape_mux::wait`, `ww_tape_mux::queue`.
+- Tested: `mux_async.rs` on tokio's two schedulers and smol.
+- Docs: [Threads and tasks](docs/mux_queue.md#threads-and-tasks).
+- Open: a typed handle's drop still sends blocking, so async code ends a handle with `finish_async`.
 
-  Read more: [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread); `just bench-handles` measures them. Tests `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `series_flags.rs`.
+### ✅ MUX-4 own-chunks-receipts-items
 
-- ✅ **MUX-3 Async waits for the mux and the followers**
+- A sender from `TapeMux::summarized_chunks` takes each chunk a producer encoded with its summary leaves.
+- The writing thread joins them into the track's tree, ends it at its cuts and rebuilds it after a resume.
+- `ChunkSender::send_placed` gives a receipt naming the chunk's piece, offset, length and unit hash.
+- `TapeMux::put_item` puts a typed item again in each piece a cut starts: every piece, or those holding a track of its
+  owner.
+- Carrying never cuts, and the held items are capped.
+- Lives in: `ww_tape_mux::leaves`, `ww_tape_mux::placing`, `ww_tape_mux::items`.
+- Tested: `mux_leaves.rs`, `mux_placing.rs`, `mux_items.rs`.
+- Docs: [A producer's own chunks](docs/own_chunks.md).
 
-  Every call of the mux, its handles and the followers that waits has an `_async` twin. Threads and tasks wait in the same line, in arrival order, and a blocking call parks its thread on the same future. No crate depends on an async runtime: the writing thread, or a follower's own waiting thread, wakes the task. A send dropped while it waits leaves the line, and a typed handle sends the chunks a dropped push completed on its next call.
+### ✅ MUX-5 definitions-without-data
 
-  Open: a typed handle's drop still sends blocking, so async code ends a handle with `finish_async`.
-
-  Read more: [Threads and tasks](docs/mux_queue.md#threads-and-tasks). Tests `mux_async.rs` on tokio's two schedulers and smol.
-
-- ✅ **MUX-4 A producer's own chunks, receipts and carried items**
-
-  A sender from `TapeMux::summarized_chunks` takes each chunk a producer encoded with its summary leaves. The writing thread joins them into the track's tree, ends it at its cuts and rebuilds it after a resume. `ChunkSender::send_placed` gives a receipt naming the chunk's piece, offset, length and unit hash. `TapeMux::put_item` puts a typed item again in each piece a cut starts: every piece, or those holding a track of its owner. Carrying never cuts, and the held items are capped.
-
-  Read more: [A producer's own chunks](docs/own_chunks.md). Tests `mux_leaves.rs`, `mux_placing.rs`, `mux_items.rs`.
-
-- ✅ **MUX-5 Definitions of tracks without data**
-
-  `TapeMux::put_definitions` puts the definitions of tracks that may never get data, behind the units sent before: their clock chains, maps, bundles and their own. The mux puts them again in each piece a later cut starts, never cutting for them. A definition that lies near behind is not written again, and a track defined twice gets its copy. `TapeWriter::put_definitions` does the put in one piece.
-
-  Open: a resumed mux holds no such track until it is put again.
-
-  Read more: [Tracks without data](docs/own_chunks.md#tracks-without-data). Tests `mux_definitions.rs`.
+- `TapeMux::put_definitions` puts the definitions of tracks that may never get data, behind the units sent before:
+  their clock chains, maps, bundles and their own.
+- The mux puts them again in each piece a later cut starts, never cutting for them.
+- A definition that lies near behind is not written again, and a track defined twice gets its copy.
+- `TapeWriter::put_definitions` and `PieceChain::put_definitions` do the put in one piece or chain.
+- Lives in: `ww_tape_mux::define`, `ww_tape_mux::defined`.
+- Tested: `mux_definitions.rs`, `put_definitions.rs`.
+- Docs: [Tracks without data](docs/own_chunks.md#tracks-without-data).
+- Open: a resumed mux holds no such track until it is put again.
 
 ## Reader (`READ`)
 
