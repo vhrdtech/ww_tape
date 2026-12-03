@@ -209,6 +209,14 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
   Read more: [Puts and copies](docs/format.md#puts-and-copies), [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost). Tests `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
 
+- ✅ **TRACK-13 Saved types on a wire line**
+
+  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line `w1.0`, declared in `ww_tape/Cargo.toml`. A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
+
+  A change follows WireWeaver's evolution rules. `tests/evolution.rs` and `just api-check` check the source against the newest snapshot.
+
+  Read more: [Definitions on track 0](docs/format.md#definitions-on-track-0). Snapshots `ww_tape/api_snapshots/`.
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.

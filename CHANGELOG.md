@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `Describe` and the types it names declare wire line `w1.0`, so files saving them compare by line (TRACK-13).
+
 ## [0.19.0] - 2026-12-03
 
 ### Features
