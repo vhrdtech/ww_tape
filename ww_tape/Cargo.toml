@@ -9,6 +9,11 @@ license.workspace = true
 repository.workspace = true
 homepage.workspace = true
 
+# Wire version of the types saved in files (TypedItem, Dimension, TypeRef, ...), wire_weaver's `wL.R`. A change
+# follows wire_weaver's evolution rules and bumps it; tests/evolution.rs checks it against api_snapshots/
+[package.metadata.wire_weaver]
+wire = "w1.0"
+
 [features]
 default = ["std"]
 # the positional reader (TapeReader over a ByteSource) and the piece chain check, without std (WASM)

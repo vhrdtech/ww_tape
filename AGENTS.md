@@ -124,10 +124,10 @@ or the docs page they change.
   a patched path.
 - WireWeaver must follow some changes: an API it calls, a format change. Check such a change there before it lands,
   with a `[patch."https://github.com/vhrdtech/ww_tape"]` and its tap tests.
-- `ww_tape/api_snapshots/` is the crate's API snapshot, written by WireWeaver's CLI. `ww_tape/tests/evolution.rs`
-  checks the source against it (`wire_weaver_evolution`, a dev-dependency only).
-- After a change to `Describe`, a type it names or the crate docs, run `ww api save ww_tape` and commit the snapshot.
-  `just lint` runs `just api-check` (`ww api check ww_tape`) to catch a stale one.
+- `ww_tape/api_snapshots/` holds a snapshot per release, written by `ww api save ww_tape` after the version bump.
+  `tests/evolution.rs` and `just api-check` check the source against the newest (`wire_weaver_evolution`, dev only).
+- `Describe` and the types it names are saved data on wire `w1.0` (`[package.metadata.wire_weaver]`, TRACK-13). A
+  change follows wire_weaver's evolution rules: a compatible addition bumps the revision, a break starts a new line.
 - Dependencies live in the root `[workspace.dependencies]`. Crates inherit `authors`, `edition`, `rust-version`,
   `license`, `repository` and `[lints]`.
 - The workspace `[lints]` hold the panic-class lints. Tests, benches, the figures and the fuzz bodies allow those

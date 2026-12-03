@@ -706,6 +706,12 @@ Definitions sit in records blocks of their own, with no record of another track.
 
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
+`Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line
+`w1.0`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]`. A format that saves them, such
+as a viewer's project file, compares them by that line, whatever ww_tape's crate version. A change follows WireWeaver's
+[evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible addition bumps the revision to `w1.1`, and a
+break starts the line `w2.0`.
+
 ### 4.1 Track definitions {#track-definitions}
 
 A `TrackDef` holds:
