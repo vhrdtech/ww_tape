@@ -1,6 +1,7 @@
 # ww_tape features and roadmap
 
-This file is the one place where the status of ww_tape's features is kept. It lists what works, what is being built and what is planned.
+This file is the one place where the status of ww_tape's features is kept. It lists what works, what is being built
+and what is planned.
 
 ## How to use this file
 
@@ -14,200 +15,369 @@ This file is the one place where the status of ww_tape's features is kept. It li
   - 🧪 done and tested on the host, still to check on hardware
   - 🐛 known bug, not yet fixed (the item says how to hit it)
 - **Target** is the release an item is planned for. `v0.5` is WireWeaver's next release; no tag means not scheduled.
-- **IDs** carry their area's prefix (`FMT-1`, `WRITE-6`) and are stable: never renumber or reuse one. A new item takes the next free number of its area.
-- An item moved to another area takes a new id there. Its old id is never reused and gets a row under [Former ids](#former-ids), as do the `STD` and `TAPE` ids of the first entries.
+- **IDs** carry their area's prefix (`FMT-1`, `WRITE-6`) and are stable: never renumber or reuse one. A new item takes
+  the next free number of its area.
+- An item moved to another area takes a new id there. Its old id is never reused and gets a row under
+  [Former ids](#former-ids), as do the `STD` and `TAPE` ids of the first entries.
 - Use the ID in commit messages, CHANGELOG entries and code comments such as `// TODO(FMT-1): ...` in the source.
-- When talking to people, name an ID with a short slug from its title, such as `FMT-4 index-close-tail`, never bare.
-- IDs of other areas (`TR`, `API`, `INT`) belong to [WireWeaver](https://github.com/vhrdtech/wire_weaver). So do `ww_tap`, `ww_tape_bundle` and `tests/tape_identity`.
-- Each area starts with a line on what it covers. Done items come first, then open ones by target.
-- An item has a heading line that names the feature and two to five plain sentences on what works today. A last line says where to read more. An open part takes one sentence. History stays in git and the CHANGELOG.
-- When work finishes, update its item in the same change: mark it ✅ and add a pointer to a page, crate or test. Never delete a done item.
+- When talking to people, name an ID with the slug of its heading, such as `FMT-4 index-close-tail`, never bare.
+- IDs of other areas (`TR`, `API`, `INT`) belong to [WireWeaver](https://github.com/vhrdtech/wire_weaver). So do
+  `ww_tap`, `ww_tape_bundle` and `tests/tape_identity`.
+- Each area starts with a line on what it covers. Its items follow sorted by ID.
+- An item's heading holds its status, ID, slug and target. A short list follows:
+  - what works today, one fact per line;
+  - `Lives in:` the crates, modules and types;
+  - `Tested:` tests, golden files, fuzz targets and benches;
+  - `Docs:` the pages to read;
+  - `Open:` what is missing;
+  - `Refs:` items of other areas and projects.
+- History stays in git and the CHANGELOG.
+- When work finishes, update its item in the same change: mark it ✅ and add a pointer to a page, crate or test.
+  Never delete a done item.
 - An item that turns out obsolete moves to [Dropped and superseded](#dropped-and-superseded) with a one-line reason.
-- A new idea goes into its area with 💡 as its status. Small gaps in the code stay as `TODO` comments; only gaps that limit users or block a feature get an item.
+- A new idea goes into its area with 💡 as its status. Small gaps in the code stay as `TODO` comments; only gaps that
+  limit users or block a feature get an item.
 
 ## Format (`FMT`)
 
 The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_tape`.
 
-- ✅ **FMT-1 Tape blocks and records** · `v0.5`
+### ✅ FMT-1 tape-blocks-records · `v0.5`
 
-  A tape is a run of blocks, each with a 32-byte header, its records and a CRC-32C, never padded. A record holds a track, a time delta, a length and the item's bytes, stored raw or as lz4. A block of a later version or an unknown kind is checked and skipped by its length, not taken for damage. Nothing in a block names its producer: WireWeaver's link tap (TR-14) and eventfull (CORE-19) both write tapes.
+- A tape is a run of blocks: a 32-byte header, records and a CRC-32C, never padded.
+- A record holds a track, a time delta, a length and the item's bytes, stored raw or as lz4.
+- A block of a later version or an unknown kind is checked and skipped by its length, not taken for damage.
+- No block names its producer: WireWeaver's link tap and eventfull both write tapes.
+- Lives in: `ww_tape` (`Block`, `HEADER_LEN`), `ww_tape::stream`, `ww_tape::walk`.
+- Tested: golden files `v1.hex`, `v1-coded.hex`; tests cut and flip every byte; fuzz targets `tape-reader`,
+  `tape-reader-hostile`, `tape-records-hostile`.
+- Docs: [Blocks](docs/blocks.md#blocks).
+- Open: preallocating piece files.
+- Refs: TR-14 (WireWeaver's link tap), eventfull CORE-19.
 
-  Open: splitting a recording into files by size or time, and preallocating them.
+### ✅ FMT-3 chunk-blocks · `v0.5`
 
-  Read more: [Blocks](docs/blocks.md#blocks). Tests cut and flip every byte; fuzz target `tape-reader`.
+- A chunk block holds one stretch of one track's events or samples, read in place.
+- Its head places it in its track without an index and has a CRC of its own.
+- The payload has a CRC per 64 KiB segment (`SEGMENT_SHIFT`), so a flipped bit costs one segment.
+- In an aligned file every chunk payload starts on a 4 KiB boundary, and small blocks fill the gaps.
+- Lives in: `ww_tape::chunk` (`Chunk`, `ChunkHead`).
+- Tested: golden file `v1-chunks.hex`; `chunk::tests`, `pieces.rs`; fuzz targets `tape-chunk`, `tape-chunk-hostile`.
+- Docs: [Chunks from columns](docs/columns.md).
 
-- ✅ **FMT-3 Chunk blocks** · `v0.5`
+### ✅ FMT-4 index-close-tail · `v0.5`
 
-  A chunk block holds one stretch of one track's events or samples, read in place. Its head places it in the track without an index. The head has a CRC of its own, and the payload has one for every 64 KiB, so a flipped bit costs one segment. In an aligned file every chunk payload starts on a 4 KiB boundary, and small blocks fill the gaps.
+- A checkpoint index every 4 MiB (`DEFAULT_CHECKPOINT_BYTES`) lists the blocks since the one before, so a crash costs
+  at most the open chunk.
+- A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
+- The close holds a BLAKE3 hash of the piece's content.
+- Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
+- Lives in: `ww_tape::index`, `ww_tape::piece` (`Close`, `Tail`).
+- Tested: golden file `v1-index.hex`; `index::tests`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [Index, close and tail](docs/format.md#index-close-and-tail).
 
-  Read more: [Chunks from columns](docs/columns.md). Golden file `v1-chunks.hex`; fuzz target `tape-chunk`.
+### ✅ FMT-6 series-tracks · `v0.5`
 
-- ✅ **FMT-4 Index, close and tail** · `v0.5`
+- A track holds either events or a series.
+- A series track states the type of one value, its period and the scale of the stored numbers.
+- The period is an exact ratio of ticks per sample.
+- A batch of fixed-point values becomes chunk columns without a float.
+- A series track has no records: each chunk carries its own grid and scale (FMT-10).
+- Lives in: `ww_tape::series`.
+- Tested: golden file `v1-series.hex`; `series.rs`; fuzz targets `tape-series`, `tape-series-hostile`.
+- Docs: [Series](docs/series.md).
 
-  A checkpoint index every 4 MiB lists the blocks since the one before, so a crash costs at most the open chunk. A closed piece ends with a final index sorted by track, a close block and a fixed tail. A reader finds the tail from the end of the file. The close holds a BLAKE3 hash of the piece's content. Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
+### ✅ FMT-7 raw-media-sessions-gaps · `v0.5`
 
-  Read more: [Index, close and tail](docs/format.md#index-close-and-tail). Golden file `v1-index.hex`; fuzz target `tape-index`.
+- Every block carries a session tag, and seq numbers count per session, so stale blocks of an earlier session end
+  the data.
+- Blank bytes are 0x00 or 0xFF (`is_blank`).
+- A blank or damaged stretch followed by the session's next block is a gap, not the end.
+- A block seen twice with the same bytes is dropped; with other bytes the later one wins and is reported.
+- Lives in: `ww_tape::session`, `ww_tape::walk`, `Medium::Raw`.
+- Tested: `media.rs`; fuzz target `tape-reader-hostile`.
+- Docs: [Where the data ends on a raw card](docs/raw_media.md).
 
-- ✅ **FMT-6 Series tracks** · `v0.5`
+### ✅ FMT-8 pieces-padded-4kib · `v0.5`
 
-  A track holds either events or a series. A series track states the type of one value, its period and the scale of the stored numbers. The period is an exact ratio of ticks per sample. A batch of fixed-point values becomes chunk columns without a float. A series track has no records: each chunk carries its own grid and scale (FMT-10).
+- A closed piece is a multiple of 4 KiB long: the writer pads the close block, which states its padding.
+- Pieces so clone back to back into one file on btrfs and XFS, with nothing between them.
+- Blocks inside a piece stay unaligned.
+- Lives in: `ww_tape::piece` (`Close`).
+- Tested: `piece::tests::close_padding_ends_the_piece_on_4_kib`, `pieces.rs` (`closed_pieces_clone_back_to_back`).
+- Docs: [The 4 KiB end and cloning](docs/pieces.md#the-4-kib-end-and-cloning).
 
-  Read more: [Series](docs/series.md). Golden file `v1-series.hex`; fuzz target `tape-series`.
+### ✅ FMT-10 chunk-own-grid-scale
 
-- ✅ **FMT-7 Sessions, gaps and duplicates on raw media** · `v0.5`
+- A series chunk's head carries its grid and scale, so the chunk times and scales its samples alone.
+- A track's timeline is built from chunk heads in any order: it checks each chunk against its neighbours and names
+  the gaps.
+- `TapeReader::series_timeline` builds it from the index, reading a head only where a grid starts (FMT-16).
+- Lives in: `ww_tape::series`, `ww_tape::reader`.
+- Tested: `series.rs`; fuzz targets `tape-series`, `tape-series-hostile`.
+- Docs: [Grids](docs/series.md#grids-where-samples-are-in-time).
 
-  Every block carries a session tag, and seq numbers count per session, so stale blocks of an earlier session end the data. Blank bytes are 0x00 or 0xFF. A blank or damaged stretch followed by the session's next block is a gap, not the end. A block seen twice with the same bytes is dropped; with other bytes the later one wins and is reported.
+### ✅ FMT-11 track-relations
 
-  Read more: [Where the data ends on a raw card](docs/raw_media.md).
+- A track's items relate to another track's items by a named relation, such as a source, a parent or a context.
+- The writer gives the meaning; ww_tape stores the values as a chunk column.
+- A relation that never decreases is searched by lower bound, and the writer keeps it in order across cuts and
+  resumes.
+- A caller may accept a break in that order: the tape marks it (`FLAG_RELATION_BREAK`), and readers refuse a decrease
+  that is not marked.
+- Lives in: `ww_tape::writer::relations`, `RelationSet`, `RelationIndex`.
+- Tested: `relations.rs`; fuzz targets `tape-times`, `tape-index`; bench `relations`.
+- Docs: [Relation columns](docs/format.md#relation-columns).
+- Open: postings and dictionary blocks (`RelationIndex::Postings`, `Dictionary`, block kinds 11 and 12 reserved), and
+  values stored only in the index (`RelationIndex::IndexOnly`).
 
-- ✅ **FMT-8 Closed pieces padded to 4 KiB** · `v0.5`
+### ✅ FMT-13 series-sample-flags
 
-  A closed piece is a multiple of 4 KiB long. Pieces so clone back to back into one file on btrfs and XFS, with nothing between them. The writer pads the close block, which states its padding. Blocks inside a piece stay unaligned.
+- A series chunk keeps its samples' flag words as runs of samples sharing a word, in a `Flags` column of codec
+  `FLAG_RUNS`.
+- Only a chunk with a flagged sample has the column, so an unflagged series keeps its bytes.
+- A chunk holds at most `FLAG_RUNS_MAX` (4096) runs; the writer completes it before one more.
+- Readers take the runs per chunk (`Chunk::flag_runs`, `SeriesSamples::flag_runs`), and summaries derive their flags
+  from them.
+- Lives in: `ww_tape_codecs::flag_runs`, `ww_tape::chunk`.
+- Tested: golden file `v1-series.hex`; `series_flags.rs`, `mux_resume.rs`; fuzz targets `tape-flags`,
+  `tape-flags-hostile`.
+- Docs: [Sample flags](docs/format.md#sample-flags).
 
-  Read more: [The 4 KiB end and cloning](docs/pieces.md#the-4-kib-end-and-cloning).
+### ✅ FMT-14 integrity-levels-seal
 
-- ✅ **FMT-10 Series chunks carry their own grid and scale**
+- A piece names its level in its head: `Full` computes every CRC and hash, `CrcOnly` no hashes, `None` no payload
+  CRCs either.
+- Below `Full` the hashes hold zero and each index entry is marked unhashed.
+- At `None` each chunk is marked `FLAG_PAYLOAD_UNCHECKED` and reads as `Checked::Unprotected`.
+- Chunk head CRCs and every structure block stay checked, so framing, resume and salvage work at every level.
+- Verify checks the structure, the chain check links by id (`ChainLink::Unproven`), and `range_hash` hashes the
+  chunks' bytes.
+- A seal raises a closed piece to `Full`, byte for byte what a `Full` writer writes from the same calls.
+- Seals: `TapeWriter::seal_on`, `MemPieces::seal` (a sealed copy swapped in), `ww_tape_fs::writer::seal` (in place,
+  each piece head written last).
+- Lives in: `ww_tape::writer::seal`, `Integrity`.
+- Tested: golden files `v1-level-full.hex`, `v1-level-crc-only.hex`, `v1-level-none.hex`; `integrity.rs`; fuzz
+  targets `tape-seal`, `tape-resume` at every level; bench `levels`.
+- Docs: [Fewer checks, sealed later](docs/integrity.md).
 
-  A series chunk's head carries its grid and scale, so the chunk times and scales its samples alone. A track's timeline is built from chunk heads in any order: it checks each chunk against its neighbours and names the gaps. `TapeReader::series_timeline` builds it from the index, reading a head only where a grid starts (FMT-16).
+### ✅ FMT-15 grid-fixed-axes
 
-  Read more: [Grids](docs/series.md#grids-where-samples-are-in-time). Fuzz targets `tape-series` and `tape-series-hostile`.
+- A `GridDef` takes up to 31 fixed axes beside time (`GRID_FIXED_AXES_MAX`), each cut into tiles, with regular or
+  listed coordinates and a downsample flag.
+- A series is the grid of no fixed axes and writes the bytes it wrote before.
+- A chunk holds one tile, and its head carries the tile's coordinates.
+- Its index entry packs them into a tile number: bit fields of ⌈log2(tiles)⌉ bits per axis in a u128.
+- `TapeReader::grid_tiles` finds the chunks of a time range and a box of cells from the index alone.
+- Index entries are 128 bytes (`ENTRY_LEN`) with bytes 120..128 reserved; readers read the first 120
+  (`ENTRY_READ_LEN`), so pieces of 120-byte entries still read.
+- `GridHandle` (`TapeMux::grid`, `grid_box`) splits a time step into the open chunk of each tile, and completes the
+  tiles' chunks together by steps, bytes or latency.
+- Edge tiles hold the cells left over, and a tile no box holds is never written.
+- A step that fits no chunk is refused, never split.
+- Each tile has a time pyramid of its own: summary blocks of kind 17 (`BlockKind::TileSummary`) with the tile's
+  coordinates, indexed by tile number.
+- `TapeReader::grid_summaries` finds a level's blocks of the tiles in a box; `region_timeline` merges them, weighting
+  each tile by cells times steps.
+- Space overviews: level k halves every downsampled axis k times, each cell holding the min, max and mean per channel.
+- One overview chunk per level follows each tile chunk; `TileLayout::level_for` picks the level for a pixel size.
+- A resumed mux rebuilds the tile trees as it does the series trees.
+- Lives in: `ww_tape::grid` (`TileLayout`), `ww_tape::series` (`GridDef`), `ww_tape::reader::grid`,
+  `ww_tape_mux::grid`, `ww_tape_summary::region`, `ww_tape_summary::overview`.
+- Tested: golden files `v1-index.hex`, `v1-grid-{1,2,5,31}.hex`, `v1-grid-summary.hex`, `v1-overview.hex`; tests
+  `grids.rs`, `mux_grids.rs`, `mux_grid_summaries.rs`, `mux_grid_overviews.rs`, `reserved.rs`, `grid::tests`,
+  `index::tests`, `tile_tests`; fuzz targets `tape-grid`, `tape-grid-hostile`, `tape-index`, `tape-summary`,
+  `tape-summary-hostile`.
+- Docs: [Fields and images over time](docs/grids.md), [Fixed axes and tiles](docs/format.md#fixed-axes-and-tiles),
+  [Summaries of tiles](docs/format.md#summaries-of-tiles), [Space overviews](docs/format.md#space-overviews),
+  [Index entries](docs/format.md#index-entries).
+- Refs: BOOK-5 (the book chapter).
 
-- ✅ **FMT-11 Track relations**
+### ✅ FMT-16 grid-start-marks
 
-  A track's items can relate to another track's items by a named relation, such as a source, a parent or a context. The writer gives the meaning; ww_tape stores the values as a chunk column. A relation that never decreases is searched by lower bound, and the writer keeps it in order across cuts and resumes. A caller may accept a break in that order: the tape marks it, and readers refuse a decrease that is not marked.
+- A series chunk of level 0 is a grid start where its grid or scale changes or it comes out of sample order.
+- It carries `FLAG_GRID_START` in its header and bit 3 in its index entry, the bits an events chunk's relation break
+  takes.
+- `TapeReader::series_timeline` builds a track's timeline from the entries, and `verify` checks the marks.
+- The timeline reads a head only at a mark, a piece's start, lost samples, a chunk out of file order or ticks that
+  don't fit.
+- The writer marks its own chunks, refuses a caller's chunk marked otherwise than due (`mark_grid_start`) and
+  restamps a relayed one.
+- Resumes and cuts keep the grids.
+- Lives in: `ww_tape::series`, `ww_tape::reader`, `ww_tape::index`.
+- Tested: `grid_starts.rs`; fuzz target `tape-series-hostile`.
+- Docs: [Grid starts](docs/format.md#grid-starts).
 
-  Open: postings and dictionary blocks, and values stored only in the index.
+### ✅ FMT-17 header-flags-only-mark
 
-  Read more: [Relation columns](docs/format.md#relation-columns). Tests `relations.rs`; fuzz targets `tape-times` and `tape-index`.
-
-- ✅ **FMT-13 Sample flags in series chunks**
-
-  A series chunk keeps its samples' flag words as runs of consecutive samples sharing a word, in a `Flags` column of codec `FLAG_RUNS`. Only a chunk with a flagged sample has the column, so an unflagged series keeps its bytes. A chunk holds at most `FLAG_RUNS_MAX` (4096) runs; the writer completes it before one more. Readers take the runs per chunk (`Chunk::flag_runs`, `SeriesSamples::flag_runs`), and summaries derive their flags from them.
-
-  Read more: [Sample flags](docs/format.md#sample-flags). Golden file `v1-series.hex`; tests `series_flags.rs`, `mux_resume.rs`; fuzz targets `tape-flags`, `tape-flags-hostile`.
-
-- ✅ **FMT-14 Integrity levels and a seal**
-
-  A piece names its level in its head: `Full` computes every CRC and hash, `CrcOnly` no hashes, `None` no payload CRCs either. Below `Full` the hashes hold zero and each index entry is marked unhashed; at `None` each chunk is marked `FLAG_PAYLOAD_UNCHECKED` and reads as `Checked::Unprotected`. Chunk head CRCs and every structure block stay checked, so framing, resume and salvage work at every level. Verify checks the structure, the chain check links by id (`ChainLink::Unproven`), and `range_hash` hashes the chunks' bytes.
-
-  A seal raises a closed piece to `Full`, byte for byte what a `Full` writer writes from the same calls. It comes as `TapeWriter::seal_on`, `MemPieces::seal` (a sealed copy swapped in), `ww_tape_fs::writer::seal` (in place, each piece head written last). Tests: golden pieces per level, the fuzz target `tape-seal`, `tape-resume` at every level, and the bench `levels`.
-
-  Read more: [Fewer checks, sealed later](docs/integrity.md).
-
-- ✅ **FMT-16 Index entries mark where a series grid starts**
-
-  A series chunk of level 0 is a grid start where its grid or scale changes or it comes out of sample order. It carries `FLAG_GRID_START` in its header and bit 3 in its index entry, the bits an events chunk's relation break takes. `TapeReader::series_timeline` builds a track's timeline from the entries, and `verify` checks the marks. The timeline reads a head only at a mark, a piece's start, lost samples, a chunk out of file order or ticks that don't fit. The writer marks its own chunks, refuses a caller's marked otherwise than due and restamps a relayed one; resumes and cuts keep the grids.
-
-  Read more: [Grid starts](docs/format.md#grid-starts). Tests `grid_starts.rs`; fuzz target `tape-series-hostile`.
-
-- ✅ **FMT-17 Header flags only mark**
-
-  A flag only marks: a reader that doesn't know it reads every byte of the block right. A body read another way is a block kind of its own, which such a reader skips as good. Coded records are kind 15, keyed puts kind 16 and tile summaries kind 17; header bits 0, 5 and 6 are retired. Header bits 1 and 3 belong to the block contract: a bit-1 block holds state outside the seq order, whatever its kind. A reader skips an unknown kind with bit 3 unchecked, and never resumes at one after damage.
-
-  Read more: [Header flags](docs/format.md#header-flags). Tests `keyed.rs`, `grid_summaries.rs`, `reserved.rs`; fuzz targets `tape-keyed-hostile`, `tape-summary-hostile`, `tape-records-hostile`.
-
-- 🚧 **FMT-15 Grids: series tracks with fixed axes**
-
-  A `GridDef` takes up to 31 fixed axes beside time, each cut into tiles, with regular or listed coordinates and a downsample flag. A series is the grid of none and keeps its bytes. A chunk holds one tile, and its head carries the tile's coordinates. Its index entry packs them into a tile number: bit fields of ⌈log2(tiles)⌉ bits per axis in a u128. `TapeReader::grid_tiles` finds the chunks of a time range and a box of cells from the index alone.
-
-  Index entries are 128 bytes: the fields before keep their offsets and bytes 120..128 are reserved for every kind. Each index block declares its entry length, and readers read the first 120 bytes of each entry, so pieces of 120-byte entries still read.
-
-  A `GridHandle` (`TapeMux::grid`, `grid_box`) takes a time step of the grid or of a box of its tiles. It splits the step into the open chunk of each tile. The tiles' chunks are completed together, by steps, bytes or latency.
-
-  Edge tiles hold the cells left over, and a tile no box holds is never written. A tile's time step that fits no chunk or block is refused, never split. A series is the grid of no fixed axes and writes the bytes it wrote before.
-
-  Each tile has a time pyramid of its own. An item is a time step, and a node holds the statistics of the tile's cells over its time run, per channel. A tile's summary block carries header flag `FLAG_TILE` and the tile's coordinates after the scale. Its index entry carries the tile number. Series summary blocks keep their bytes.
-
-  `TapeReader::grid_summaries` finds a level's blocks of the tiles in a box. `region_timeline` merges their nodes into the box's timeline, weighting each tile by cells times steps. A tile partly in the box counts whole. A resumed mux rebuilds the tile trees as it does the series trees.
-
-  Space overviews serve a zoomed-out view. Level k halves every downsampled axis k times and keeps the other axes and time. Each cell holds the min, max and mean per channel. One overview chunk per level follows each tile chunk, so levels stop where a tile extent stops halving evenly. `grid_tiles` takes the level from its box's layout, and `TileLayout::level_for` picks the level for a pixel size.
-
-  Open: a book chapter.
-
-  Read more: [Fixed axes and tiles](docs/format.md#fixed-axes-and-tiles), [Summaries of tiles](docs/format.md#summaries-of-tiles), [Space overviews](docs/format.md#space-overviews), [Index entries](docs/format.md#index-entries), [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread). Golden files `v1-index.hex`, `v1-grid-{1,2,5,31}.hex`, `v1-grid-summary.hex`, `v1-overview.hex`; tests `grids.rs`, `mux_grids.rs`, `mux_grid_summaries.rs`, `mux_grid_overviews.rs`, `reserved.rs`, `grid::tests`, `index::tests`, `tile_tests`; fuzz targets `tape-grid`, `tape-grid-hostile`, `tape-index`, `tape-summary`, `tape-summary-hostile`.
+- A flag only marks: a reader that doesn't know it reads every byte of the block right.
+- A body read another way is a block kind of its own, which such a reader skips as good.
+- Coded records are kind 15 (`BlockKind::CodedRecords`), keyed puts kind 16 (`KeyedPuts`), tile summaries kind 17
+  (`TileSummary`); header bits 0, 5 and 6 are retired.
+- Header bits 1 and 3 belong to the block contract: a bit-1 block (`FLAG_REPEAT`) holds state outside the seq order,
+  whatever its kind.
+- A reader skips an unknown kind with bit 3 as `Checked::Unchecked`, and never resumes at one after damage.
+- Lives in: `ww_tape` (`BlockKind`, the `FLAG_` constants).
+- Tested: `keyed.rs`, `grid_summaries.rs`, `reserved.rs`; fuzz targets `tape-keyed-hostile`, `tape-summary-hostile`,
+  `tape-records-hostile`.
+- Docs: [Header flags](docs/format.md#header-flags).
 
 ## Tracks, clocks and definitions (`TRACK`)
 
-Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate `ww_tape`.
+Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate
+`ww_tape`.
 
-- ✅ **TRACK-1 Clocks, clock maps and typed items** · `v0.5`
+### ✅ TRACK-1 clocks-typed-items · `v0.5`
 
-  A record's time is a signed 64-bit tick count of its track's clock. Times are deltas per clock, so a block reads alone and holds no wall time. A clock has a stable key and an exact rate and resolution. A clock map turns one clock's ticks into another's with a named rounding. A track names its clock, its dimensions and its item type, and a typed item carries any WireWeaver value by that type.
+- A record's time is a signed 64-bit tick count of its track's clock.
+- Times are deltas per clock, so a block reads alone and holds no wall time.
+- A clock has a stable key and an exact rate and resolution.
+- A clock map turns one clock's ticks into another's with a named rounding.
+- A track names its clock, its dimensions and its item type; a typed item carries any WireWeaver value by that type.
+- Lives in: `ww_tape::clock`, `ww_tape::describe` (`ClockMap`, `TrackDef`).
+- Tested: `clock.rs`, `definitions.rs`.
+- Docs: [Clocks and ticks](docs/clocks.md#clocks-and-ticks).
 
-  Read more: [Clocks and ticks](docs/clocks.md#clocks-and-ticks).
+### ✅ TRACK-2 track-identity-name-path · `v0.5`
 
-- ✅ **TRACK-2 Track identity by name path** · `v0.5`
+- A track's key hashes the names of its resource, its array indices and the keys of keyed arrays.
+- Two runs that number things differently so get the same ids.
+- A resource renamed with `#[moved_from]` keeps its key; one moved to another trait gets a new key.
+- Lives in: `ww_tape::numbers` (`TrackKey`, `TrackId`); WireWeaver's crate `ww_tape_bundle` computes the names from an
+  API bundle.
+- Tested: WireWeaver's `tests/tape_identity`.
+- Docs: [Track identity](docs/format.md#track-identity).
+- Refs: API-67, INT-17.
 
-  A track's key hashes the names of its resource, its array indices and the keys of keyed arrays. Two runs that number things differently so get the same ids (API-67). A resource renamed with `#[moved_from]` keeps its key (INT-17); one moved to another trait gets a new key. WireWeaver's crate `ww_tape_bundle` computes the names from an API bundle.
+### ✅ TRACK-3 definitions-track-0 · `v0.5`
 
-  Read more: [Track identity](docs/format.md#track-identity). Tests in WireWeaver's `tests/tape_identity`.
+- Definitions are plain records on track 0: the producer, the layout, bundles, clocks, maps, tracks and typed items.
+- Each has a slot, and the newest record per slot counts.
+- The application holds its definitions (`Definitions`) and passes them with each write; data of a track it does not
+  hold is refused.
+- A state item is put again only where the same item does not lie close behind.
+- The index lists state records, so a reader looks state up anywhere, damage included.
+- Lives in: `ww_tape::describe`, `ww_tape::open` (`Definitions`), `ww_tape::state`, `ww_tape::reader::state`.
+- Tested: `definitions.rs`, `puts.rs`; fuzz target `tape-state-hostile`; bench `tracks`.
+- Docs: [Definitions](docs/definitions.md#what-a-definition-says),
+  [State tracks](docs/tape.md#state-tracks-and-near-use).
 
-- ✅ **TRACK-3 Definitions on track 0, state near its use** · `v0.5`
+### ✅ TRACK-4 what-items-are
 
-  Definitions are plain records on track 0: the producer, the layout, bundles, clocks, maps, tracks and typed items. Each has a slot, and the newest record per slot counts. The application holds its definitions and passes them with each write; data of a track it does not hold is refused. A state item is put again only where the same item does not lie close behind. The index lists state records, so a reader looks state up anywhere, damage included.
+- A track's definition says what its items are (`Items`): a WireWeaver stream's values, a ShrinkWrap type, plain
+  bytes, numbers or a foreign format.
+- A foreign format has a name, a media type and a version, and may carry its schema in the tape.
+- Numbers are of an element the definition describes, of any width and byte order; series samples are numbers too.
+- `Items` is evolvable: a variant from a newer ww_tape reads as unknown, and the rest of the definition stays intact.
+- Lives in: `ww_tape::describe` (`Items`).
+- Tested: `raw.rs`, `iq8.rs`, `series.rs`; fuzz targets `tape-series`, `tape-samples`, `tape-samples-hostile`.
+- Docs: [What a track's items are](docs/items.md#what-a-tracks-items-are),
+  [Items of a track](docs/format.md#items-of-a-track).
 
-  Read more: [Definitions](docs/definitions.md#what-a-definition-says), [State tracks](docs/tape.md#state-tracks-and-near-use); `just bench-tracks` measures the cost. Fuzz target `tape-state-hostile`.
+### ✅ TRACK-5 definitions-carried-new-piece
 
-- ✅ **TRACK-4 What a track's items are**
+- A cut puts the definition of every track the new piece's head carries right after the head, with its clocks, maps
+  and bundles.
+- Dropping older pieces so keeps a quiet track's kind, clock and label.
+- The carried definitions come in blocks of at most 4 KiB (`CARRIED_BLOCK_LEN`), so damage costs only those tracks.
+- Past the index policy's room the tracks with the oldest data are left out: the head marks them, and a reader names
+  them (`DefinitionsAt::not_carried`).
+- A state track's newest item is carried beside its definition.
+- Lives in: `ww_tape::writer::carried`.
+- Tested: golden files `v1-not-carried.hex`, `v1-carried-state.hex`; `quiet.rs`; bench `carried`.
+- Docs: [The definitions a new piece carries](docs/carried_definitions.md),
+  [What they cost](docs/carried_definitions.md#what-they-cost).
 
-  A track's definition says what its items are (`Items`): a WireWeaver stream's values, a ShrinkWrap type, plain bytes, numbers or a foreign format. A foreign format has a name, a media type and a version, and may carry its schema in the tape. Numbers are of an element the definition describes, of any width and byte order; series samples are numbers too. `Items` is evolvable: a variant from a newer ww_tape reads as unknown, and the rest of the definition stays intact.
+### ✅ TRACK-6 layout-producer-copies
 
-  Read more: [What a track's items are](docs/items.md#what-a-tracks-items-are), [Items of a track](docs/format.md#items-of-a-track). Tests `raw.rs`, `iq8.rs`, `series.rs`; fuzz targets `tape-series`, `tape-samples`, `tape-samples-hostile`.
+- Every call that puts a definition or a state item also keeps track 0's copies of the layout and the producer.
+- The first copy comes 4 KiB on (TRACK-12), later ones 1 MiB apart (`COPY_SPACING`).
+- Losing a piece's first blocks so loses neither, and a scan past the newest checkpoint takes its gap rules from the
+  copy.
+- A raw-media walk that starts before the first copy gets them from `OpenOptions::layout`.
+- Lives in: `ww_tape::writer::near`.
+- Tested: `head_copies.rs`.
+- Docs: [When bytes go bad](docs/damaged_pieces.md#the-first-4-kib-lost).
 
-- ✅ **TRACK-5 Definitions carried into each new piece**
+### 🚧 TRACK-7 numbers-from-definitions
 
-  A cut puts the definition of every track the new piece's head carries right after the head, with its clocks, maps and bundles. Dropping older pieces so keeps a quiet track's kind, clock and label. The carried definitions come in blocks of at most 4 KiB with their own tracks' clocks and maps, so damage costs only those tracks. Past the index policy's room the tracks with the oldest data are left out: the head marks them and a reader names them (`DefinitionsAt::not_carried`). A state track's newest item is carried beside its definition.
+- An application defines a track or a clock without a number (`TrackSpec`, `ClockSpec`), and `Definitions` gives it
+  the lowest number not taken.
+- The same track identity (key, dimensions, owner) or clock key gets its number back, also after a close.
+- A number never goes to another track or clock.
+- A resume reads the numbers back (`Resumed::numbers`, `Definitions::with_numbers`); a chain's resume reads every
+  piece present and counts unread definitions (`Resumed::numbers_unread`).
+- A track or clock defined only in a removed piece loses its number.
+- A reader finds a track's number by its id (`DefinitionsAt::track_number`).
+- Lives in: `ww_tape::open` (`Definitions`, `Numbers`), `ww_tape::writer::resume`.
+- Tested: `chain_numbers.rs`.
+- Docs: [Number, key and id](docs/tracks.md#number-key-and-id),
+  [The definitions an application holds](docs/definitions.md#the-definitions-an-application-holds).
+- Open: `TapeWriter::resume_on` alone, outside a chain, reads a closed piece's numbers only from its head's puts and
+  after its last close.
 
-  Read more: [The definitions a new piece carries](docs/carried_definitions.md), [What they cost](docs/carried_definitions.md#what-they-cost) (`just bench-carried`). Tests `quiet.rs`.
+### ✅ TRACK-8 keyed-state-tracks
 
-- ✅ **TRACK-6 Layout and producer copied through the piece**
+- A keyed state track (`TrackRepeat::Keyed`) holds one slot per key of at most 1024 bytes (`STATE_KEY_LEN_MAX`), the
+  newest record per key in force.
+- `put_key` and `delete_key` put a key's value or end it, on the writer, a chain and the mux's `StateHandle`.
+- The index lists each record by its key's first 8 bytes, length and 64-bit hash.
+- `key_entries` and `key_slots` find a key's records and a prefix's live keys from the index alone.
+- `key_at`, `key_history` and `keys_at` read the records; the full key decides a hash collision.
+- A cut carries every live key into the new piece and never leaves a keyed track out.
+- It marks the head row (`TrackStart::keys_carried`) when the writer knew every key, so a piece read alone holds the
+  keys in force at its start.
+- A reader names a piece without them (`KeysAt::not_carried`).
+- Refused: a put that would make the carry too large (`InputError::CarryFull`), a key with another live key's id
+  (`DescribeError::KeyCollision`).
+- Lives in: `ww_tape::writer::keyed`, `ww_tape::state`, `ww_tape::reader::state`.
+- Tested: golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; `keyed.rs`, `keyed_carry.rs`, `keyed_carry_torn.rs`,
+  `keyed_groups.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
+- Docs: [Keyed state tracks](docs/format.md#keyed-state-tracks), [State entries](docs/format.md#state-entries).
 
-  Every call that puts a definition or a state item also keeps track 0's copies of the layout and the producer. The first copy comes 4 KiB on (TRACK-12), later ones 1 MiB apart. Losing a piece's first blocks so loses neither, and a scan past the newest checkpoint takes its gap rules from the copy. A raw-media walk that starts before the first copy gets them from `OpenOptions::layout`.
+### ✅ TRACK-9 definitions-written-twice
 
-  Read more: [When bytes go bad](docs/damaged_pieces.md#the-first-4-kib-lost). Tests `head_copies.rs`.
+- A track whose definition says `defined_twice` has every definition it needs written twice: its clock chain, its
+  bundles and its own.
+- The first record goes into a block marked `FLAG_TWICE` inside its run.
+- Its copy follows right after the block that ends the run and belongs with no other block.
+- In a piece under 1 MiB each definition so reads after any one damaged block.
+- A resume writes the copies a crash cut off, so the bytes equal those written without the crash.
+- Lives in: `ww_tape::writer::twice`.
+- Tested: `definitions_twice.rs`.
+- Docs: [Definitions written twice at once](docs/format.md#definitions-written-twice-at-once).
 
-- 🚧 **TRACK-7 Track and clock numbers given by the definitions**
+### ✅ TRACK-10 bytes-tracks
 
-  An application defines a track or a clock without a number (`TrackSpec`, `ClockSpec`), and `Definitions` gives it the lowest number not taken. The same track identity (key, dimensions, owner) or clock key gets its number back, also after a close. A number never goes to another track or clock. A resume reads the numbers back (`Resumed::numbers`, `Definitions::with_numbers`), a chain's from every piece present, counting unread ones (`Resumed::numbers_unread`). A track or clock defined only in a removed piece loses its number, and a reader finds a track's number by its id (`DefinitionsAt::track_number`).
+- A track of `TrackKind::Bytes` holds values of any length, each written streamed as parts and read whole with its
+  BLAKE3 hash checked.
+- A part is an events chunk of one item, its bytes first.
+- A flags word marks a value's first part and its seal; the seal holds the length and hash.
+- `BytesWriter` cuts a value into parts for a writer or a chain; the mux's `BytesHandle` (`TapeMux::bytes`) sends them
+  through its queue.
+- Either holds one part's bytes at a time.
+- `read_value` finds the parts by number in each piece's index, never by byte offset, across cuts and piece files.
+- A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out.
+- A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
+- Lives in: `ww_tape::bytes_track`, `ww_tape_mux::bytes`.
+- Tested: golden file `v1-bytes.hex`; `bytes.rs`, `ww_tape_fs/tests/heap/bytes.rs` (2 GiB in 32 MiB); fuzz targets
+  `tape-bytes`, `tape-bytes-hostile`.
+- Docs: [Bytes tracks](docs/format.md#bytes-tracks).
 
-  Open: `TapeWriter::resume_on` alone, outside a chain, reads a closed piece's numbers only from its head's puts and after its last close.
+### ✅ TRACK-12 first-copies-4kib
 
-  Read more: [Number, key and id](docs/tracks.md#number-key-and-id), [The definitions an application holds](docs/definitions.md#the-definitions-an-application-holds), `ww_tape_tests/tests/it/chain_numbers.rs`.
-
-- ✅ **TRACK-8 Keyed state tracks**
-
-  A keyed state track (`TrackRepeat::Keyed`) holds many slots, one per key of at most 1024 bytes, the newest record per key in force. `put_key` and `delete_key` put a key's value or end it, on the writer, a chain and the mux's `StateHandle`, near its use per key. The index lists each record by its key's first 8 bytes, length and 64-bit hash. A key's records and a prefix's live keys so are found without reading blocks (`key_entries`, `key_slots`). `key_at`, `key_history` and `keys_at` read the records, and the full key decides a hash collision.
-
-  A cut carries every live key into the new piece and never leaves a keyed track out. It marks the head row (`TrackStart::keys_carried`) when the writer knew every key. A piece read alone then holds the keys in force at its start, also after a chain cut by itself or resumed after a crash.
-
-  A reader names a piece without them (`KeysAt::not_carried`). A put that would make the carry too large is refused naming the limit (`InputError::CarryFull`). So is a key with another live key's id (`DescribeError::KeyCollision`).
-
-  Read more: [Keyed state tracks](docs/format.md#keyed-state-tracks), [State entries](docs/format.md#state-entries). Golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; tests `keyed.rs`, `keyed_carry.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
-
-- ✅ **TRACK-9 Definitions written twice at once**
-
-  A track whose definition says `defined_twice` has every definition it needs written twice: its clock chain, its bundles and its own. The first record goes into a block marked `FLAG_TWICE` inside its run. Its copy follows right after the block that ends the run and belongs with no other block. In a piece under 1 MiB each definition so reads after any one damaged block. A resume writes the copies a crash cut off, so the bytes equal those written without the crash.
-
-  Read more: [Definitions written twice at once](docs/format.md#definitions-written-twice-at-once). Tests `definitions_twice.rs`.
-
-- ✅ **TRACK-10 Bytes tracks: values written as parts, read whole**
-
-  A track of `TrackKind::Bytes` holds values of any length. Each is written streamed as parts and read whole with its BLAKE3 hash checked. A part is an events chunk of one item, its bytes first. A flags word marks a value's first part and its seal; the seal holds the length and hash.
-
-  `BytesWriter` cuts a value into parts for a writer or a chain; the mux's `BytesHandle` sends them through its queue. Either holds one part's bytes at a time. `read_value` finds the parts by number in each piece's index, never by byte offset, across cuts and piece files.
-
-  A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out. A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
-
-  Read more: [Bytes tracks](docs/format.md#bytes-tracks). Golden file `v1-bytes.hex`; tests `bytes.rs`, `ww_tape_fs/tests/heap/bytes.rs` (2 GiB in 32 MiB); fuzz targets `tape-bytes`, `tape-bytes-hostile`.
-
-- ✅ **TRACK-12 First copies of every definition 4 KiB on**
-
-  Every definition and plain state item first written in a piece gets a copy `NearPolicy::copy_first` (4 KiB) on, without waiting for a use. The next call that writes a run writes it. The layout and the producer get theirs the same way.
-
-  Losing a piece's first 4 KiB so loses no definition. A raw-media walk past the loss reads past gaps without `OpenOptions::layout`. Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2. Keyed items and group records get copies at uses only. A piece that ends within 4 KiB of its first data holds each definition once.
-
-  Read more: [Puts and copies](docs/format.md#puts-and-copies), [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost). Tests `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Every definition and plain state item first written in a piece gets a copy `NearPolicy::copy_first` (4 KiB) on,
+  without waiting for a use.
+- The next call that writes a run writes it; the layout and the producer get theirs the same way.
+- Losing a piece's first 4 KiB so loses no definition, and a raw-media walk reads past gaps without
+  `OpenOptions::layout`.
+- Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2.
+- Keyed items and group records get copies at uses only.
+- A piece that ends within 4 KiB of its first data holds each definition once.
+- Lives in: `ww_tape::writer::near` (`NearPolicy`), `ww_tape::describe` (`StatePolicy`).
+- Tested: `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Docs: [Puts and copies](docs/format.md#puts-and-copies),
+  [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost).
 
 - ✅ **TRACK-13 Saved types on a wire line**
 
@@ -221,411 +391,643 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.
 
-- ✅ **WRITE-1 Pieces and chains** · `v0.5`
+### ✅ WRITE-1 pieces-and-chains · `v0.5`
 
-  A recording is cut into complete pieces by bytes (the final index counted, the carry left out), chunks or age. The cut comes before a chunk or a call of puts, never leaves a piece empty and always makes progress, however large the carry. Each piece names the one before by its id and content hash. A chain check reports gaps, broken links, an open end and a lost first piece.
+- A recording is cut into complete pieces by bytes (`CutPolicy`: the final index counted, the carry left out), chunks
+  or age.
+- The cut comes before a chunk or a call of puts, never leaves a piece empty and always makes progress, however large
+  the carry.
+- Each piece names the one before by its id and content hash.
+- A chain check reports gaps, broken links, an open end and a lost first piece (`ChainReport`).
+- Lives in: `ww_tape::piece` (`PieceChain`, `ChainReport`).
+- Tested: `chains.rs`, `pieces.rs`, `cut_progress.rs`.
+- Docs: [Anatomy of a piece](docs/anatomy.md), [Pieces and chains](docs/pieces.md).
 
-  Read more: [Anatomy of a piece](docs/anatomy.md), [Pieces and chains](docs/pieces.md).
+### ✅ WRITE-2 resume-after-crash · `v0.5`
 
-- ✅ **WRITE-2 Resume after a crash** · `v0.5`
+- A writer reopens an unclosed piece (`TapeWriter::resume_on`) and keeps every block up to the last whole one.
+- The resumed piece ends with the same bytes as a write that never stopped.
+- A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece.
+- Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
+  memory.
+- Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
+- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; fuzz target
+  `tape-resume`.
+- Docs: [When the power fails](docs/crashes.md).
 
-  A writer reopens an unclosed piece and keeps every block up to the last whole one. The resumed piece ends with the same bytes as a write that never stopped. A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece. Writers write through a sink and chains through a store of tapes, so the same code writes files and memory.
+### ✅ WRITE-3 writes-return-placement
 
-  Read more: [When the power fails](docs/crashes.md). Tests cut pieces and chains at every block and at random bytes; fuzz target `tape-resume`.
+- Each write of a chunk or a block returns the offset and length of the block it wrote.
+- A chain also returns the piece the block landed in.
+- Lives in: `ww_tape::writer`, `ww_tape::piece`.
+- Tested: `placed.rs` reads each returned offset back.
 
-- ✅ **WRITE-3 Each write returns where it landed**
+### ✅ WRITE-4 writer-checks-by-cost
 
-  Each write of a chunk or a block returns the offset and length of the block it wrote. A chain also returns the piece the block landed in.
+- The writer checks the head of a chunk it encodes, not the encoded bytes.
+- A block the caller encoded is read once, with its CRCs checked.
+- `just bench-chunks` measures what the checks cost per MiB.
+- Lives in: `ww_tape::writer`.
+- Tested: bench `chunks`.
+- Docs: [What the writer checks](docs/writer_adds.md#what-the-writer-checks).
 
-  Read more: tests `placed.rs` read each returned offset back.
+### ✅ WRITE-5 pieces-in-memory
 
-- ✅ **WRITE-4 Writer checks in proportion to their cost**
+- A memory sink reserves room for a whole piece, so a reader waits only for the bytes being appended.
+- A closed piece can be taken out of memory, and readers holding it read on.
+- `MemPieces::drop_front` frees a tape's oldest pieces; a chain in memory resumes after its first pieces are taken out
+  (WRITE-16).
+- Lives in: `ww_tape::sink::mem` (`MemSink`, `MemPieces`).
+- Tested: `mem_pieces.rs`, `chain_removal.rs`; fuzz target `tape-stores`; bench `mem_reader`.
+- Docs: [Reading while the writer writes](docs/live_feeds.md#reading-while-the-writer-writes).
 
-  The writer checks the head of a chunk it encodes, not the encoded bytes. A block the caller encoded is read once, with its CRCs checked. On a 1 MiB series chunk this costs 466 µs past the encoding.
+### ✅ WRITE-6 one-file-chain-owners-hashes
 
-  Read more: [What the writer checks](docs/writer_adds.md#what-the-writer-checks).
+- A chain writes one file per piece, or all its pieces into one file, where each session that opens the file adds a
+  piece.
+- A sink is the only writer of its bytes, and a second writer is refused.
+- Tracks of one identity are told apart by an owner.
+- A running hash per track is the same whether the track is written alone or interleaved, in one piece or many.
+- Lives in: `ww_tape::piece` (`PieceTapes`), `ww_tape_fs::chain`.
+- Tested: `track_hash.rs`, `chains.rs`; fuzz target `tape-resume`.
+- Docs: [Writing a chain into one file](docs/pieces.md#writing-a-chain-into-one-file),
+  [Track owners and hashes](docs/track_hashes.md).
 
-- ✅ **WRITE-5 Pieces in memory**
+### ✅ WRITE-7 append-closed-piece
 
-  A memory sink reserves room for a whole piece, so a reader waits at most 0.16 ms while a 256 MiB piece is written. A closed piece can be taken out of memory, and readers holding it read on.
+- A close ends a write session, not the piece: a writer resumed on a closed piece appends after its tail and closes
+  again.
+- Nothing before the append moves, and each close hashes the close before it and the bytes since.
+- Readers take the last close whose tail is whole and read bytes after it as an unclosed tail, never as damage.
+- A resume cuts back only a torn end and refuses damage.
+- Lives in: `ww_tape::writer::resume`, `ww_tape::piece` (`Close`).
+- Tested: golden file `v1-append.hex`; `reclose.rs`, `appends.rs`; fuzz target `tape-reclose`.
+- Docs: [Reading a growing piece](docs/growing_pieces.md), [The close in force](docs/format.md#the-close-in-force).
 
-  Open: resuming a chain in memory whose first pieces were taken out.
+### ✅ WRITE-8 pieces-removed-on-purpose
 
-  Read more: [Reading while the writer writes](docs/live_feeds.md#reading-while-the-writer-writes).
+- A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash.
+- `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names
+  them again.
+- The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows.
+- Removing the piece that holds the rows means naming them again.
+- Lives in: `ww_tape::writer`, `ww_tape::piece`.
+- Tested: golden file `v1-removed.hex`; `removed.rs`.
+- Docs: [Pieces removed on purpose](docs/old_pieces.md#pieces-removed-on-purpose).
 
-- ✅ **WRITE-6 A chain in one file, track owners and running hashes**
+### ✅ WRITE-16 resume-after-removed-pieces
 
-  A chain writes one file per piece, or all its pieces into one file, where each session that opens the file adds a piece. A sink is the only writer of its bytes, and a second writer is refused. Tracks of one identity are told apart by an owner. A running hash per track is the same whether the track is written alone or interleaved, in one piece or many.
+- A chain resumes from its lowest piece at hand, so retention and a writer that restarts work together.
+- A hole in the middle is walked over when the closes at hand name its pieces as removed on purpose; any other hole is
+  refused.
+- `PieceChain::remove` removes closed pieces in one call: it names them in the piece written, closes and syncs it
+  (`TapeWriter::close_and_go_on`), then takes them out of the store.
+- A store implements `PieceStore::first_from`, `remove` and `drop_front`.
+- Lives in: `ww_tape::piece::writer`.
+- Tested: `chain_removal.rs`; fuzz target `tape-stores`.
+- Docs: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written).
 
-  Read more: [Writing a chain into one file](docs/pieces.md#writing-a-chain-into-one-file), [Track owners and hashes](docs/track_hashes.md). Fuzz target `tape-resume`.
+### ✅ WRITE-17 groups-of-puts
 
-- ✅ **WRITE-7 Appending to a closed piece**
-
-  A close ends a write session, not the piece: a writer resumed on a closed piece appends after its tail and closes again. Nothing before the append moves, and each close hashes the close before it and the bytes since. Readers take the last close whose tail is whole and read bytes after it as an unclosed tail, never as damage. A resume cuts back only a torn end and refuses damage.
-
-  Read more: [Reading a growing piece](docs/growing_pieces.md), [The close in force](docs/format.md#the-close-in-force). Fuzz target `tape-reclose`.
-
-- ✅ **WRITE-8 Pieces removed on purpose**
-
-  A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash. `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names them again. The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows. Removing the piece that holds the rows means naming them again.
-
-  Read more: [Pieces removed on purpose](docs/old_pieces.md#pieces-removed-on-purpose). Golden file `v1-removed.hex`.
-
-- ✅ **WRITE-16 Resume after removed pieces**
-
-  A chain resumes from its lowest piece at hand, so retention and a writer that restarts work together. A hole in the middle is walked over when the closes at hand name its pieces as removed on purpose. Any other hole is refused. `PieceChain::remove` removes closed pieces in one call. It names them in the piece written, closes and syncs it (`TapeWriter::close_and_go_on`), then takes the pieces out of the store.
-
-  Read more: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written). Tests `ww_tape_tests/tests/it/chain_removal.rs`.
-
-- ✅ **WRITE-17 Groups of puts taken whole**
-
-  `TapeWriter::put_group` puts items on several state tracks as one group, and every reader takes all of it or none. The group is a run of blocks of puts marked `FLAG_WITH_NEXT`, so a crash inside it leaves a run without its last block. A scan lists such a run in `PieceInfo::dropped_runs` and none of its records. A follower hands out none of it, and a resume drops it and names it in `Resumed::dropped_run`.
-
-  Each of its blocks carries `FLAG_GROUP` and its first `FLAG_GROUP_START`. A scan and a lookup through the index so drop a damaged group whole and keep one that starts after damage.
-
-  A chain cuts before a group, never inside it, and `GroupHandle` sends one through the mux. A relay holds each producer's group until its last block and writes it whole; it drops none without an error. A group's block of definitions written twice at once is one of its blocks; the copy follows the group. Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
-
-  Read more: [Groups of puts](docs/format.md#groups-of-puts), [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts). Tests `ww_tape_tests/tests/it/groups.rs`, `ww_tape_fs/tests/heap/follow.rs`.
+- `TapeWriter::put_group` (and `PieceChain::put_group`) puts items on several state tracks as one group, and every
+  reader takes all of it or none.
+- The group is a run of blocks of puts marked `FLAG_WITH_NEXT`, so a crash inside it leaves a run without its last
+  block.
+- A scan lists such a run in `PieceInfo::dropped_runs` and none of its records; a follower hands out none of it.
+- A resume drops it and names it in `Resumed::dropped_run`.
+- Each of its blocks carries `FLAG_GROUP` and its first `FLAG_GROUP_START`.
+- A scan and an index lookup so drop a damaged group whole and keep one that starts after damage.
+- A chain cuts before a group, never inside it, and `GroupHandle` (`TapeMux::group`) sends one through the mux.
+- A relay holds each producer's group until its last block and writes it whole; it drops none without an error.
+- A group's block of definitions written twice at once is one of its blocks; the copy follows the group.
+- Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
+- Lives in: `ww_tape::writer::group_records`, `ww_tape::group_marks`, `ww_tape::reader::runs`.
+- Tested: `groups.rs`, `keyed_groups.rs`, `ww_tape_fs/tests/heap/follow.rs`; fuzz targets `tape-runs`,
+  `tape-runs-hostile`.
+- Docs: [Groups of puts](docs/format.md#groups-of-puts),
+  [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts).
 
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.
 
-- ✅ **MUX-1 One writing thread, handles on any thread**
+### ✅ MUX-1 writing-thread-handles
 
-  A `TapeMux` owns a chain and its definitions on a writing thread; producers on other threads send through handles. `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and `StateHandle` puts on change. All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts. The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle. A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
+- A `TapeMux` owns a chain and its definitions on a writing thread; producers on other threads send through handles.
+- `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and
+  `StateHandle` puts on change.
+- All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts.
+- The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle.
+- A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
+- Lives in: `ww_tape_mux` (`TapeMux`, `handle`, `queue`, `thread`), `ww_tape_fs::mux`.
+- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`.
+- Docs: [Writing from many threads](docs/writing_thread.md).
 
-  Read more: [Writing from many threads](docs/writing_thread.md). Tests `mux.rs`, `item_gap.rs`, `mux_multi.rs`.
+### ✅ MUX-2 typed-handles-encode
 
-- ✅ **MUX-2 Typed handles that encode on the producer's thread**
+- `EventsHandle` (`TapeMux::events`) takes the items of one events track, `GridHandle` (`TapeMux::grid`) samples on a
+  grid, each checked at the call.
+- Each encodes its chunks, hashes their payload and computes the leaves of the track's summaries on its own thread.
+- The writing thread joins the leaves into one summary tree per track and piece.
+- A resumed mux rebuilds the trees of the torn piece from its kept chunks.
+- The chain then ends with the bytes of a run without the crash.
+- Lives in: `ww_tape_mux::events`, `ww_tape_mux::grid`, `ww_tape_mux::summaries`.
+- Tested: `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `series_flags.rs`; bench `handles`.
+- Docs: [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread).
+- Open: a resumed chain's track starts come from the caller (`EventsOptions::first_item`), not yet from the mux.
 
-  `EventsHandle` takes the items of one events track and `SeriesHandle` samples on a grid, each checked at the call. Each encodes its chunks, hashes their payload and computes the leaves of the track's summaries on its own thread. The writing thread joins the leaves into one summary tree per track and piece. A resumed mux rebuilds the trees of the torn piece from its kept chunks. The chain then ends with the bytes of a run without the crash.
+### ✅ MUX-3 async-waits
 
-  Open: a resumed chain's track starts come from the caller (`first_item`), not yet from the mux.
+- Every call of the mux, its handles and the followers that waits has an `_async` twin.
+- Threads and tasks wait in the same line, in arrival order, and a blocking call parks its thread on the same future.
+- No crate depends on an async runtime: the writing thread, or a follower's own waiting thread, wakes the task.
+- A send dropped while it waits leaves the line, and a typed handle sends the chunks a dropped push completed on its
+  next call.
+- Lives in: `ww_tape_mux::wait`, `ww_tape_mux::queue`.
+- Tested: `mux_async.rs` on tokio's two schedulers and smol.
+- Docs: [Threads and tasks](docs/mux_queue.md#threads-and-tasks).
+- Open: a typed handle's drop still sends blocking, so async code ends a handle with `finish_async`.
 
-  Read more: [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread); `just bench-handles` measures them. Tests `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `series_flags.rs`.
+### ✅ MUX-4 own-chunks-receipts-items
 
-- ✅ **MUX-3 Async waits for the mux and the followers**
+- A sender from `TapeMux::summarized_chunks` takes each chunk a producer encoded with its summary leaves.
+- The writing thread joins them into the track's tree, ends it at its cuts and rebuilds it after a resume.
+- `ChunkSender::send_placed` gives a receipt naming the chunk's piece, offset, length and unit hash.
+- `TapeMux::put_item` puts a typed item again in each piece a cut starts: every piece, or those holding a track of its
+  owner.
+- Carrying never cuts, and the held items are capped.
+- Lives in: `ww_tape_mux::leaves`, `ww_tape_mux::placing`, `ww_tape_mux::items`.
+- Tested: `mux_leaves.rs`, `mux_placing.rs`, `mux_items.rs`.
+- Docs: [A producer's own chunks](docs/own_chunks.md).
 
-  Every call of the mux, its handles and the followers that waits has an `_async` twin. Threads and tasks wait in the same line, in arrival order, and a blocking call parks its thread on the same future. No crate depends on an async runtime: the writing thread, or a follower's own waiting thread, wakes the task. A send dropped while it waits leaves the line, and a typed handle sends the chunks a dropped push completed on its next call.
+### ✅ MUX-5 definitions-without-data
 
-  Open: a typed handle's drop still sends blocking, so async code ends a handle with `finish_async`.
-
-  Read more: [Threads and tasks](docs/mux_queue.md#threads-and-tasks). Tests `mux_async.rs` on tokio's two schedulers and smol.
-
-- ✅ **MUX-4 A producer's own chunks, receipts and carried items**
-
-  A sender from `TapeMux::summarized_chunks` takes each chunk a producer encoded with its summary leaves. The writing thread joins them into the track's tree, ends it at its cuts and rebuilds it after a resume. `ChunkSender::send_placed` gives a receipt naming the chunk's piece, offset, length and unit hash. `TapeMux::put_item` puts a typed item again in each piece a cut starts: every piece, or those holding a track of its owner. Carrying never cuts, and the held items are capped.
-
-  Read more: [A producer's own chunks](docs/own_chunks.md). Tests `mux_leaves.rs`, `mux_placing.rs`, `mux_items.rs`.
-
-- ✅ **MUX-5 Definitions of tracks without data**
-
-  `TapeMux::put_definitions` puts the definitions of tracks that may never get data, behind the units sent before: their clock chains, maps, bundles and their own. The mux puts them again in each piece a later cut starts, never cutting for them. A definition that lies near behind is not written again, and a track defined twice gets its copy. `TapeWriter::put_definitions` does the put in one piece.
-
-  Open: a resumed mux holds no such track until it is put again.
-
-  Read more: [Tracks without data](docs/own_chunks.md#tracks-without-data). Tests `mux_definitions.rs`.
+- `TapeMux::put_definitions` puts the definitions of tracks that may never get data, behind the units sent before:
+  their clock chains, maps, bundles and their own.
+- The mux puts them again in each piece a later cut starts, never cutting for them.
+- A definition that lies near behind is not written again, and a track defined twice gets its copy.
+- `TapeWriter::put_definitions` and `PieceChain::put_definitions` do the put in one piece or chain.
+- Lives in: `ww_tape_mux::define`, `ww_tape_mux::defined`.
+- Tested: `mux_definitions.rs`, `put_definitions.rs`.
+- Docs: [Tracks without data](docs/own_chunks.md#tracks-without-data).
+- Open: a resumed mux holds no such track until it is put again.
 
 ## Reader (`READ`)
 
 Reading by position, checks and hashes, hostile bytes and live chains, in the crates `ww_tape` and `ww_tape_fs`.
 
-- ✅ **READ-1 Positional reader** · `v0.5`
+### ✅ READ-1 positional-reader · `v0.5`
 
-  The reader reads at offsets from any byte source: memory, a file or HTTP range requests in a browser. It finds pieces from their tails with one small read per piece, and opens an unclosed piece from its newest checkpoint. It needs no file system and no threads, and builds for wasm32.
+- The reader reads at offsets from any byte source: memory, a file or HTTP range requests in a browser.
+- It finds pieces from their tails with one small read per piece, and opens an unclosed piece from its newest
+  checkpoint.
+- It needs no file system and no threads, and builds for wasm32 (`just check`).
+- Lives in: `ww_tape::reader` (`TapeReader`, `OpenOptions`), `ByteSource`.
+- Tested: `reader.rs`, `tails.rs`; fuzz targets `tape-index`, `tape-reader`.
+- Docs: [Reading a tape](docs/reading.md).
 
-  Read more: [Reading a tape](docs/reading.md).
+### ✅ READ-2 no-panic-hostile-bytes · `v0.5`
 
-- ✅ **READ-2 No panic on hostile bytes** · `v0.5`
+- Every reader takes damaged or hostile bytes without a panic, an overflow or an unbounded allocation.
+- A number read from a block is a `FromFile<T>` and reaches a length or a loop only through a named cap.
+- The crate docs list the caps in one table.
+- Clippy's panic-class lints are denied, and each exception names its invariant.
+- Every decoder has a fuzz target that builds valid blocks with hostile fields, and their seeds replay in `just test`.
+- Lives in: `ww_tape_codecs::from_file`, `ww_tape_fuzz` (`hostile`, `seeds`).
+- Tested: the `*-hostile` fuzz targets; `crafted.rs`.
+- Docs: [What the checks cannot do](docs/damaged_pieces.md#what-the-checks-cannot-do).
 
-  Every reader takes damaged or hostile bytes without a panic, an overflow or an unbounded allocation. A number read from a block reaches a length or a loop only through a named cap. The crate docs list the caps in one table. Clippy's panic-class lints are denied, and each exception names its invariant. Every decoder has a fuzz target that builds valid blocks with hostile fields, and their seeds replay in `just test`.
+### ✅ READ-3 range-hashes-from-index
 
-  Read more: [What the checks cannot do](docs/damaged_pieces.md#what-the-checks-cannot-do).
+- A range hash folds each chunk by the hash its index entry states, without reading the chunk.
+- It is the writer's statement until a content check proves it.
+- The content check replays the piece and compares each index entry with its block and each close row with its track.
+- Lives in: `ww_tape::reader` (`RangeHash`), `ww_tape::reader::verify`.
+- Tested: `range_hash.rs`, `checks.rs`; fuzz target `tape-index`.
+- Docs: [Folding from the index](docs/track_hashes.md#folding-from-the-index).
 
-- ✅ **READ-3 Range hashes from the index**
+### ✅ READ-4 index-entries-checked
 
-  A range hash folds each chunk by the hash its index entry states, without reading the chunk. It is the writer's statement until a content check proves it. The content check replays the piece and compares each index entry with its block and each close row with its track.
+- A piece's index entries are sorted by offset.
+- Entries that name one block twice or overlap are refused wherever they came from.
+- A final index out of order is refused when it is read, so every call that gives entries agrees.
+- Lives in: `ww_tape::index`.
+- Tested: `index::tests`, `order.rs`; fuzz target `tape-index-hostile`.
+- Docs: [Finding blocks through the index](docs/reading.md#finding-blocks-through-the-index).
 
-  Read more: [Folding from the index](docs/track_hashes.md#folding-from-the-index). Fuzz target `tape-index`.
+### ✅ READ-5 typed-numbers-api
 
-- ✅ **READ-4 Index entries checked on every path**
+- Track and clock numbers, keys and ids are types of their own: `TrackNum`, `ClockNum`, `TrackKey`, `TrackId` and
+  `ClockKey`.
+- Each is exactly a `UNib32` or a `u64` on the wire.
+- An item's number on its track is an `ItemNum`, and a set of relations is a `RelationSet`.
+- Byte sizes in options and limits are exact_units `Bytes<T>`, and counts there are `Count<_, u64>`.
+- Offsets, seqs and plain counters stay bare, and a number read from a file stays a `FromFile<T>` (READ-2).
+- Lives in: `ww_tape::numbers`.
+- Docs: the crate docs of `ww_tape`.
 
-  A piece's index entries are sorted by offset. Entries that name one block twice or overlap are refused wherever they came from. A final index out of order is refused when it is read, so every call that gives entries agrees.
+### ✅ READ-6 live-chain-followers
 
-  Read more: [Finding blocks through the index](docs/reading.md#finding-blocks-through-the-index).
+- `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands
+  out only blocks that check.
+- A torn end is read again once a resume has cut it back; a block the resume took back is never handed out.
+- `TrackFollower` decodes one track and reports item-number gaps as lost items.
+- `ChainFollower::track_of` follows one owner's track in a chain several owners write.
+- `ChainFollower::wake` hands out a `FollowWake`, a watch a thread waits on without holding the follower.
+- `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint (`FollowFrom`), holding the
+  definitions in force there.
+- `FollowFrom::after_close` starts a follower of a one-file chain right after a closed piece.
+- `TimeMerge` merges chains by time, and `TapeMux::watch` (`ProgressWatch`) shows readers in the writer's process what
+  is written and synced.
+- Lives in: `ww_tape_fs::follow`, `ww_tape_mux::progress`.
+- Tested: `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`,
+  `ww_tape_fs/tests/heap/follow.rs`.
+- Docs: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written).
 
-- ✅ **READ-5 Typed numbers in the API**
+### ✅ READ-7 mapped-reads-in-place
 
-  Track and clock numbers, keys and ids are types of their own: `TrackNum`, `ClockNum`, `TrackKey`, `TrackId` and `ClockKey`. Each is exactly a `UNib32` or a `u64` on the wire. An item's number on its track is an `ItemNum`, and a set of relations is a `RelationSet`. Byte sizes in options and limits are exact_units `Bytes<T>`, and counts there are `Count<_, u64>`. Offsets, seqs and plain counters stay bare, and a number read from a file stays a `FromFile<T>` (READ-2).
+- `ww_tape_fs::mapped::MappedTape` maps a file and hands out an item's payload as a slice of the mapping, with a hold
+  that keeps the mapping alive.
+- Reading items allocates nothing.
+- Each payload segment's CRC is checked once per tape (`Chunk::segment_crc`); a bad one is refused by its file, chunk
+  and number.
+- Only sealed bytes are mapped, those a resume never cuts.
+- A refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal).
+- On Unix through `mmap`, on Windows through a view of a section of the sealed bytes; a seal in place works under a
+  mapping on both.
+- On Windows a resume's cut of a torn end waits until no reader maps the file (`FsError::Mapped`).
+- Lives in: `ww_tape_fs::mapped`.
+- Tested: `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
+- Docs: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie),
+  [Mapped reads](docs/format.md#mapped-reads).
+- Open: a refresh reads the unclosed piece again from its newest checkpoint.
 
-  Read more: the crate docs of `ww_tape`.
+### ✅ READ-8 pieces-without-entries
 
-- ✅ **READ-6 Followers of a live chain**
+- `PieceInfo::without_entries` gives a piece as found without the index entries its scan or checkpoints gave, and
+  copies none of them.
+- A scanned piece's entries are most of what its `PieceInfo` holds.
+- A caller that keeps the entries elsewhere keeps the lean copy, as eventfull's run readers keep their project file's
+  pieces.
+- Lives in: `ww_tape::reader` (`PieceInfo`).
+- Tested: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
 
-  `ww_tape_fs::follow::ChainFollower` reads a chain while another process writes it, piece after piece, and hands out only blocks that check. A torn end is read again once a resume has cut it back, and a block the resume took back is never handed out. `TrackFollower` decodes one track and reports item-number gaps as lost items; `ChainFollower::track_of` follows one owner's track in a chain several owners write. `ChainFollower::wake` hands out a `FollowWake`, a watch of its own that a thread waits on without holding the follower. `TimeMerge` merges chains by time, and `TapeMux::watch` shows readers in the writer's process what is written and synced.
+### ✅ READ-9 chunk-columns-from-prefix
 
-  `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint, as a reader found it (`FollowFrom`). It holds the definitions in force there, so its start costs what the piece's last stretch costs.
-
-  Read more: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written). Tests `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`.
-
-- ✅ **READ-7 Mapped reads, items in place**
-
-  `ww_tape_fs::mapped::MappedTape` maps a file and hands out an item's payload as a slice of the mapping, with a hold that keeps the mapping alive:
-
-  - reading items allocates nothing;
-  - each payload segment's CRC is checked once per tape, and a bad one is refused by its file, chunk and number;
-  - only sealed bytes are mapped, those a resume never cuts;
-  - a refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal);
-  - on Unix through `mmap`, on Windows through a view of a section of the sealed bytes;
-  - a seal in place works under a mapping on both;
-  - on Windows a resume's cut of a torn end waits until no reader maps the file.
-
-  Open: a refresh reads the unclosed piece again from its newest checkpoint.
-
-  Read more: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie), [Mapped reads](docs/format.md#mapped-reads). Tests `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
-
-- ✅ **READ-8 Pieces kept without their entries**
-
-  `PieceInfo::without_entries` gives a piece as found without the index entries its scan or checkpoints gave, and copies none of them. A scanned piece's entries are most of what its `PieceInfo` holds: 11.6 MB for an unclosed piece of 877 MB. A caller that keeps the entries elsewhere keeps the lean copy, as eventfull's run readers keep their project file's pieces.
-
-  Tests: `reader::tests::a_piece_without_its_entries_keeps_the_rest`.
-
-- ✅ **READ-9 A chunk's columns from a prefix**
-
-  A reader that needs only some columns of a chunk fetches the block's first bytes and reads them alone. An events chunk's times so read without its payloads:
-
-  - `prefix_len` gives how many bytes: the head, then the payload up to the segment holding the last byte the columns need. That is the whole block where it reaches the last segment.
-  - `Chunk::read_prefix` checks the head and each segment the prefix holds against its CRC. It gives the columns it holds whole as the whole block does; the others are absent.
-  - A prefix cut inside a segment asks for the bytes up to its end. A bad segment is `BlockError::BadSegment`. A prefix holding the whole block is checked as `Block::read` checks it.
-
-  A writer that puts the time columns first, as eventfull's does, lets a times read take the head and the first segment.
-
-  Tests: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; the chunk fuzz target reads a prefix of every input.
+- A reader that needs only some columns of a chunk fetches the block's first bytes and reads them alone.
+- An events chunk's times so read without its payloads.
+- `prefix_len` gives how many bytes: the head, then the payload up to the segment holding the last byte the columns
+  need.
+- `Chunk::read_prefix` checks the head and each segment the prefix holds against its CRC, and gives the columns it
+  holds whole; the others are absent.
+- A prefix cut inside a segment asks for the bytes up to its end; a bad segment is `BlockError::BadSegment`.
+- A prefix holding the whole block is checked as `Block::read` checks it.
+- A writer that puts the time columns first, as eventfull's does, lets a times read take the head and the first
+  segment.
+- Lives in: `ww_tape::chunk`.
+- Tested: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; fuzz target
+  `tape-chunk` reads a prefix of every input.
 
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.
 
-- ✅ **FS-1 Files, file sinks and locks** · `v0.5`
+### ✅ FS-1 files-sinks-locks · `v0.5`
 
-  A new file is created exclusively under its final name, then the file and its directory are synced. A sync policy syncs data by block count or time, and a failed write or sync ends the file without a retry. A file sink holds the kernel's lock on its open file, so a second writer is refused and a crash leaves nothing behind. A file on a network or user-space file system gets a typed warning (`FsWarning`), and writing goes on.
+- A new file is created exclusively under its final name, then the file and its directory are synced.
+- A sync policy syncs data by block count or time; a failed write or sync ends the file without a retry.
+- A file sink holds the kernel's lock on its open file, so a second writer is refused and a crash leaves nothing
+  behind.
+- A file on a network or user-space file system gets a typed warning (`FsWarning`), and writing goes on.
+- Lives in: `ww_tape_fs::sink` (`FileSink`, `FilePieces`, `FileSource`), `ww_tape_fs::lock`, `ww_tape_fs::writer`,
+  `ww_tape_fs::chain`.
+- Tested: `files.rs`, `durable.rs`, `lock.rs`.
+- Docs: [Files and syncing](docs/files.md), [Writing a file durably](docs/format.md#writing-a-file-durably).
 
-  Read more: [Files and syncing](docs/files.md), [Writing a file durably](docs/format.md#writing-a-file-durably).
+### ✅ FS-2 parallel-verify-range-hash
 
-- ✅ **FS-2 Verifying and range-hashing pieces in parallel**
-
-  Each piece's `verify` or `range_hash` is independent of every other piece's. `ww_tape_fs::check` gives both over
-  many piece files at once:
-
-  - `verify_each` and `range_hash_each`: one piece at a time.
-  - `verify_each_parallel` and `range_hash_each_parallel`: the same pieces over rayon's thread pool, behind the
-    cargo feature `parallel`, the same results in the same order (a test proves it).
-
-  A bench measured this first: pieces in parallel won clearly, over one piece at a time and over BLAKE3's own
-  multithreaded hashing of one piece.
-
-  Read more: [Checking many pieces at once](docs/check_pieces.md). Tests
-  `ww_tape_tests/tests/it/check_parallel.rs`.
+- Each piece's `verify` or `range_hash` is independent of every other piece's.
+- `verify_each` and `range_hash_each` check many piece files one piece at a time.
+- `verify_each_parallel` and `range_hash_each_parallel` check the same pieces over rayon's thread pool, behind the
+  cargo feature `parallel`, with the same results in the same order.
+- Pieces in parallel beat one piece at a time and BLAKE3's own multithreaded hashing of one piece.
+- Lives in: `ww_tape_fs::check`.
+- Tested: `check_parallel.rs`; bench `archive_parallel`.
+- Docs: [Checking many pieces at once](docs/check_pieces.md).
 
 ## Codecs (`CODEC`)
 
 Column codecs with no notion of a block, in the crate `ww_tape_codecs`.
 
-- ✅ **CODEC-1 Sample codecs** · `v0.5`
+### ✅ CODEC-1 sample-codecs · `v0.5`
 
-  A sample column holds one element type, such as `I16`, `F32` or `ComplexI16`, in one or more channels. Any range of samples decodes in place. Raw device formats are stored as sent, big-endian or packed in 10, 12 or 24 bits, and converted on read. Integers code as deltas, bit-packed in groups of 128, so damage costs only its groups.
+- A sample column holds one element type, such as `I16`, `F32` or `ComplexI16`, in one or more channels.
+- Any range of samples decodes in place.
+- Raw device formats are stored as sent, big-endian or packed in 10, 12 or 24 bits, and converted on read.
+- Integers code as deltas, bit-packed in groups of 128, so damage costs only its groups.
+- Lives in: `ww_tape_codecs::samples`, `ww_tape_codecs::bitpack`.
+- Tested: golden file `v1-samples.hex`; `sample_codecs.rs`; fuzz targets `tape-samples`, `tape-samples-hostile`.
+- Docs: [Sample codecs](docs/format.md#sample-codecs).
 
-  Read more: [Sample codecs](docs/format.md#sample-codecs). Golden file `v1-samples.hex`; fuzz target `tape-samples`.
+### ✅ CODEC-2 event-times · `v0.5`
 
-- ✅ **CODEC-2 Event times** · `v0.5`
+- An event's start is implicit, from a period, or from a linear fit per group of 128 with bit-packed residuals.
+- Its end is absent, the next start, or a packed duration.
+- Times are searched and read in place, and a damaged column marks only the bad groups' items as suspect.
+- The bit-pack kernels have AVX-512, AVX2 and NEON paths, each checked against the scalar one.
+- Lives in: `ww_tape_codecs::times`, `ww_tape_codecs::bitpack`.
+- Tested: golden file `v1-times.hex`; fuzz targets `tape-times`, `tape-times-hostile`; bench `event_times`.
+- Docs: [Event times](docs/columns.md#event-times).
 
-  An event's start is implicit, from a period, or from a linear fit per group of 128 with bit-packed residuals. Its end is absent, the next start, or a packed duration. Times are searched and read in place, and a damaged column marks only the bad groups' items as suspect. The bit-pack kernels have AVX-512, AVX2 and NEON paths, each checked against the scalar one.
+### ✅ CODEC-3 payloads · `v0.5`
 
-  Read more: [Event times](docs/columns.md#event-times). Golden file `v1-times.hex`; fuzz target `tape-times`.
+- Item payloads are a column of bit-packed lengths and a column of bytes, stored raw or as lz4.
+- The writer picks the codec per track: by default whichever is smaller, raw always for payloads that don't compress,
+  or a named codec (`PayloadCodec`).
+- A later codec is a new entry in a registry, never a format break.
+- A damaged column is salvaged group by group, and only a bad group's items are marked.
+- Lives in: `ww_tape_codecs::lengths`, `ww_tape_codecs::lz4`, `ww_tape::payloads`.
+- Tested: golden file `v1-payloads.hex`; `payload_check.rs`; fuzz targets `tape-payloads`, `tape-payloads-hostile`.
+- Docs: [Payloads](docs/columns.md#payloads), [Adding a codec](docs/format.md#adding-a-payload-codec).
 
-- ✅ **CODEC-3 Payloads** · `v0.5`
+### ✅ CODEC-4 alp-floats · `v0.5`
 
-  Item payloads are a column of bit-packed lengths and a column of bytes, stored raw or as lz4. The writer picks the codec per track: by default whichever is smaller, raw always for payloads that don't compress, or a named codec. A later codec is a new entry in a registry, never a format break. A damaged column is salvaged group by group, and only a bad group's items are marked.
+- ALP codes floats that began as decimals as bit-packed integers, after Afroozeh, Kuffó and Boncz (SIGMOD 2024).
+- Other floats are coded by their front bits.
+- The codec is lossless, a group never takes more than 7 bytes over raw, and the same input gives the same bytes on
+  every platform.
+- Fixed point stays smaller than any float codec measured.
+- Lives in: `ww_tape_codecs::samples`.
+- Tested: fuzz target `tape-samples`; `ww_tape_codecs_benchmarks`.
+- Docs: [Samples: fixed point first](docs/sizes.md#samples-fixed-point-first).
 
-  Read more: [Payloads](docs/columns.md#payloads), [Adding a codec](docs/format.md#adding-a-payload-codec). Golden file `v1-payloads.hex`; fuzz target `tape-payloads`.
+### ✅ CODEC-5 crc32c-hardware
 
-- ✅ **CODEC-4 ALP for floats** · `v0.5`
+- Every block kind checks its CRC-32C with one table, or with the CPU's CRC instruction where there is one.
+- The ARMv8 path runs in CI.
+- Lives in: `ww_tape_codecs::crc32c`.
+- Tested: tests check every kernel against the table.
+- Docs: [Checks at three levels](docs/damage.md#checks-at-three-levels).
 
-  ALP codes floats that began as decimals as bit-packed integers, after Afroozeh, Kuffó and Boncz (SIGMOD 2024). Other floats are coded by their front bits. The codec is lossless, a group never takes more than 7 bytes over raw, and the same input gives the same bytes on every platform. Fixed point stays smaller than any float codec measured.
+### 💡 CODEC-6 vector-sample-encoders
 
-  Read more: [Samples: fixed point first](docs/sizes.md#samples-fixed-point-first). Fuzz target `tape-samples`.
-
-- ✅ **CODEC-5 CRC-32C with hardware kernels**
-
-  Every block kind checks its CRC-32C with one table, or with the CPU's CRC instruction where there is one. On x86-64 the instruction reaches 31 to 37 GiB/s on large buffers, and the ARMv8 path runs in CI. Tests check every kernel against the table.
-
-  Read more: [Checks at three levels](docs/damage.md#checks-at-three-levels).
-
-- 💡 **CODEC-6 Vector kernels for the sample encoders**
-
-  `DELTA` and the packed codecs encode through a scalar 64-bit path, while their decoders have vector kernels. On one core the encoder limits the writer: packed at 12 bits, the codec takes 58 % of the writer's time on IQ. Vector kernels for 16-bit values would lift that limit, and the bytes must stay the same.
-
-  Read more: [How fast a radio capture records](docs/sizes.md#how-fast-a-radio-capture-records) (`just bench-rf-core`).
+- `DELTA` and the packed codecs encode through a scalar 64-bit path, while their decoders have vector kernels.
+- On one core the encoder limits the writer: on x86-64 the codec takes more time than writing the chunk.
+- Vector kernels for 16-bit values would lift that limit; the bytes must stay the same.
+- Lives in: `ww_tape_codecs::bitpack` (decoders only: `avx2`, `neon`).
+- Tested: bench `rf_core`.
+- Docs: [How fast a radio capture records](docs/sizes.md#how-fast-a-radio-capture-records).
 
 ## Summaries (`SUM`)
 
 Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_codecs`.
 
-- ✅ **SUM-1 Summary blocks** · `v0.5`
+### ✅ SUM-1 summary-blocks · `v0.5`
 
-  A summary block stores one level of a track's summary tree. Nodes run over item numbers, so the nodes of different pieces line up. An event tree holds the first and last tick, flags and latest end per node. A series summary holds minimum, maximum, sums and counts per channel. Every statistic merges in item order to the bits the writer stores, and an overview of a billion items reads about 630 KB.
+- A summary block stores one level of a track's summary tree.
+- Nodes run over item numbers, so the nodes of different pieces line up.
+- An event tree (`EventTree`) holds the first and last tick, flags and latest end per node.
+- A series summary (`SeriesSummaries`) holds minimum, maximum, sums and counts per channel (`ChannelStats`).
+- Every statistic merges in item order to the bits the writer stores.
+- Lives in: `ww_tape_summary` (`tree`, `series`, `nodes`), `ww_tape::summary`.
+- Tested: golden file `v1-summary.hex`; `ww_tape_summary` tests; fuzz targets `tape-summary`, `tape-summary-hostile`.
+- Docs: [Summaries](docs/summaries.md).
 
-  Read more: [Summaries](docs/summaries.md). Golden file `v1-summary.hex`; fuzz target `tape-summary`.
+### ✅ SUM-2 summaries-across-scales · `v0.5`
 
-- ✅ **SUM-2 Summaries across a change of scale** · `v0.5`
+- A node holding samples of two scales keeps them at their common scale, so minimum and maximum stay exact.
+- A value past its type, or a scale that is not a ratio of integers, is a typed error rather than a silent mix.
+- Lives in: `ww_tape_summary::series`.
+- Tested: `ww_tape_summary` tests.
+- Docs: [How nodes merge](docs/summaries.md#how-nodes-merge).
 
-  A node holding samples of two scales keeps them at their common scale, so minimum and maximum stay exact. A value past its type, or a scale that is not a ratio of integers, is a typed error rather than a silent mix.
+### ✅ SUM-3 summary-kernels-one-pass · `v0.5`
 
-  Read more: [How nodes merge](docs/summaries.md#how-nodes-merge).
+- A batch of samples is summarised in one pass, fast enough to keep up with ingest.
+- Any order of addition gives the same result.
+- Kernels for AVX2 and AVX-512 are picked at run time and checked against the scalar model.
+- Lives in: `ww_tape_codecs::kernel`.
+- Tested: `kernel_tests`; bench `summaries`.
+- Docs: [Summaries](docs/sizes.md#how-fast-summaries-keep-up).
 
-- ✅ **SUM-3 Summary kernels in one pass** · `v0.5`
+### 💡 SUM-4 minmax-element-width
 
-  A batch of samples is summarised in one pass, fast enough to keep up with ingest, and any order of addition gives the same result. Kernels for AVX2 and AVX-512 are picked at run time and checked against the scalar model.
-
-  Read more: [Summaries](docs/sizes.md#how-fast-summaries-keep-up); `just bench-summaries` measures them.
-
-- 💡 **SUM-4 Minimum and maximum at the element's width**
-
-  A series node stores its minimum and maximum in 8 bytes per component, whatever the element. A `ComplexI16` node so spends 32 bytes on them. At the element's width the RF capture's nodes would take 16 bytes for them instead of 40 bytes. It is a format change: the summary block's version and its readers change with it.
+- A series node stores its minimum and maximum in 8 bytes per component, whatever the element.
+- A `ComplexI16` node so spends 32 bytes on them; at the element's width the RF capture's nodes would take 16 bytes
+  for them instead of 40.
+- It is a format change: the summary block's version and its readers change with it.
+- Lives in: `ww_tape_summary::series`.
 
 ## Book (`BOOK`)
 
 The pages in `docs/`.
 
-- ✅ **BOOK-1 The book as a site of its own**
+### ✅ BOOK-1 book-own-site
 
-  The pages build as a Zensical site of their own, and a broken link or anchor fails `just book-check` in CI. The book links the WireWeaver and logring books and includes neither. It is published from main to https://tape.vhrd.tech/ once CI passes.
+- The pages build as a Zensical site of their own (`zensical.toml`), and a broken link or anchor fails
+  `just book-check` in CI.
+- The book links the WireWeaver and logring books and includes neither.
+- It is published from main to https://tape.vhrd.tech/ once CI passes.
+- Lives in: `docs/`, `.github/workflows/book.yml`.
+- Tested: `just book-check`; `doc_links.rs` checks the links from the repository's own Markdown.
+- Docs: [Tapes](docs/index.md).
 
-  Read more: [Tapes](docs/index.md).
+### 🚧 BOOK-2 book-teaches-format
 
-- 🚧 **BOOK-2 A book that teaches the format**
+- The book runs in parts by reading level (BOOK-8): a first tape, then building, writing, reading and damage, then
+  options and internals.
+- Glossary terms and code links carry a card on hover, and a stale name fails `just book-check`.
+- The pages' `rust` blocks are sections of tests that run, their figures are drawn from real blocks, and their numbers
+  come from bench reports.
+- A format reference with numbered sections holds the detail.
+- Lives in: `docs/`, `docs/glossary.toml`, `ww_tape_figures`, `ww_tape_book_outputs`.
+- Tested: `book_pages.rs`, `book.rs`; `just book-check`.
+- Docs: [For writers](docs/writers.md), [Glossary](docs/glossary.md).
+- Open: tested code in the guide chapters still without (`aligned.md`, `damage.md`, `damaged_pieces.md`,
+  `integrity.md`).
+- Open: screenshots of autorange and damage once eventfull draws them.
 
-  The book runs in parts by reading level: a first tape, then building, writing, reading and damage, then options and internals. Glossary terms and code links carry a card on hover, and a stale name fails `just book-check`. The pages' `rust` blocks are sections of tests that run, their figures are drawn from real blocks, and their numbers come from bench reports. A format reference with numbered sections holds the detail.
+### ✅ BOOK-5 fields-images-over-time
 
-  Open: the chapters that are still stubs, tested code in every guide chapter, and screenshots of autorange and damage once eventfull draws them.
+- A chapter explains grid tracks: fixed axes, tiles and the box query.
+- It covers the time pyramid of a region and the space overviews, with the level a viewer picks, and shows where
+  per-tile overviews end.
+- Two cases run in tests: `example_thermal`, a plate of sensors, and `example_images`, an image sequence in three tile
+  sizes.
+- Every number on the page comes from their runs.
+- Lives in: `docs/grids.md`, `examples/example_thermal`, `examples/example_images`.
+- Tested: `thermal.rs`, `images.rs`.
+- Docs: [Fields and images over time](docs/grids.md), [example_thermal](examples/example_thermal/README.md),
+  [example_images](examples/example_images/README.md).
 
-  Read more: [For writers](docs/writers.md), [Glossary](docs/glossary.md).
+### ✅ BOOK-6 book-kit-own-repo
 
-- ✅ **BOOK-5 Fields and images over time**
+- The book kit, `vhrd_zensical`, lives in a repository of its own and replaces spirit_level's book extension.
+- `vz prep` writes the code index, the cards and the footer stamp (`just book-refs`).
+- The lexers are `vz-console` and `vz-rust`.
+- The long forms of `abbreviation-first-use` live in `docs/abbreviations.toml`, read by the kit.
+- Lives in: `justfile` (`kit`), `zensical.toml`, `docs/abbreviations.toml`.
+- Refs: BOOK-7 (where the kit comes from).
 
-  A chapter explains grid tracks: fixed axes, tiles and the box query. It covers the time pyramid of a region and the space overviews, with the level a viewer picks. It also shows where per-tile overviews end. Two cases run in tests: `example_thermal`, a plate of sensors, and `example_images`, an image sequence in three tile sizes. Every number on the page comes from their runs.
+### ✅ BOOK-7 book-kit-pypi
 
-  Read more: [Fields and images over time](docs/grids.md), [example_thermal](examples/example_thermal/README.md), [example_images](examples/example_images/README.md). Tests `thermal.rs`, `images.rs`.
+- The justfile pins `vhrd-zensical[zensical]` at one version from PyPI, not a git tag.
+- `just book-check` installs a wheel and compiles nothing.
+- Lives in: `justfile` (`kit`).
+- Docs: [For writers](docs/writers.md).
 
-- ✅ **BOOK-6 The book kit from its own repository**
+### ✅ BOOK-8 book-parts-reading-level
 
-  The book pins `vhrd_zensical` in the justfile; `vz prep` writes the code index, the cards and the footer stamp,
-  replacing spirit_level's book extension. The lexers are now `vz-console` and `vz-rust`, and the long forms of
-  `abbreviation-first-use` live in `docs/abbreviations.toml`, read by the kit, not `spirit_level.toml`.
-
-- ✅ **BOOK-7 The book kit from PyPI**
-
-  The justfile pins `vhrd-zensical[zensical]` at one version from PyPI, not a git tag: `just book-check` installs a
-  wheel and compiles nothing.
-
-  Read more: [For writers](docs/writers.md).
-
-- ✅ **BOOK-8 The book in parts by reading level**
-
-  The book runs Introduction, Basic, Advanced and Nomicon, then the Reference and Articles shelves. Each part opens with
-  a landing page.
-
-  - `vz check` keeps the order from `book_checks.toml` in `just test` and `just book-check`: no step down a level, a
-    level on every page, no bare `rust` fence, no stale generated file.
-  - Every `rust` block includes a section of a test that runs.
-  - Tests write every program output a page shows into `docs/generated/`.
-  - The pages meet spl's reading lints, apart from a snippet include that spl counts as prose.
-  - The format reference shows each byte layout as a table, which a test holds to the module docs.
-
-  Read more: [For writers](docs/writers.md).
+- The book runs Introduction, Basic, Advanced and Nomicon, then the Reference and Articles shelves.
+- Each part opens with a landing page.
+- `vz check` keeps the order from `book_checks.toml` in `just test` and `just book-check`: no step down a level, a
+  level on every page, no bare `rust` fence, no stale generated file.
+- Every `rust` block includes a section of a test that runs.
+- Tests write every program output a page shows into `docs/generated/` (`ww_tape_book_outputs`, `just book-outputs`).
+- The pages meet spl's reading lints, apart from a snippet include that spl counts as prose.
+- The format reference shows each byte layout as a table, which a test holds to the module docs.
+- Lives in: `book_checks.toml`, `zensical.toml`, `docs/generated/`, `ww_tape_book_outputs`.
+- Tested: `book_pages.rs`, `book.rs`; `just book-check`.
+- Docs: [For writers](docs/writers.md).
 
 ## Example and cases (`EX`)
 
-The book's running example and its other cases: `example_drive`, `example_rf`, `example_ethernet` and `example_wideband`, with what they share in `example_capture`.
+The book's running example and its other cases: `example_drive`, `example_rf`, `example_ethernet`,
+`example_wideband`, `example_settings`, `example_thermal` and `example_images`, with what they share in
+`example_capture`.
 
-- ✅ **EX-1 The drive's hour as code**
+### ✅ EX-1 drive-hour-as-code
 
-  `example_drive` records the drive motor controller's hour: log lines, mode, CAN frames, phase current with summaries and temperature, in a chain of pieces. `Drive::scaled` shrinks the data and the byte policies for figures, and a crash at any byte resumes to the bytes of the run without it. The RF capture (`example_rf`) records ComplexI16 IQ at 20 MS/s as the book's case for high rates. `cargo run -p example_drive` prints the story's numbers, and the tests pin them.
+- `example_drive` records the drive motor controller's hour: log lines, mode, CAN frames, phase current with
+  summaries and temperature, in a chain of pieces.
+- `Drive::scaled` shrinks the data and the byte policies for figures.
+- A crash at any byte resumes to the bytes of the run without it.
+- The RF capture (`example_rf`) records ComplexI16 IQ at 20 MS/s as the book's case for high rates.
+- `cargo run -p example_drive` prints the story's numbers, and the tests pin them.
+- Lives in: `examples/example_drive`, `examples/example_rf`.
+- Tested: `story.rs`, `damage.rs`, `rf.rs`; benches `drive`, `rf_core`, `rf_chain`.
+- Docs: [example_drive](examples/example_drive/README.md), [example_rf](examples/example_rf/README.md).
 
-  Read more: [example_drive](examples/example_drive/README.md), [example_rf](examples/example_rf/README.md). Tests `story.rs`, `damage.rs`, `rf.rs`.
+### ✅ EX-2 ethernet-wideband-cases
 
-- ✅ **EX-2 A 10 Gbps link and a 1 GS/s receiver**
+- `example_ethernet` records a protocol analyser on both directions of a 10 Gbps link: frames as raw-bytes events,
+  decoded headers as tracks related to their frames.
+- `example_wideband` records a 1 GS/s receiver in channels, each a series track with its own producer thread, over
+  several muxes and chains.
+- `just bench-ethernet` and `just bench-wideband` measure how much of the link and the band one PC keeps.
+- Lives in: `examples/example_ethernet`, `examples/example_wideband`.
+- Tested: `ethernet.rs`, `wideband.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  `example_ethernet` records a protocol analyser on both directions of a 10 Gbps link: frames as raw-bytes events, decoded headers as tracks related to their frames. `example_wideband` records a 1 GS/s receiver in channels, each a series track with its own producer thread, over several muxes and chains. `just bench-ethernet` and `just bench-wideband` measure how much of the link and the band one PC keeps.
+### ✅ EX-3 example-through-mux
 
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Tests `ethernet.rs`, `wideband.rs`.
+- `Drive::record` writes through a `TapeMux` from one thread in the story's fixed order, so the placement is the same
+  every run.
+- Each source uses the handle that fits it, and `Crashed::resume` resumes the mux to the bytes of the whole run.
+- The book's writer code comes from this path, and `example_drive::handles::record` runs one thread per source.
+- Lives in: `examples/example_drive` (`handles`).
+- Tested: `handles.rs`.
+- Docs: [The drive with one thread per source](docs/writing_thread.md#the-drive-with-one-thread-per-source).
 
-- ✅ **EX-3 The example writes through the mux**
+### ✅ EX-4 capture-memory-keep
 
-  `Drive::record` writes through a `TapeMux` from one thread in the story's fixed order, so the placement is the same every run. Each source uses the handle that fits it, and `Crashed::resume` resumes the mux to the bytes of the whole run. The book's writer code comes from this path, and `example_drive::handles::record` runs one thread per source.
+- `example_capture::window` runs a capture into chains of pieces in memory, each written by a mux of its own.
+- An analyser on a thread per chain reads each piece as it closes.
+- The pieces it keeps, with their neighbours, are copied to a store of their own; the rest leave memory unwritten.
+- `example_ethernet::ram` captures the 10 Gbps link in a chain per port and keeps the pieces around each TCP reset.
+- It writes the resets it finds to a results chain.
+- `example_wideband::ram` captures a 250 MS/s receiver and keeps the pieces around each burst, found by energy
+  detection on the summary nodes alone.
+- `just bench-ethernet` and `just bench-wideband` measure the capture's pace, the triage's speed and the bytes kept.
+- Lives in: `examples/example_capture` (`window`), `examples/example_ethernet` (`ram`), `examples/example_wideband`
+  (`ram`).
+- Tested: `window.rs`, `ethernet_ram.rs`, `wideband_ram.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  Read more: [The drive with one thread per source](docs/writing_thread.md#the-drive-with-one-thread-per-source). Tests `handles.rs`.
+### ✅ EX-5 crate-per-case
 
-- ✅ **EX-4 Capture into memory, keep what matters**
+- Each case is a crate of its own: `example_drive`, `example_rf`, `example_ethernet`, `example_wideband`,
+  `example_settings`, `example_thermal` and `example_images`.
+- What they share, the memory window and the RF signal, is in `example_capture`, so no case depends on another.
+- `window::start` and each capture case's `start` return a running pipeline.
+- It hands out its memory window, the pieces in memory and each mux's watch, so a viewer follows it live.
+- Each capture case has a headless binary whose `main` reads like a block diagram of its threads.
+- Lives in: `examples/`.
+- Tested: `window.rs`.
+- Docs: [The pipeline](docs/protocol_analyser.md#the-pipeline), [example_capture](examples/example_capture/README.md).
 
-  `example_capture::window` runs a capture into chains of pieces in memory, each written by a mux of its own. An analyser on a thread per chain reads each piece as it closes. The pieces it keeps, with their neighbours, are copied to a store of their own, and the rest leave memory unwritten.
+### ✅ EX-6 payload-compression-measured
 
-  `example_ethernet::ram` captures the 10 Gbps link in a chain per port and keeps the pieces around each TCP reset. It writes the resets it finds to a results chain. `example_wideband::ram` captures a 250 MS/s receiver and keeps the pieces around each burst, found by energy detection on the summary nodes alone. `just bench-ethernet` and `just bench-wideband` measure the capture's pace, the triage's speed and the bytes kept.
+- `example_ethernet` records its `frames` payloads raw, as its payloads are random like encrypted traffic.
+- `Link::payload(PayloadMix::Plain)` makes a synthetic plaintext mix whose payloads compress.
+- `just bench-ethernet` measures both mixes with `PayloadCodec` Raw and Auto: the bytes kept and the CPU time a frame
+  takes.
+- `just bench-wideband` measures the bytes and CPU time a sample takes under each sample codec.
+- Lives in: `examples/example_ethernet`, `examples/example_wideband`.
+- Tested: `ethernet.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md),
+  [Keeping the bursts of a fast band](docs/wideband.md).
 
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Tests `window.rs`, `ethernet_ram.rs`, `wideband_ram.rs`.
+### 🚧 EX-8 rayon-case-triage
 
-- ✅ **EX-5 A crate per case, its pipeline a library**
-
-  Each case is a crate of its own: `example_drive` the book's running example, `example_rf`, `example_ethernet` and `example_wideband`. What they share, the memory window and the RF signal, is in `example_capture`, so no case depends on another. `window::start` and each case's `start` return a running pipeline. It hands out its memory window, the pieces in memory and each mux's watch, so a viewer follows it live. Each case has a headless binary whose `main` reads like a block diagram of its threads.
-
-  Read more: [The pipeline](docs/protocol_analyser.md#the-pipeline), [example_capture](examples/example_capture/README.md). Tests `window.rs`.
-
-- ✅ **EX-6 Payload compression measured on the cases**
-
-  `example_ethernet` records its `frames` payloads raw, as its payloads are random like encrypted traffic, and `Link::payload(PayloadMix::Plain)` makes a synthetic plaintext mix whose payloads compress. `just bench-ethernet` measures both mixes with `PayloadCodec` Raw and Auto: the bytes kept and the CPU time a frame takes. `just bench-wideband` measures the bytes and CPU time a sample takes under each sample codec.
-
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md), [Keeping the bursts of a fast band](docs/wideband.md). Test `ethernet.rs`.
-
-- 🚧 **EX-8 Rayon on the cases' captured data**
-
-  `example_ethernet`'s triage decodes the chunks of a closed piece on a rayon pool. `RamCapture::triage_threads` sets its size, by default 2 threads a chain. `just bench-ethernet` runs the largest capture with each size of the pool. rayon is a dependency of the example crates only. The kept pieces' copy and `example_wideband`'s triage stay sequential.
-
-  Read more: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md). Test `ethernet_ram.rs`.
+- `example_ethernet`'s triage decodes the chunks of a closed piece on a rayon pool.
+- `RamCapture::triage_threads` sets its size, by default 2 threads a chain.
+- `just bench-ethernet` runs the largest capture with each size of the pool.
+- rayon is a dependency of the example crates only.
+- Lives in: `examples/example_ethernet` (`ram`).
+- Tested: `ethernet_ram.rs`.
+- Docs: [Keeping what matters of a 10 Gbps link](docs/protocol_analyser.md).
+- Open: the kept pieces' copy (`example_capture::window`) and `example_wideband`'s triage stay sequential.
 
 ## Repository (`REPO`)
 
 Crates, checks, fuzzing and benches.
 
-- ✅ **REPO-84 spirit_level checks in `just lint`**
+### 🚧 REPO-1 crates-by-what-they-touch
 
-  `just lint` and CI run `spl check` with every lint of `spirit_level.toml`. The prose lints read the book, the READMEs, AGENTS.md and the CHANGELOG. Every crate inherits the workspace lints, the panic-class set included.
+- `ww_tape` writes and reads tapes on sinks and sources without std.
+- `ww_tape_codecs` holds the codecs, `ww_tape_summary` the summaries, and `ww_tape_fs` everything that names a path.
+- The writer, chain and resume build with alloc only, and the codecs build for wasm32 without std (`just check`).
+- The codecs work on slices.
+- Memory tapes keep their bytes in extents that never move, and `MemPieces::drop_front` frees a tape's oldest pieces.
+- A reader checks payload CRCs as `OpenOptions::check_payloads` says: by default a file is checked and a memory tape
+  of this process is not.
+- Lives in: the workspace crates; features `alloc` and `std` of `ww_tape`.
+- Tested: `just check`; fuzz target `tape-stores`.
+- Docs: [The crates](docs/tape.md#the-crates).
+- Open: definition records without std (`ww_tape`'s owned describe records need `std`), which wait on owned types in
+  `shrink_wrap` and `ww_version`.
 
-- ✅ **REPO-85 Benches that rerun the book's numbers**
+### ✅ REPO-84 spirit-level-in-lint
 
-  Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and records the machine and its load with each table. `just bench-book` reruns every number of "Sizes and speeds" into the running machine's directory, `docs/bench/x86_64` or `docs/bench/aarch64`. `ww_tape_figures` draws each chart and table with every machine, named by its hardware, and a test keeps them and the numbers of the prose current.
+- `just lint` and CI run `spl check` with every lint of `spirit_level.toml`.
+- The prose lints read the book, the READMEs, AGENTS.md, the CHANGELOG and this file.
+- Every crate inherits the workspace lints, the panic-class set included.
+- Lives in: `spirit_level.toml`, `justfile` (`lint`).
 
-  Read more: [Sizes and speeds](docs/sizes.md).
+### ✅ REPO-85 benches-rerun-book-numbers
 
-- ✅ **REPO-86 The big tier of spirit_level, with a crate map**
+- Every bench binary takes `--json FILE`, `--color`, `--version` and shell completion through `ww_tape_bench`, and
+  records the machine and its load with each table.
+- `just bench-book` reruns every number of "Sizes and speeds" into the running machine's directory,
+  `docs/bench/x86_64` or `docs/bench/aarch64`.
+- `ww_tape_figures` draws each chart and table with every machine, named by its hardware.
+- A test keeps the figures and the numbers of the prose current.
+- Lives in: `ww_tape_bench`, `ww_tape_bench_report`, `ww_tape_benchmarks`, `ww_tape_figures`.
+- Docs: [Sizes and speeds](docs/sizes.md), [Running the benches](docs/benches.md).
 
-  `spirit_level.toml` extends the big tier, the ai add-on and the units sets.
+### ✅ REPO-86 spirit-level-big-tier
 
-  - The crate map puts every crate in a layer, from the codecs up to the figures. spl checks each edge of cargo's graph against it.
-  - `ww_tape_codecs`, `ww_tape` and `ww_tape_summary` are marked no_std and wasm, and spl builds them so.
-  - The workspace forbids unsafe code. The crates the map marks unsafe allow it in their own `[lints]`.
-  - Heap tests, the memory bench and fuzz cases count allocations through one allocator, `ww_tape_testalloc`.
-  - Clippy's pedantic and cargo groups are on.
-
-- 🚧 **REPO-1 Crates by what they touch**
-
-  `ww_tape` writes and reads tapes on sinks and sources without std, `ww_tape_codecs` holds the codecs and `ww_tape_summary` the summaries. `ww_tape_fs` holds everything that names a path. The writer, chain and resume build with alloc only, and the codecs build for wasm32 without std.
-
-  The codecs work on slices. Memory tapes keep their bytes in extents that never move, and `MemPieces::drop_front` frees a tape's oldest pieces. A reader checks payload CRCs as `OpenOptions::check_payloads` says: by default a file is checked and a memory tape of this process is not.
-
-  Open: std-free definition records (owned types in `shrink_wrap` and `ww_version`), integrity levels, a seal.
-
-  Read more: [The crates](docs/tape.md#the-crates).
+- `spirit_level.toml` extends the big tier, the ai add-on and the units sets.
+- The crate map puts every crate in a layer, from the codecs up to the figures; spl checks each edge of cargo's graph
+  against it.
+- `ww_tape_codecs`, `ww_tape` and `ww_tape_summary` are marked no_std and wasm, and spl builds them so.
+- The workspace forbids unsafe code; the crates the map marks unsafe allow it in their own `[lints]`.
+- Heap tests, the memory bench and fuzz cases count allocations through one allocator, `ww_tape_testalloc`.
+- Clippy's pedantic and cargo groups are on.
+- Lives in: `spirit_level.toml`, `Cargo.toml` (`[workspace.lints]`), `ww_tape_testalloc`.
 
 ## Dropped and superseded
 
@@ -633,7 +1035,8 @@ Nothing yet.
 
 ## Former ids
 
-The first entries came from WireWeaver with `STD` ids, and later ones took `TAPE` ids. Entries moved between areas keep a row here too.
+The first entries came from WireWeaver with `STD` ids, and later ones took `TAPE` ids. Entries moved between areas keep
+a row here too.
 
 | Former | Now |
 | --- | --- |
