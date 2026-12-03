@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- A resume on Windows cuts a torn end; it failed with access denied (WRITE-2).
+
 ## [0.17.4] - 2026-12-02
 
 ### Features

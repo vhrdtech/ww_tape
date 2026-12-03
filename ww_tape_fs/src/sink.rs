@@ -186,9 +186,13 @@ impl TapeSink for FileSink {
     type Error = FsError;
 
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), FsError> {
-        self.file
-            .file_mut()
-            .write_all(bytes)
+        let file = self.file.file_mut();
+        // on Windows the file is open to write, not to append (lock::open_file), and a positional read moves its
+        // pointer
+        #[cfg(windows)]
+        io::Seek::seek(file, io::SeekFrom::End(0))
+            .map_err(io_err("writing the file", &self.path))?;
+        file.write_all(bytes)
             .map_err(io_err("writing the file", &self.path))
     }
 
@@ -633,6 +637,30 @@ mod tests {
         let sink = FileSink::reopen(&path).unwrap().unwrap();
         lock::FAKE_MAGIC.with(|m| m.set(None));
         assert_eq!(sink.warning(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A reopened file is cut to a length and appended to after it, also after a positional read: a resume's cut of
+    /// a torn end. On Windows a file opened to append can't be cut.
+    #[test]
+    fn a_reopened_file_is_cut_and_appended_to() {
+        let dir = std::env::temp_dir().join(format!("ww_tape_sink_cut_{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.wwt");
+        let mut sink = FileSink::create(&path).unwrap();
+        sink.write_all(b"abcdef").unwrap();
+        drop(sink);
+        let mut sink = FileSink::reopen(&path).unwrap().unwrap();
+        sink.truncate(3).unwrap();
+        let mut b = [0; 2];
+        sink.read_at(0, &mut b).unwrap();
+        assert_eq!(&b, b"ab");
+        sink.write_all(b"xy").unwrap();
+        sink.read_at(1, &mut b).unwrap();
+        sink.write_all(b"z").unwrap();
+        drop(sink);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abcxyz");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
