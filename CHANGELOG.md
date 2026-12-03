@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-03
+
 ### Features
 
 - `Chunk::read_prefix` and `prefix_len`: a chunk's head and chosen columns from the block's first bytes, each segment held checked (READ-9).
