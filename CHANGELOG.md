@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-03
+
 ### Features
 
 - `ww_tape_fs::mapped` on Windows: a view of the sealed bytes, files known by volume serial and file id (READ-7).
