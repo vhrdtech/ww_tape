@@ -1,6 +1,7 @@
 # ww_tape features and roadmap
 
-This file is the one place where the status of ww_tape's features is kept. It lists what works, what is being built and what is planned.
+This file is the one place where the status of ww_tape's features is kept. It lists what works, what is being built
+and what is planned.
 
 ## How to use this file
 
@@ -14,118 +15,212 @@ This file is the one place where the status of ww_tape's features is kept. It li
   - 🧪 done and tested on the host, still to check on hardware
   - 🐛 known bug, not yet fixed (the item says how to hit it)
 - **Target** is the release an item is planned for. `v0.5` is WireWeaver's next release; no tag means not scheduled.
-- **IDs** carry their area's prefix (`FMT-1`, `WRITE-6`) and are stable: never renumber or reuse one. A new item takes the next free number of its area.
-- An item moved to another area takes a new id there. Its old id is never reused and gets a row under [Former ids](#former-ids), as do the `STD` and `TAPE` ids of the first entries.
+- **IDs** carry their area's prefix (`FMT-1`, `WRITE-6`) and are stable: never renumber or reuse one. A new item takes
+  the next free number of its area.
+- An item moved to another area takes a new id there. Its old id is never reused and gets a row under
+  [Former ids](#former-ids), as do the `STD` and `TAPE` ids of the first entries.
 - Use the ID in commit messages, CHANGELOG entries and code comments such as `// TODO(FMT-1): ...` in the source.
-- When talking to people, name an ID with a short slug from its title, such as `FMT-4 index-close-tail`, never bare.
-- IDs of other areas (`TR`, `API`, `INT`) belong to [WireWeaver](https://github.com/vhrdtech/wire_weaver). So do `ww_tap`, `ww_tape_bundle` and `tests/tape_identity`.
-- Each area starts with a line on what it covers. Done items come first, then open ones by target.
-- An item has a heading line that names the feature and two to five plain sentences on what works today. A last line says where to read more. An open part takes one sentence. History stays in git and the CHANGELOG.
-- When work finishes, update its item in the same change: mark it ✅ and add a pointer to a page, crate or test. Never delete a done item.
+- When talking to people, name an ID with the slug of its heading, such as `FMT-4 index-close-tail`, never bare.
+- IDs of other areas (`TR`, `API`, `INT`) belong to [WireWeaver](https://github.com/vhrdtech/wire_weaver). So do
+  `ww_tap`, `ww_tape_bundle` and `tests/tape_identity`.
+- Each area starts with a line on what it covers. Its items follow sorted by ID.
+- An item's heading holds its status, ID, slug and target. A short list follows:
+  - what works today, one fact per line;
+  - `Lives in:` the crates, modules and types;
+  - `Tested:` tests, golden files, fuzz targets and benches;
+  - `Docs:` the pages to read;
+  - `Open:` what is missing;
+  - `Refs:` items of other areas and projects.
+- History stays in git and the CHANGELOG.
+- When work finishes, update its item in the same change: mark it ✅ and add a pointer to a page, crate or test.
+  Never delete a done item.
 - An item that turns out obsolete moves to [Dropped and superseded](#dropped-and-superseded) with a one-line reason.
-- A new idea goes into its area with 💡 as its status. Small gaps in the code stay as `TODO` comments; only gaps that limit users or block a feature get an item.
+- A new idea goes into its area with 💡 as its status. Small gaps in the code stay as `TODO` comments; only gaps that
+  limit users or block a feature get an item.
 
 ## Format (`FMT`)
 
 The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_tape`.
 
-- ✅ **FMT-1 Tape blocks and records** · `v0.5`
+### ✅ FMT-1 tape-blocks-records · `v0.5`
 
-  A tape is a run of blocks, each with a 32-byte header, its records and a CRC-32C, never padded. A record holds a track, a time delta, a length and the item's bytes, stored raw or as lz4. A block of a later version or an unknown kind is checked and skipped by its length, not taken for damage. Nothing in a block names its producer: WireWeaver's link tap (TR-14) and eventfull (CORE-19) both write tapes.
+- A tape is a run of blocks: a 32-byte header, records and a CRC-32C, never padded.
+- A record holds a track, a time delta, a length and the item's bytes, stored raw or as lz4.
+- A block of a later version or an unknown kind is checked and skipped by its length, not taken for damage.
+- No block names its producer: WireWeaver's link tap and eventfull both write tapes.
+- Lives in: `ww_tape` (`Block`, `HEADER_LEN`), `ww_tape::stream`, `ww_tape::walk`.
+- Tested: golden files `v1.hex`, `v1-coded.hex`; tests cut and flip every byte; fuzz targets `tape-reader`,
+  `tape-reader-hostile`, `tape-records-hostile`.
+- Docs: [Blocks](docs/blocks.md#blocks).
+- Open: preallocating piece files.
+- Refs: TR-14 (WireWeaver's link tap), eventfull CORE-19.
 
-  Open: splitting a recording into files by size or time, and preallocating them.
+### ✅ FMT-3 chunk-blocks · `v0.5`
 
-  Read more: [Blocks](docs/blocks.md#blocks). Tests cut and flip every byte; fuzz target `tape-reader`.
+- A chunk block holds one stretch of one track's events or samples, read in place.
+- Its head places it in its track without an index and has a CRC of its own.
+- The payload has a CRC per 64 KiB segment (`SEGMENT_SHIFT`), so a flipped bit costs one segment.
+- In an aligned file every chunk payload starts on a 4 KiB boundary, and small blocks fill the gaps.
+- Lives in: `ww_tape::chunk` (`Chunk`, `ChunkHead`).
+- Tested: golden file `v1-chunks.hex`; `chunk::tests`, `pieces.rs`; fuzz targets `tape-chunk`, `tape-chunk-hostile`.
+- Docs: [Chunks from columns](docs/columns.md).
 
-- ✅ **FMT-3 Chunk blocks** · `v0.5`
+### ✅ FMT-4 index-close-tail · `v0.5`
 
-  A chunk block holds one stretch of one track's events or samples, read in place. Its head places it in the track without an index. The head has a CRC of its own, and the payload has one for every 64 KiB, so a flipped bit costs one segment. In an aligned file every chunk payload starts on a 4 KiB boundary, and small blocks fill the gaps.
+- A checkpoint index every 4 MiB (`DEFAULT_CHECKPOINT_BYTES`) lists the blocks since the one before, so a crash costs
+  at most the open chunk.
+- A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
+- The close holds a BLAKE3 hash of the piece's content.
+- Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
+- Lives in: `ww_tape::index`, `ww_tape::piece` (`Close`, `Tail`).
+- Tested: golden file `v1-index.hex`; `index::tests`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [Index, close and tail](docs/format.md#index-close-and-tail).
 
-  Read more: [Chunks from columns](docs/columns.md). Golden file `v1-chunks.hex`; fuzz target `tape-chunk`.
+### ✅ FMT-6 series-tracks · `v0.5`
 
-- ✅ **FMT-4 Index, close and tail** · `v0.5`
+- A track holds either events or a series.
+- A series track states the type of one value, its period and the scale of the stored numbers.
+- The period is an exact ratio of ticks per sample.
+- A batch of fixed-point values becomes chunk columns without a float.
+- A series track has no records: each chunk carries its own grid and scale (FMT-10).
+- Lives in: `ww_tape::series`.
+- Tested: golden file `v1-series.hex`; `series.rs`; fuzz targets `tape-series`, `tape-series-hostile`.
+- Docs: [Series](docs/series.md).
 
-  A checkpoint index every 4 MiB lists the blocks since the one before, so a crash costs at most the open chunk. A closed piece ends with a final index sorted by track, a close block and a fixed tail. A reader finds the tail from the end of the file. The close holds a BLAKE3 hash of the piece's content. Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
+### ✅ FMT-7 raw-media-sessions-gaps · `v0.5`
 
-  Read more: [Index, close and tail](docs/format.md#index-close-and-tail). Golden file `v1-index.hex`; fuzz target `tape-index`.
+- Every block carries a session tag, and seq numbers count per session, so stale blocks of an earlier session end
+  the data.
+- Blank bytes are 0x00 or 0xFF (`is_blank`).
+- A blank or damaged stretch followed by the session's next block is a gap, not the end.
+- A block seen twice with the same bytes is dropped; with other bytes the later one wins and is reported.
+- Lives in: `ww_tape::session`, `ww_tape::walk`, `Medium::Raw`.
+- Tested: `media.rs`; fuzz target `tape-reader-hostile`.
+- Docs: [Where the data ends on a raw card](docs/raw_media.md).
 
-- ✅ **FMT-6 Series tracks** · `v0.5`
+### ✅ FMT-8 pieces-padded-4kib · `v0.5`
 
-  A track holds either events or a series. A series track states the type of one value, its period and the scale of the stored numbers. The period is an exact ratio of ticks per sample. A batch of fixed-point values becomes chunk columns without a float. A series track has no records: each chunk carries its own grid and scale (FMT-10).
+- A closed piece is a multiple of 4 KiB long: the writer pads the close block, which states its padding.
+- Pieces so clone back to back into one file on btrfs and XFS, with nothing between them.
+- Blocks inside a piece stay unaligned.
+- Lives in: `ww_tape::piece` (`Close`).
+- Tested: `piece::tests::close_padding_ends_the_piece_on_4_kib`, `pieces.rs` (`closed_pieces_clone_back_to_back`).
+- Docs: [The 4 KiB end and cloning](docs/pieces.md#the-4-kib-end-and-cloning).
 
-  Read more: [Series](docs/series.md). Golden file `v1-series.hex`; fuzz target `tape-series`.
+### ✅ FMT-10 chunk-own-grid-scale
 
-- ✅ **FMT-7 Sessions, gaps and duplicates on raw media** · `v0.5`
+- A series chunk's head carries its grid and scale, so the chunk times and scales its samples alone.
+- A track's timeline is built from chunk heads in any order: it checks each chunk against its neighbours and names
+  the gaps.
+- `TapeReader::series_timeline` builds it from the index, reading a head only where a grid starts (FMT-16).
+- Lives in: `ww_tape::series`, `ww_tape::reader`.
+- Tested: `series.rs`; fuzz targets `tape-series`, `tape-series-hostile`.
+- Docs: [Grids](docs/series.md#grids-where-samples-are-in-time).
 
-  Every block carries a session tag, and seq numbers count per session, so stale blocks of an earlier session end the data. Blank bytes are 0x00 or 0xFF. A blank or damaged stretch followed by the session's next block is a gap, not the end. A block seen twice with the same bytes is dropped; with other bytes the later one wins and is reported.
+### ✅ FMT-11 track-relations
 
-  Read more: [Where the data ends on a raw card](docs/raw_media.md).
+- A track's items relate to another track's items by a named relation, such as a source, a parent or a context.
+- The writer gives the meaning; ww_tape stores the values as a chunk column.
+- A relation that never decreases is searched by lower bound, and the writer keeps it in order across cuts and
+  resumes.
+- A caller may accept a break in that order: the tape marks it (`FLAG_RELATION_BREAK`), and readers refuse a decrease
+  that is not marked.
+- Lives in: `ww_tape::writer::relations`, `RelationSet`, `RelationIndex`.
+- Tested: `relations.rs`; fuzz targets `tape-times`, `tape-index`; bench `relations`.
+- Docs: [Relation columns](docs/format.md#relation-columns).
+- Open: postings and dictionary blocks (`RelationIndex::Postings`, `Dictionary`, block kinds 11 and 12 reserved), and
+  values stored only in the index (`RelationIndex::IndexOnly`).
 
-- ✅ **FMT-8 Closed pieces padded to 4 KiB** · `v0.5`
+### ✅ FMT-13 series-sample-flags
 
-  A closed piece is a multiple of 4 KiB long. Pieces so clone back to back into one file on btrfs and XFS, with nothing between them. The writer pads the close block, which states its padding. Blocks inside a piece stay unaligned.
+- A series chunk keeps its samples' flag words as runs of samples sharing a word, in a `Flags` column of codec
+  `FLAG_RUNS`.
+- Only a chunk with a flagged sample has the column, so an unflagged series keeps its bytes.
+- A chunk holds at most `FLAG_RUNS_MAX` (4096) runs; the writer completes it before one more.
+- Readers take the runs per chunk (`Chunk::flag_runs`, `SeriesSamples::flag_runs`), and summaries derive their flags
+  from them.
+- Lives in: `ww_tape_codecs::flag_runs`, `ww_tape::chunk`.
+- Tested: golden file `v1-series.hex`; `series_flags.rs`, `mux_resume.rs`; fuzz targets `tape-flags`,
+  `tape-flags-hostile`.
+- Docs: [Sample flags](docs/format.md#sample-flags).
 
-  Read more: [The 4 KiB end and cloning](docs/pieces.md#the-4-kib-end-and-cloning).
+### ✅ FMT-14 integrity-levels-seal
 
-- ✅ **FMT-10 Series chunks carry their own grid and scale**
+- A piece names its level in its head: `Full` computes every CRC and hash, `CrcOnly` no hashes, `None` no payload
+  CRCs either.
+- Below `Full` the hashes hold zero and each index entry is marked unhashed.
+- At `None` each chunk is marked `FLAG_PAYLOAD_UNCHECKED` and reads as `Checked::Unprotected`.
+- Chunk head CRCs and every structure block stay checked, so framing, resume and salvage work at every level.
+- Verify checks the structure, the chain check links by id (`ChainLink::Unproven`), and `range_hash` hashes the
+  chunks' bytes.
+- A seal raises a closed piece to `Full`, byte for byte what a `Full` writer writes from the same calls.
+- Seals: `TapeWriter::seal_on`, `MemPieces::seal` (a sealed copy swapped in), `ww_tape_fs::writer::seal` (in place,
+  each piece head written last).
+- Lives in: `ww_tape::writer::seal`, `Integrity`.
+- Tested: golden files `v1-level-full.hex`, `v1-level-crc-only.hex`, `v1-level-none.hex`; `integrity.rs`; fuzz
+  targets `tape-seal`, `tape-resume` at every level; bench `levels`.
+- Docs: [Fewer checks, sealed later](docs/integrity.md).
 
-  A series chunk's head carries its grid and scale, so the chunk times and scales its samples alone. A track's timeline is built from chunk heads in any order: it checks each chunk against its neighbours and names the gaps. `TapeReader::series_timeline` builds it from the index, reading a head only where a grid starts (FMT-16).
+### ✅ FMT-15 grid-fixed-axes
 
-  Read more: [Grids](docs/series.md#grids-where-samples-are-in-time). Fuzz targets `tape-series` and `tape-series-hostile`.
+- A `GridDef` takes up to 31 fixed axes beside time (`GRID_FIXED_AXES_MAX`), each cut into tiles, with regular or
+  listed coordinates and a downsample flag.
+- A series is the grid of no fixed axes and writes the bytes it wrote before.
+- A chunk holds one tile, and its head carries the tile's coordinates.
+- Its index entry packs them into a tile number: bit fields of ⌈log2(tiles)⌉ bits per axis in a u128.
+- `TapeReader::grid_tiles` finds the chunks of a time range and a box of cells from the index alone.
+- Index entries are 128 bytes (`ENTRY_LEN`) with bytes 120..128 reserved; readers read the first 120
+  (`ENTRY_READ_LEN`), so pieces of 120-byte entries still read.
+- `GridHandle` (`TapeMux::grid`, `grid_box`) splits a time step into the open chunk of each tile, and completes the
+  tiles' chunks together by steps, bytes or latency.
+- Edge tiles hold the cells left over, and a tile no box holds is never written.
+- A step that fits no chunk is refused, never split.
+- Each tile has a time pyramid of its own: summary blocks of kind 17 (`BlockKind::TileSummary`) with the tile's
+  coordinates, indexed by tile number.
+- `TapeReader::grid_summaries` finds a level's blocks of the tiles in a box; `region_timeline` merges them, weighting
+  each tile by cells times steps.
+- Space overviews: level k halves every downsampled axis k times, each cell holding the min, max and mean per channel.
+- One overview chunk per level follows each tile chunk; `TileLayout::level_for` picks the level for a pixel size.
+- A resumed mux rebuilds the tile trees as it does the series trees.
+- Lives in: `ww_tape::grid` (`TileLayout`), `ww_tape::series` (`GridDef`), `ww_tape::reader::grid`,
+  `ww_tape_mux::grid`, `ww_tape_summary::region`, `ww_tape_summary::overview`.
+- Tested: golden files `v1-index.hex`, `v1-grid-{1,2,5,31}.hex`, `v1-grid-summary.hex`, `v1-overview.hex`; tests
+  `grids.rs`, `mux_grids.rs`, `mux_grid_summaries.rs`, `mux_grid_overviews.rs`, `reserved.rs`, `grid::tests`,
+  `index::tests`, `tile_tests`; fuzz targets `tape-grid`, `tape-grid-hostile`, `tape-index`, `tape-summary`,
+  `tape-summary-hostile`.
+- Docs: [Fields and images over time](docs/grids.md), [Fixed axes and tiles](docs/format.md#fixed-axes-and-tiles),
+  [Summaries of tiles](docs/format.md#summaries-of-tiles), [Space overviews](docs/format.md#space-overviews),
+  [Index entries](docs/format.md#index-entries).
+- Refs: BOOK-5 (the book chapter).
 
-- ✅ **FMT-11 Track relations**
+### ✅ FMT-16 grid-start-marks
 
-  A track's items can relate to another track's items by a named relation, such as a source, a parent or a context. The writer gives the meaning; ww_tape stores the values as a chunk column. A relation that never decreases is searched by lower bound, and the writer keeps it in order across cuts and resumes. A caller may accept a break in that order: the tape marks it, and readers refuse a decrease that is not marked.
+- A series chunk of level 0 is a grid start where its grid or scale changes or it comes out of sample order.
+- It carries `FLAG_GRID_START` in its header and bit 3 in its index entry, the bits an events chunk's relation break
+  takes.
+- `TapeReader::series_timeline` builds a track's timeline from the entries, and `verify` checks the marks.
+- The timeline reads a head only at a mark, a piece's start, lost samples, a chunk out of file order or ticks that
+  don't fit.
+- The writer marks its own chunks, refuses a caller's chunk marked otherwise than due (`mark_grid_start`) and
+  restamps a relayed one.
+- Resumes and cuts keep the grids.
+- Lives in: `ww_tape::series`, `ww_tape::reader`, `ww_tape::index`.
+- Tested: `grid_starts.rs`; fuzz target `tape-series-hostile`.
+- Docs: [Grid starts](docs/format.md#grid-starts).
 
-  Open: postings and dictionary blocks, and values stored only in the index.
+### ✅ FMT-17 header-flags-only-mark
 
-  Read more: [Relation columns](docs/format.md#relation-columns). Tests `relations.rs`; fuzz targets `tape-times` and `tape-index`.
-
-- ✅ **FMT-13 Sample flags in series chunks**
-
-  A series chunk keeps its samples' flag words as runs of consecutive samples sharing a word, in a `Flags` column of codec `FLAG_RUNS`. Only a chunk with a flagged sample has the column, so an unflagged series keeps its bytes. A chunk holds at most `FLAG_RUNS_MAX` (4096) runs; the writer completes it before one more. Readers take the runs per chunk (`Chunk::flag_runs`, `SeriesSamples::flag_runs`), and summaries derive their flags from them.
-
-  Read more: [Sample flags](docs/format.md#sample-flags). Golden file `v1-series.hex`; tests `series_flags.rs`, `mux_resume.rs`; fuzz targets `tape-flags`, `tape-flags-hostile`.
-
-- ✅ **FMT-14 Integrity levels and a seal**
-
-  A piece names its level in its head: `Full` computes every CRC and hash, `CrcOnly` no hashes, `None` no payload CRCs either. Below `Full` the hashes hold zero and each index entry is marked unhashed; at `None` each chunk is marked `FLAG_PAYLOAD_UNCHECKED` and reads as `Checked::Unprotected`. Chunk head CRCs and every structure block stay checked, so framing, resume and salvage work at every level. Verify checks the structure, the chain check links by id (`ChainLink::Unproven`), and `range_hash` hashes the chunks' bytes.
-
-  A seal raises a closed piece to `Full`, byte for byte what a `Full` writer writes from the same calls. It comes as `TapeWriter::seal_on`, `MemPieces::seal` (a sealed copy swapped in), `ww_tape_fs::writer::seal` (in place, each piece head written last). Tests: golden pieces per level, the fuzz target `tape-seal`, `tape-resume` at every level, and the bench `levels`.
-
-  Read more: [Fewer checks, sealed later](docs/integrity.md).
-
-- ✅ **FMT-16 Index entries mark where a series grid starts**
-
-  A series chunk of level 0 is a grid start where its grid or scale changes or it comes out of sample order. It carries `FLAG_GRID_START` in its header and bit 3 in its index entry, the bits an events chunk's relation break takes. `TapeReader::series_timeline` builds a track's timeline from the entries, and `verify` checks the marks. The timeline reads a head only at a mark, a piece's start, lost samples, a chunk out of file order or ticks that don't fit. The writer marks its own chunks, refuses a caller's marked otherwise than due and restamps a relayed one; resumes and cuts keep the grids.
-
-  Read more: [Grid starts](docs/format.md#grid-starts). Tests `grid_starts.rs`; fuzz target `tape-series-hostile`.
-
-- ✅ **FMT-17 Header flags only mark**
-
-  A flag only marks: a reader that doesn't know it reads every byte of the block right. A body read another way is a block kind of its own, which such a reader skips as good. Coded records are kind 15, keyed puts kind 16 and tile summaries kind 17; header bits 0, 5 and 6 are retired. Header bits 1 and 3 belong to the block contract: a bit-1 block holds state outside the seq order, whatever its kind. A reader skips an unknown kind with bit 3 unchecked, and never resumes at one after damage.
-
-  Read more: [Header flags](docs/format.md#header-flags). Tests `keyed.rs`, `grid_summaries.rs`, `reserved.rs`; fuzz targets `tape-keyed-hostile`, `tape-summary-hostile`, `tape-records-hostile`.
-
-- 🚧 **FMT-15 Grids: series tracks with fixed axes**
-
-  A `GridDef` takes up to 31 fixed axes beside time, each cut into tiles, with regular or listed coordinates and a downsample flag. A series is the grid of none and keeps its bytes. A chunk holds one tile, and its head carries the tile's coordinates. Its index entry packs them into a tile number: bit fields of ⌈log2(tiles)⌉ bits per axis in a u128. `TapeReader::grid_tiles` finds the chunks of a time range and a box of cells from the index alone.
-
-  Index entries are 128 bytes: the fields before keep their offsets and bytes 120..128 are reserved for every kind. Each index block declares its entry length, and readers read the first 120 bytes of each entry, so pieces of 120-byte entries still read.
-
-  A `GridHandle` (`TapeMux::grid`, `grid_box`) takes a time step of the grid or of a box of its tiles. It splits the step into the open chunk of each tile. The tiles' chunks are completed together, by steps, bytes or latency.
-
-  Edge tiles hold the cells left over, and a tile no box holds is never written. A tile's time step that fits no chunk or block is refused, never split. A series is the grid of no fixed axes and writes the bytes it wrote before.
-
-  Each tile has a time pyramid of its own. An item is a time step, and a node holds the statistics of the tile's cells over its time run, per channel. A tile's summary block carries header flag `FLAG_TILE` and the tile's coordinates after the scale. Its index entry carries the tile number. Series summary blocks keep their bytes.
-
-  `TapeReader::grid_summaries` finds a level's blocks of the tiles in a box. `region_timeline` merges their nodes into the box's timeline, weighting each tile by cells times steps. A tile partly in the box counts whole. A resumed mux rebuilds the tile trees as it does the series trees.
-
-  Space overviews serve a zoomed-out view. Level k halves every downsampled axis k times and keeps the other axes and time. Each cell holds the min, max and mean per channel. One overview chunk per level follows each tile chunk, so levels stop where a tile extent stops halving evenly. `grid_tiles` takes the level from its box's layout, and `TileLayout::level_for` picks the level for a pixel size.
-
-  Open: a book chapter.
-
-  Read more: [Fixed axes and tiles](docs/format.md#fixed-axes-and-tiles), [Summaries of tiles](docs/format.md#summaries-of-tiles), [Space overviews](docs/format.md#space-overviews), [Index entries](docs/format.md#index-entries), [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread). Golden files `v1-index.hex`, `v1-grid-{1,2,5,31}.hex`, `v1-grid-summary.hex`, `v1-overview.hex`; tests `grids.rs`, `mux_grids.rs`, `mux_grid_summaries.rs`, `mux_grid_overviews.rs`, `reserved.rs`, `grid::tests`, `index::tests`, `tile_tests`; fuzz targets `tape-grid`, `tape-grid-hostile`, `tape-index`, `tape-summary`, `tape-summary-hostile`.
+- A flag only marks: a reader that doesn't know it reads every byte of the block right.
+- A body read another way is a block kind of its own, which such a reader skips as good.
+- Coded records are kind 15 (`BlockKind::CodedRecords`), keyed puts kind 16 (`KeyedPuts`), tile summaries kind 17
+  (`TileSummary`); header bits 0, 5 and 6 are retired.
+- Header bits 1 and 3 belong to the block contract: a bit-1 block (`FLAG_REPEAT`) holds state outside the seq order,
+  whatever its kind.
+- A reader skips an unknown kind with bit 3 as `Checked::Unchecked`, and never resumes at one after damage.
+- Lives in: `ww_tape` (`BlockKind`, the `FLAG_` constants).
+- Tested: `keyed.rs`, `grid_summaries.rs`, `reserved.rs`; fuzz targets `tape-keyed-hostile`, `tape-summary-hostile`,
+  `tape-records-hostile`.
+- Docs: [Header flags](docs/format.md#header-flags).
 
 ## Tracks, clocks and definitions (`TRACK`)
 
