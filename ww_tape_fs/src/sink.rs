@@ -538,6 +538,13 @@ pub(crate) fn none_at(path: &Path) -> bool {
 
 /// Sync the directory a file is in, so a new name survives a crash. Windows has no such call (NTFS
 /// journals names itself).
+#[cfg_attr(
+    not(unix),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "the same signature as on unix, where the sync can fail"
+    )
+)]
 fn sync_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
