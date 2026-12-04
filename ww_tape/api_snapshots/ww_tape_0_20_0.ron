@@ -1,7 +1,7 @@
 // ww_tape 0.20.0 traits and types, saved by `ww api save`.
 // Do not edit, bump the crate version and save a new snapshot instead.
-// shrink_wrap sha256: 5a71935c3cad9120c8e24925839fe69bd3cb98538b30b8f3fbfdab28e14378b5
-(magic: 2837124336, ww_self_version: (major: 0, minor: 7, patch: 0), root: (docs: [
+// shrink_wrap sha256: 677f913fe104ad1ef923b75f712f864b48890152a57fa09a187df0ecf3c95e24
+(magic: 2837124336, ww_self_version: (major: 0, minor: 4, patch: 0), root: (docs: [
     "Tape blocks: the unit a producer of records hands over, a live consumer reads and a log file is made of.",
     "",
     "A tape is the recording unit whatever it is recorded on: blocks handed over live, appended to a file, replayed.",
