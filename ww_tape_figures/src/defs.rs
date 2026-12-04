@@ -48,6 +48,7 @@ fn track(
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label,
         repeat,

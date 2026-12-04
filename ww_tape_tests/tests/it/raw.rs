@@ -418,6 +418,7 @@ fn items_or_a_schema_that_do_not_fit_are_refused() {
             bundle: RefVec::Slice { slice: &[] },
             krate: FullVersion::new("drive_api", Version::new(0, 1, 0)),
             path: "Frame",
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         }),
     ] {
         assert_eq!(refused(items.clone()), Ok(()), "{items:?}");
@@ -581,8 +582,9 @@ fn items_cost_their_fields() {
         },
         keys: RefVec::Slice { slice: &[] },
         item: None,
+        wire: Some(ww_tape::WireVersion::new(1, 0)),
     };
-    assert_eq!(track(stream), 73, "a WireWeaver stream");
+    assert_eq!(track(stream), 74, "a WireWeaver stream");
     assert_eq!(track(Items::RawBytes), 57, "plain bytes");
     assert_eq!(
         track(Items::Foreign(media("application/vnd.tcpdump.pcap"))),

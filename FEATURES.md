@@ -381,11 +381,24 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 - ✅ **TRACK-13 Saved types on a wire line**
 
-  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line `w1.0`, declared in `ww_tape/Cargo.toml`. A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
+  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line 1, at `w1.1`, declared in `ww_tape/Cargo.toml`. A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
 
   A change follows WireWeaver's evolution rules. `tests/evolution.rs` and `just api-check` check the source against the newest snapshot.
 
   Read more: [Definitions on track 0](docs/format.md#definitions-on-track-0). Snapshots `ww_tape/api_snapshots/`.
+
+### ✅ TRACK-14 stored-types-stable-line
+
+- A `TypeRef` and an `Items::WireWeaver` state their crate's wire version (`wire`).
+- `Definitions` and `TapeWriter::put_item` refuse a track or a typed item of a crate on `w0` or stating none.
+- `DescribeError::WireLine` names the crate, its version, the type and the rule.
+- `Items::stored_type` gives the type a track's bytes are values of; a number's unit is not one.
+- A reader checks a track's line with `StoredType::check_read`: another line is refused, any revision reads.
+- A relay and a follower hold the definitions a tape holds as they are, unchecked.
+- Lives in: `ww_tape::describe` (`StoredType`, `WireLineError`), `ww_tape::open`.
+- Tested: `wire_line.rs`.
+- Docs: [Typed items on a stable wire line](docs/items.md#typed-items-on-a-stable-wire-line).
+- Refs: WireWeaver's rule for stored types (`docs/evolution/versions.md`, "Calls and stored values").
 
 ## Writer (`WRITE`)
 

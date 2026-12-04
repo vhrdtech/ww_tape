@@ -15,47 +15,47 @@
 <text x="109.7" y="35.5" text-anchor="middle" class="small">piece head</text>
 <rect x="155.9" y="16.0" width="40.6" height="30.0" rx="2" class="tint-purple"/>
 <text x="176.2" y="35.5" text-anchor="middle" class="small">puts</text>
-<rect x="197.5" y="16.0" width="79.3" height="30.0" rx="2" class="tint-purple"/>
-<text x="237.1" y="35.5" text-anchor="middle" class="small">puts</text>
-<rect x="277.8" y="16.0" width="108.0" height="30.0" rx="2" class="tint-blue"/>
-<text x="331.8" y="35.5" text-anchor="middle" class="small">records</text>
-<rect x="386.8" y="16.0" width="67.6" height="30.0" rx="2" class="tint-purple"/>
-<text x="420.5" y="35.5" text-anchor="middle" class="small">puts</text>
-<rect x="455.3" y="16.0" width="208.2" height="30.0" rx="2" class="tint-blue"/>
-<text x="559.4" y="35.5" text-anchor="middle" class="small">events chunk</text>
-<rect x="64.5" y="56.0" width="307.8" height="30.0" rx="2" class="tint-blue"/>
-<rect x="373.3" y="56.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
-<text x="428.2" y="75.5" text-anchor="middle" class="small">records</text>
-<rect x="484.0" y="56.0" width="179.5" height="30.0" rx="2" class="tint-blue"/>
-<text x="573.8" y="75.5" text-anchor="middle" class="small">events chunk</text>
-<rect x="64.5" y="96.0" width="336.5" height="30.0" rx="2" class="tint-blue"/>
-<rect x="402.0" y="96.0" width="261.5" height="30.0" rx="2" class="tint-amber"/>
-<text x="532.8" y="115.5" text-anchor="middle" class="small">checkpoint</text>
-<rect x="64.5" y="136.0" width="449.0" height="30.0" rx="2" class="tint-amber"/>
-<rect x="514.5" y="136.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
-<text x="569.4" y="155.5" text-anchor="middle" class="small">records</text>
-<rect x="625.2" y="136.0" width="38.3" height="30.0" rx="2" class="tint-blue"/>
-<rect x="64.5" y="176.0" width="477.7" height="30.0" rx="2" class="tint-blue"/>
-<text x="303.4" y="195.5" text-anchor="middle" class="small">events chunk</text>
-<rect x="543.2" y="176.0" width="120.3" height="30.0" rx="2" class="tint-amber"/>
-<text x="603.4" y="195.5" text-anchor="middle" class="small">checkpoint</text>
-<rect x="64.5" y="216.0" width="65.2" height="30.0" rx="2" class="tint-amber"/>
-<rect x="130.7" y="216.0" width="146.1" height="30.0" rx="2" class="tint-purple"/>
-<text x="203.7" y="235.5" text-anchor="middle" class="small">puts</text>
-<rect x="277.8" y="216.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
-<text x="332.7" y="235.5" text-anchor="middle" class="small">records</text>
-<rect x="388.5" y="216.0" width="275.0" height="30.0" rx="2" class="tint-blue"/>
-<text x="526.0" y="235.5" text-anchor="middle" class="small">events chunk</text>
-<rect x="64.5" y="256.0" width="241.0" height="30.0" rx="2" class="tint-blue"/>
-<rect x="306.5" y="256.0" width="357.0" height="30.0" rx="2" class="tint-amber"/>
-<text x="485.0" y="275.5" text-anchor="middle" class="small">final index</text>
+<rect x="197.5" y="16.0" width="79.9" height="30.0" rx="2" class="tint-purple"/>
+<text x="237.4" y="35.5" text-anchor="middle" class="small">puts</text>
+<rect x="278.4" y="16.0" width="108.0" height="30.0" rx="2" class="tint-blue"/>
+<text x="332.4" y="35.5" text-anchor="middle" class="small">records</text>
+<rect x="387.4" y="16.0" width="68.1" height="30.0" rx="2" class="tint-purple"/>
+<text x="421.4" y="35.5" text-anchor="middle" class="small">puts</text>
+<rect x="456.5" y="16.0" width="207.0" height="30.0" rx="2" class="tint-blue"/>
+<text x="560.0" y="35.5" text-anchor="middle" class="small">events chunk</text>
+<rect x="64.5" y="56.0" width="309.0" height="30.0" rx="2" class="tint-blue"/>
+<rect x="374.5" y="56.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
+<text x="429.3" y="75.5" text-anchor="middle" class="small">records</text>
+<rect x="485.2" y="56.0" width="178.3" height="30.0" rx="2" class="tint-blue"/>
+<text x="574.4" y="75.5" text-anchor="middle" class="small">events chunk</text>
+<rect x="64.5" y="96.0" width="337.7" height="30.0" rx="2" class="tint-blue"/>
+<rect x="403.2" y="96.0" width="260.3" height="30.0" rx="2" class="tint-amber"/>
+<text x="533.3" y="115.5" text-anchor="middle" class="small">checkpoint</text>
+<rect x="64.5" y="136.0" width="450.2" height="30.0" rx="2" class="tint-amber"/>
+<rect x="515.7" y="136.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
+<text x="570.5" y="155.5" text-anchor="middle" class="small">records</text>
+<rect x="626.4" y="136.0" width="37.1" height="30.0" rx="2" class="tint-blue"/>
+<rect x="64.5" y="176.0" width="478.9" height="30.0" rx="2" class="tint-blue"/>
+<text x="303.9" y="195.5" text-anchor="middle" class="small">events chunk</text>
+<rect x="544.4" y="176.0" width="119.1" height="30.0" rx="2" class="tint-amber"/>
+<text x="603.9" y="195.5" text-anchor="middle" class="small">checkpoint</text>
+<rect x="64.5" y="216.0" width="66.4" height="30.0" rx="2" class="tint-amber"/>
+<rect x="131.9" y="216.0" width="147.2" height="30.0" rx="2" class="tint-purple"/>
+<text x="205.5" y="235.5" text-anchor="middle" class="small">puts</text>
+<rect x="280.1" y="216.0" width="109.7" height="30.0" rx="2" class="tint-blue"/>
+<text x="335.0" y="235.5" text-anchor="middle" class="small">records</text>
+<rect x="390.9" y="216.0" width="272.6" height="30.0" rx="2" class="tint-blue"/>
+<text x="527.2" y="235.5" text-anchor="middle" class="small">events chunk</text>
+<rect x="64.5" y="256.0" width="243.3" height="30.0" rx="2" class="tint-blue"/>
+<rect x="308.8" y="256.0" width="354.7" height="30.0" rx="2" class="tint-amber"/>
+<text x="486.2" y="275.5" text-anchor="middle" class="small">final index</text>
 <rect x="64.5" y="296.0" width="599.0" height="30.0" rx="2" class="tint-amber"/>
-<rect x="64.5" y="336.0" width="470.7" height="30.0" rx="2" class="tint-amber"/>
-<rect x="536.2" y="336.0" width="127.3" height="30.0" rx="2" class="tint-green"/>
-<text x="599.8" y="355.5" text-anchor="middle" class="small">close</text>
-<rect x="64.5" y="376.0" width="142.6" height="30.0" rx="2" class="tint-green"/>
-<rect x="208.1" y="376.0" width="455.4" height="30.0" rx="2" class="faint hatch"/>
-<text x="435.8" y="395.5" text-anchor="middle" class="small">zero padding</text>
+<rect x="64.5" y="336.0" width="473.0" height="30.0" rx="2" class="tint-amber"/>
+<rect x="538.5" y="336.0" width="125.0" height="30.0" rx="2" class="tint-green"/>
+<text x="601.0" y="355.5" text-anchor="middle" class="small">close</text>
+<rect x="64.5" y="376.0" width="144.9" height="30.0" rx="2" class="tint-green"/>
+<rect x="210.4" y="376.0" width="453.1" height="30.0" rx="2" class="faint hatch"/>
+<text x="436.9" y="395.5" text-anchor="middle" class="small">zero padding</text>
 <rect x="64.5" y="416.0" width="599.0" height="30.0" rx="2" class="faint hatch"/>
 <rect x="64.5" y="456.0" width="500.6" height="30.0" rx="2" class="faint hatch"/>
 <rect x="566.1" y="456.0" width="1.3" height="30.0" rx="2" class="tint-green"/>

@@ -72,6 +72,7 @@ fn track(index: u32, clock: ClockNum, label: &str) -> TrackSpec<'_> {
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label,
         repeat: ww_tape::TrackRepeat::Stream,

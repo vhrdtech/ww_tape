@@ -114,6 +114,7 @@ pub(crate) fn definitions(resumed: Option<&ww_tape::Resumed>) -> (Definitions, K
                 },
                 keys: RefVec::Slice { slice: &[] },
                 item: None,
+                wire: Some(ww_tape::WireVersion::new(1, 0)),
             },
             label: "store",
             repeat: TrackRepeat::Keyed(StatePolicy {

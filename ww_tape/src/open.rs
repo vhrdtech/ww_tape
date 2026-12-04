@@ -161,6 +161,12 @@ pub enum DescribeError {
     Push(crate::PushError),
     /// A block doesn't read.
     Block(crate::BlockError),
+    /// A track's items or a typed item of a type whose crate is not on a stable wire line, `w1.0` or later
+    /// ([StoredType](crate::StoredType)); `track` is None for a typed item.
+    WireLine {
+        track: Option<TrackNum>,
+        error: crate::WireLineError,
+    },
 }
 
 impl core::fmt::Display for DescribeError {
@@ -324,6 +330,11 @@ impl core::fmt::Display for DescribeError {
             Self::Start(e) => write!(f, "block doesn't start: {e:?}"),
             Self::Push(e) => write!(f, "record doesn't fit its block: {e:?}"),
             Self::Block(e) => write!(f, "block doesn't read: {e:?}"),
+            Self::WireLine {
+                track: Some(track),
+                error,
+            } => write!(f, "track {track}: {error}"),
+            Self::WireLine { track: None, error } => write!(f, "typed item: {error}"),
         }
     }
 }
@@ -502,6 +513,19 @@ pub fn check_definition(d: &Describe<'_>) -> Result<(), DescribeError> {
         Describe::Unknown(_) => Err(DescribeError::Unknown),
         _ => Ok(()),
     }
+}
+
+/// Refuse a track whose items, or a typed item, are values of a type whose crate is not on a stable wire line
+/// ([StoredType](crate::StoredType)): what a writer checks of a definition the application gives. A definition read
+/// from a tape or relayed is held as it is.
+pub(crate) fn check_wire_line(d: &Describe<'_>) -> Result<(), DescribeError> {
+    let (track, ty) = match d {
+        Describe::Track(t) => (Some(t.number), t.items.stored_type()),
+        Describe::Item(i) => (None, Some(i.ty.stored())),
+        _ => (None, None),
+    };
+    ty.map_or(Ok(()), |ty| ty.check_write())
+        .map_err(|error| DescribeError::WireLine { track, error })
 }
 
 /// The bundles track `t` names by API hash (its API's, its item's and its series' sample type's), then the schema of
@@ -814,7 +838,8 @@ impl Definitions {
 
     /// Define track `t` and give its number: the one its identity has ([Numbers]), else the lowest not taken. It is
     /// held as [Self::define] holds a definition, replacing the one of the same identity; its clock is held. A refused
-    /// track takes no number; the error names the one it would have had.
+    /// track takes no number; the error names the one it would have had. A track whose items are values of a type
+    /// whose crate is not on a stable wire line is refused ([DescribeError::WireLine]).
     pub fn define_track(&mut self, t: TrackSpec<'_>) -> Result<TrackNum, DescribeError> {
         let number = self.numbers.track_for(t.id(), t.owner)?;
         self.hold(&[Describe::Track(t.numbered(number))])?;
@@ -856,6 +881,7 @@ impl Definitions {
         }) {
             return Err(DescribeError::Items { track: t.number });
         }
+        defs.iter().try_for_each(check_wire_line)?;
         self.check_batch(defs.iter().zip(&items).map(|(d, i)| (d, i.as_slice())))?;
         for (d, item) in defs.iter().zip(&items) {
             self.insert(d, item);

@@ -346,6 +346,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
         },
         krate: FullVersion::new("eventfull", Version::new(0, 4, 0)),
         path: "run::RunRecord",
+        wire: Some(crate::WireVersion::new(1, 0)),
     };
     vec![
         Describe::Item(TypedItem {
@@ -363,6 +364,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
                 path: RefVec::Slice { slice: &PATH },
                 keys: RefVec::Slice { slice: &KEYS },
                 item: Some(item_type),
+                wire: Some(crate::WireVersion::new(1, 0)),
             },
             label: "link[3].tx.frames",
             repeat: crate::TrackRepeat::STATE,
@@ -1687,6 +1689,7 @@ fn typed_items_hash() {
         bundle: RefVec::Slice { slice: &[1, 2] },
         krate: FullVersion::new("eventfull", Version::new(0, 4, 0)),
         path: "run::RunRecord",
+        wire: Some(crate::WireVersion::new(1, 0)),
     };
     let item = |v: &'static [u8]| TypedItem {
         ty: ty.clone(),
@@ -1720,6 +1723,7 @@ fn bare_track_round_trips() {
             path: RefVec::Slice { slice: &[] },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(crate::WireVersion::new(1, 0)),
         },
         label: "x",
         repeat: crate::TrackRepeat::Stream,

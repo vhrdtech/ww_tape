@@ -68,6 +68,7 @@ pub(crate) fn labeled(number: u32, clock: u32, label: &'static str) -> Describe<
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label,
         repeat: TrackRepeat::Stream,
@@ -1375,6 +1376,7 @@ fn a_typed_item_is_put() {
             bundle: RefVec::Slice { slice: &[] },
             krate: FullVersion::new("eventfull", Version::new(0, 4, 0)),
             path: "run::RunRecord",
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         value: RefVec::Slice { slice: &[1, 2, 3] },
     };

@@ -78,7 +78,7 @@ The container has a call for each way an application changes what it holds:
 | [`Definitions::close`] | drops a track, and the clocks, maps and bundles that no held track names |
 | [`Definitions::with_numbers`] | starts a container with the numbers a tape already holds |
 
-The container reports how many definitions it holds and their size in bytes. The drive holds 8 definitions in 469
+The container reports how many definitions it holds and their size in bytes. The drive holds 8 definitions in 473
 bytes, and the application decides how many to keep.
 
 ### Numbers after a resume

@@ -24,6 +24,7 @@ pub(crate) fn item(v: &'static [u8]) -> TypedItem<'static> {
             bundle: RefVec::Slice { slice: &[] },
             krate: FullVersion::new("tests", Version::new(0, 1, 0)),
             path: "RunDescribe",
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         value: RefVec::Slice { slice: v },
     }

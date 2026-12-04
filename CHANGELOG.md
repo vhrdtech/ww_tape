@@ -6,6 +6,15 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `TypeRef` and `Items::WireWeaver` gain `wire`, their crate's wire version; set it from the crate's declaration (TRACK-14).
+- Writers refuse tracks and typed items of types on wire `w0` or stating none: `DescribeError::WireLine` (TRACK-14).
+
+### Features
+
+- `StoredType::check_read`: a reader refuses a track's type stored on another wire line (TRACK-14).
+
 ## [0.19.1] - 2026-12-03
 
 ### Features

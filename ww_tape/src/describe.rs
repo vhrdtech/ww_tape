@@ -13,7 +13,7 @@ use crate::series::GridDefOwned;
 use crate::series::SeriesValue;
 use crate::{
     ClockKey, ClockNum, ElementDesc, FNV_OFFSET, FullVersion, SampleShape, TrackId, TrackKey,
-    TrackNum, Version, fnv1a,
+    TrackNum, Version, WireVersion, fnv1a,
 };
 
 /// A definition: one per record on track 0, its item's whole bytes.
@@ -417,7 +417,134 @@ pub struct TypeRef<'i> {
     pub krate: FullVersion<'i>,
     /// Modules from the crate root and the type's name, `::` between them.
     pub path: &'i str,
+    /// Wire version of [krate](Self::krate), as its `Cargo.toml` declares it (`[package.metadata.wire_weaver]`).
+    /// A type whose values a tape stores must state `w1.0` or later ([StoredType]); None: not stated, as in a tape
+    /// written before this field.
+    #[default = None]
+    #[since = "w1.1"]
+    pub wire: Option<WireVersion>,
 }
+
+impl<'i> TypeRef<'i> {
+    /// The type as a [StoredType]: its crate, path and wire version.
+    pub fn stored(&self) -> StoredType<'i> {
+        StoredType {
+            krate: self.krate,
+            path: self.path,
+            wire: self.wire,
+        }
+    }
+}
+
+/// A type whose values a track or a typed item stores: the crate it is defined in, its path there and the wire
+/// version the definition states for the crate (TRACK-14).
+///
+/// A stored value outlives the build that wrote it, and generated code can refuse an old shape only if the file says
+/// which shape it holds. So WireWeaver's rule for stored types asks for a crate on wire `w1.0` or later
+/// ([Calls and stored values](https://ww.vhrd.tech/evolution/versions/#calls-and-stored-values)).
+/// [Definitions](crate::Definitions) and [TapeWriter::put_item](crate::TapeWriter::put_item) refuse any other with
+/// [DescribeError::WireLine](crate::DescribeError::WireLine); a reader checks the line it reads with
+/// [Self::check_read].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredType<'i> {
+    /// The crate the type is defined in, at the version the definition names.
+    pub krate: FullVersion<'i>,
+    /// The type's path in the crate; empty for the values of an API stream, which the stream's path gives.
+    pub path: &'i str,
+    /// The crate's wire version; None: the definition states none.
+    pub wire: Option<WireVersion>,
+}
+
+impl StoredType<'_> {
+    /// Whether the crate is on a stable wire line: a wire version stated, `w1.0` or later.
+    pub fn is_stable(&self) -> bool {
+        self.wire.is_some_and(|w| !w.is_design_line())
+    }
+
+    /// Refuse the type unless its crate is on a stable wire line: what a writer checks before it stores a value.
+    #[cfg(feature = "alloc")]
+    pub fn check_write(&self) -> Result<(), WireLineError> {
+        if self.is_stable() {
+            Ok(())
+        } else {
+            Err(self.error(None))
+        }
+    }
+
+    /// Refuse the type unless its crate is on a stable wire line and on `read`'s line: what a reader built for
+    /// `read` checks before it decodes the values. A revision of the line, older or newer, reads, as WireWeaver's
+    /// evolution rules keep it.
+    #[cfg(feature = "alloc")]
+    pub fn check_read(&self, read: WireVersion) -> Result<(), WireLineError> {
+        match self.wire {
+            Some(w) if !w.is_design_line() && w.same_line(&read) => Ok(()),
+            _ => Err(self.error(Some(read))),
+        }
+    }
+
+    #[cfg(feature = "alloc")]
+    fn error(&self, read: Option<WireVersion>) -> WireLineError {
+        use alloc::borrow::ToOwned;
+        use alloc::format;
+        WireLineError {
+            krate: self.krate.crate_id.to_owned(),
+            version: format!("{:?}", self.krate.version),
+            path: self.path.to_owned(),
+            wire: self.wire,
+            read,
+        }
+    }
+}
+
+/// A stored type refused for its crate's wire line ([StoredType]).
+#[cfg(feature = "alloc")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WireLineError {
+    /// The crate the type is defined in.
+    pub krate: alloc::string::String,
+    /// The crate's version, as the definition names it.
+    pub version: alloc::string::String,
+    /// The type's path in the crate; empty for an API stream's values.
+    pub path: alloc::string::String,
+    /// The wire version the definition states; None: none.
+    pub wire: Option<WireVersion>,
+    /// The wire version of the reader that refused it; None: a writer refused it.
+    pub read: Option<WireVersion>,
+}
+
+#[cfg(feature = "alloc")]
+impl core::fmt::Display for WireLineError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let Self {
+            krate,
+            version,
+            path,
+            wire,
+            read,
+        } = self;
+        if path.is_empty() {
+            write!(f, "the stream values of crate {krate} {version}")?;
+        } else {
+            write!(f, "type {path} of crate {krate} {version}")?;
+        }
+        match wire {
+            Some(w) => write!(f, " on wire {w}")?,
+            None => write!(f, " with no wire version stated")?,
+        }
+        match read {
+            Some(r) if wire.is_some_and(|w| !w.is_design_line()) => {
+                write!(f, ": this reader reads line w{}", r.line.0)
+            }
+            _ => write!(
+                f,
+                ": a stored type comes from a crate on wire w1.0 or later (WireWeaver's rule for stored types)"
+            ),
+        }
+    }
+}
+
+#[cfg(feature = "alloc")]
+impl core::error::Error for WireLineError {}
 
 /// A wire_weaver value of a type in a bundle.
 #[derive_shrink_wrap(owned(feature = "std"), derive(Debug, PartialEq, Eq, Hash, Clone))]
@@ -566,6 +693,10 @@ pub enum Items<'i> {
         keys: RefVec<'i, KeySegment<'i>>,
         /// The item type when the path doesn't give it (a producer's result, a map track); None: the stream's type.
         item: Option<TypeRef<'i>>,
+        /// Wire version of [api](Items::WireWeaver::api), as [TypeRef::wire] states a crate's.
+        #[default = None]
+        #[since = "w1.1"]
+        wire: Option<WireVersion>,
     },
     /// Values of a type in a bundle, in their ShrinkWrap encoding, with no API stream.
     ShrinkWrap(TypeRef<'i>),
@@ -589,6 +720,21 @@ impl<'i> Items<'i> {
         Self::Numbers {
             element: V::ELEMENT,
             unit,
+        }
+    }
+
+    /// The type the items' bytes are values of: a [ShrinkWrap](Self::ShrinkWrap) type, or a
+    /// [WireWeaver](Self::WireWeaver) stream's item type, else its API's values. None for bytes, numbers and foreign
+    /// formats: a number's unit types no stored byte, its [ElementDesc] does.
+    pub fn stored_type(&self) -> Option<StoredType<'i>> {
+        match self {
+            Self::WireWeaver { item: Some(ty), .. } | Self::ShrinkWrap(ty) => Some(ty.stored()),
+            Self::WireWeaver { api, wire, .. } => Some(StoredType {
+                krate: *api,
+                path: "",
+                wire: *wire,
+            }),
+            Self::RawBytes | Self::Numbers { .. } | Self::Foreign(_) | Self::Unknown(_) => None,
         }
     }
 }

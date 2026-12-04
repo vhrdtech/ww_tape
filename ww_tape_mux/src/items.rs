@@ -300,6 +300,7 @@ mod tests {
                 bundle: RefVec::Slice { slice: &[] },
                 krate: ww_tape::FullVersion::new("tests", Version::new(0, 1, 0)),
                 path: "Item",
+                wire: Some(ww_tape::WireVersion::new(1, 0)),
             },
             value: RefVec::Slice { slice: b"x" },
         };
