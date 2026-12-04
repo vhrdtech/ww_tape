@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-05
+
 ### Breaking
 
 - `TypeRef` and `Items::WireWeaver` gain `wire`, their crate's wire version; set it from the crate's declaration (TRACK-14).
