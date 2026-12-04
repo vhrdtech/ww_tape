@@ -118,6 +118,8 @@ fn sample_type() -> TypeRef<'static> {
         bundle: RefVec::Slice { slice: &[] },
         krate: FullVersion::new("exact_units", Version::new(0, 1, 0)),
         path: "Fixed<Ampere, Micro, i32>",
+        // a unit types no stored byte: no wire version needed (TRACK-14)
+        wire: None,
     }
 }
 

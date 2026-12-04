@@ -1101,7 +1101,8 @@ impl<S: TapeSink> TapeWriter<S> {
 
     /// Put the typed item `item` on track 0, after its bundle where `defs` holds it and it doesn't lie close behind:
     /// written unless the same item lies within track 0's `near` ([crate::Layout::definitions]) and no copy is due.
-    /// Whether it was written: `false` also for one held behind a waiting group ([Self::puts_waiting]).
+    /// Whether it was written: `false` also for one held behind a waiting group ([Self::puts_waiting]). An item whose
+    /// type's crate is not on a stable wire line is refused ([DescribeError::WireLine]).
     pub fn put_item(
         &mut self,
         defs: &Definitions,
@@ -1109,6 +1110,7 @@ impl<S: TapeSink> TapeWriter<S> {
     ) -> Result<bool, WriteError<S::Error>> {
         self.check()?;
         let d = Describe::Item(item.clone());
+        crate::open::check_wire_line(&d)?;
         let bytes = crate::open::encode(&d)?;
         if bytes.len() > STATE_ITEM_MAX {
             return Err(DescribeError::TooLong { len: bytes.len() }.into());

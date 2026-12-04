@@ -30,6 +30,23 @@ own, [`Describe::Schema`], named by the BLAKE3 hash of its bytes.
 A newer ww_tape may add a kind of items. An older reader then reads that track's definition with its items marked
 unknown, and every other field intact.
 
+## Typed items on a stable wire line { #typed-items-on-a-stable-wire-line }
+
+A tape outlives the build that wrote it, so a reader may meet a value long after its type changed. Generated code
+can refuse an old shape only if the tape says which shape it holds. WireWeaver's rule for stored types therefore
+takes types only from a crate on wire version `w1.0` or later, never from the design line `w0`. [Calls and stored
+values](https://ww.vhrd.tech/evolution/versions/#calls-and-stored-values) in the WireWeaver book explains the rule.
+
+The definition states the wire version of the type's crate: [`TypeRef`] in its `wire` field, and an API stream in
+the `wire` field of `Items::WireWeaver`. A writer refuses a track or a typed item whose type is on `w0` or states no
+wire version, with `DescribeError::WireLine`. For example, a crate `runs` 0.3.0 on `w0.2` defines a type
+`record::Format`. A track of that type is refused, and the error names the crate, its version, its wire version and
+the rule.
+
+A reader built for one line checks a track with [`StoredType::check_read`] before it decodes the values. It refuses
+another line and reads any revision of its own. A number's unit stores no byte of its own, so a `Numbers` track
+needs no wire version.
+
 ## Numbers of any element
 
 The items of a [[series]] are always `Numbers`. The track keeps a device's numbers in the device's own layout, so

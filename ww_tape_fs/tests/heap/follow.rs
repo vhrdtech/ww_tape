@@ -38,6 +38,7 @@ fn track(k: u32, clock: ww_tape::ClockNum) -> TrackSpec<'static> {
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label: "slot",
         repeat: TrackRepeat::State(StatePolicy::DEFAULT),

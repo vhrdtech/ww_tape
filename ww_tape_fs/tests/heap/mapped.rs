@@ -47,6 +47,7 @@ fn defined() -> (Definitions, TrackNum, ww_tape::TrackId) {
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label: "packets",
         repeat: TrackRepeat::Stream,

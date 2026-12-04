@@ -194,17 +194,19 @@ extern crate alloc;
 
 #[cfg(feature = "std")]
 pub use ww_version::FullVersionOwned;
-pub use ww_version::{FullVersion, Version};
+pub use ww_version::{FullVersion, Version, WireVersion};
 
 mod describe;
+#[cfg(feature = "alloc")]
+pub use describe::WireLineError;
 pub use describe::{
     ALIGNMENT, ClockDef, ClockMap, ClockOrigin, ClockRate, ClockResolution, ClockSpec, Describe,
     Dimension, ENCODING_NAME_MAX, Ends, EventsDef, Foreign, GAP_CHECKS_MAX, GAP_MAX_MAX,
     GAP_PROBES_MAX, Items, KeySegment, Layout, MEDIA_TYPE_MAX, MapSegment, NEAR_DEFAULT, Producer,
     RELATION_NAME_MAX, RELATIONS_MAX, RelationDef, RelationIndex, RelationTarget, RelationValues,
-    SCHEMA_HASH_LEN, SD_GAP_MAX, SD_RESUME_ALIGN, Schema, StatePolicy, TrackDef, TrackKind,
-    TrackRepeat, TrackSpec, TypeRef, TypedItem, UNIX_CLOCK_KEY, api, clock_key, media_type_valid,
-    segments_increasing, track_id,
+    SCHEMA_HASH_LEN, SD_GAP_MAX, SD_RESUME_ALIGN, Schema, StatePolicy, StoredType, TrackDef,
+    TrackKind, TrackRepeat, TrackSpec, TypeRef, TypedItem, UNIX_CLOCK_KEY, api, clock_key,
+    media_type_valid, segments_increasing, track_id,
 };
 #[cfg(feature = "std")]
 pub use describe::{

@@ -343,6 +343,7 @@ pub(crate) fn track(index: u32, clock: ClockNum) -> TrackSpec<'static> {
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(ww_tape::WireVersion::new(1, 0)),
         },
         label: "fuzz",
         repeat: ww_tape::TrackRepeat::Stream,

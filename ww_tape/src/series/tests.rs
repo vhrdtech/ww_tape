@@ -35,6 +35,7 @@ fn sample_type() -> TypeRef<'static> {
         bundle: RefVec::Slice { slice: &[7, 7] },
         krate: FullVersion::new("motor_api", Version::new(0, 3, 0)),
         path: "PhaseCurrent",
+        wire: Some(crate::WireVersion::new(1, 0)),
     }
 }
 
@@ -211,6 +212,7 @@ fn a_series_track_is_checked_with_its_items() {
             },
             keys: RefVec::Slice { slice: &[] },
             item: None,
+            wire: Some(crate::WireVersion::new(1, 0)),
         },
     ] {
         let t = TrackDef {
@@ -247,6 +249,7 @@ fn track(kind: TrackKind<'static>, state: bool) -> TrackDef<'static> {
                 },
                 keys: RefVec::Slice { slice: &[] },
                 item: None,
+                wire: Some(crate::WireVersion::new(1, 0)),
             }
         },
         label: "phase[a].current",

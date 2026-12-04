@@ -707,10 +707,10 @@ Definitions sit in records blocks of their own, with no record of another track.
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
 `Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line
-`w1.0`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]`. A format that saves them, such
-as a viewer's project file, compares them by that line, whatever ww_tape's crate version. A change follows WireWeaver's
-[evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible addition bumps the revision to `w1.1`, and a
-break starts the line `w2.0`.
+1, at `w1.1`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]`. A format that saves
+them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate version. A change follows
+WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible addition bumps the revision to
+`w1.2`, and a break starts the line `w2.0`.
 
 ### 4.1 Track definitions {#track-definitions}
 
@@ -747,13 +747,17 @@ reads a payload. Items a reader doesn't know therefore leave the bytes as they a
 
 | `Items` | One item is | Fields |
 |---|---|---|
-| `WireWeaver` | a value of a stream of a WireWeaver API, in its shrink_wrap encoding | `api`; `bundle`, the hash of a `Bundle` definition, or empty; `path`, the stream's numeric resource path; `keys`, of [keyed arrays](#track-identity) on the path; `item`, the type when the path doesn't give it |
+| `WireWeaver` | a value of a stream of a WireWeaver API, in its shrink_wrap encoding | `api`; `bundle`, the hash of a `Bundle` definition, or empty; `path`, the stream's numeric resource path; `keys`, of [keyed arrays](#track-identity) on the path; `item`, the type when the path doesn't give it; `wire`, the API crate's wire version |
 | `ShrinkWrap` | a value of a type in a bundle, with no API stream | a `TypeRef` |
 | `RawBytes` | plain bytes with no type: a frame as received, a file's contents | none |
 | `Numbers` | one number, little-endian in its container | `element`, an `ElementDesc`; `unit`, an exact_units type as a `TypeRef`, or None |
 | `Foreign` | bytes of a format the user names | a `Foreign`: `name`, `media_type`, `version`, `schema` |
 
 A series' items are `Numbers`: the element of each channel of a sample, and the value type that gives its unit.
+
+A `TypeRef` names the bundle's hash, the crate with its version, the type's path and the crate's wire version
+(`wire`). A writer takes a `WireWeaver` or `ShrinkWrap` track, or a typed item, only of a type on wire `w1.0` or later
+([Typed items on a stable wire line](items.md#typed-items-on-a-stable-wire-line)).
 
 An `ElementDesc` describes a number without a new code for it:
 
@@ -808,7 +812,7 @@ a label of three letters and no dimensions or relations (test `raw.rs`):
 
 | `items` | Bytes |
 |---|---|
-| `WireWeaver`: `drive_api 0.1.0`, a path of one segment, no bundle hash | 73 |
+| `WireWeaver`: `drive_api 0.1.0` on `w1.0`, a path of one segment, no bundle hash | 74 |
 | `RawBytes` | 57 |
 | `Foreign`: media type `application/vnd.tcpdump.pcap` | 90 |
 | `Foreign`: name `com.example.frame`, version `3`, a schema hash | 112 |
@@ -1654,7 +1658,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,460 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,464 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1917,8 +1921,8 @@ Rot that zeroes the end of a complete close across a sector boundary looks the s
 bytes cannot tell it from a crash, and a stricter rule would refuse real crashes. Reading and verify never change a
 file.
 
-Take a 12,288-byte piece closed three times, whose last final index starts at offset 9513 of the file. Zeros from 9613
-to the end cross the sector boundary at 9728, so a resume cuts the 2,775 bytes from 9513 on.
+Take a 12,288-byte piece closed three times, whose last final index starts at offset 9514 of the file. Zeros from 9614
+to the end cross the sector boundary at 9728, so a resume cuts the 2,774 bytes from 9514 on.
 
 For example, one flipped bit makes the last tail fail its CRC, so the reader takes the close before it. The resume
 refuses and keeps every byte, also when the tail's last byte is zero.

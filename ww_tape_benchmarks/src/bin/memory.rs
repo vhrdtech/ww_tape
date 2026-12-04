@@ -130,6 +130,7 @@ fn track(index: u32, clock: ClockNum, kind: TrackKind<'static>) -> TrackSpec<'st
                 },
                 keys: RefVec::Slice { slice: &[] },
                 item: None,
+                wire: Some(ww_tape::WireVersion::new(1, 0)),
             },
         },
         label: "bench",
