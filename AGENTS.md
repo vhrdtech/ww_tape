@@ -76,8 +76,7 @@ just book-outputs         # write docs/generated/ again: the outputs the book sh
 just book-refs            # vz prep: checks docs/glossary.toml, indexes the code links; every book build runs it
 ```
 
-- Single test: `cargo nextest run -p ww_tape <test>`, or `-p ww_tape_tests` for an integration test. nextest is
-  required.
+- Single test: `cargo nextest run -p ww_tape <test>` (`-p ww_tape_tests` for an integration test).
 - Plain `cargo sort` flattens grouped tables: always pass `-w -g`.
 - Project words go into `typos.toml`.
 - CI (`.github/workflows/ci.yml`) fails on any warning.
@@ -126,8 +125,9 @@ or the docs page they change.
   with a `[patch."https://github.com/vhrdtech/ww_tape"]` and its tap tests.
 - `ww_tape/api_snapshots/` holds a snapshot per release, written by `ww api save ww_tape` after the version bump.
   `tests/evolution.rs` and `just api-check` check the source against the newest (`wire_weaver_evolution`, dev only).
-- `Describe` and the types it names are saved data on wire `w1.0` (`[package.metadata.wire_weaver]`, TRACK-13). A
-  change follows wire_weaver's evolution rules: a compatible addition bumps the revision, a break starts a new line.
+- `Describe` and the types it names are saved data on wire line 1 (`[package.metadata.wire_weaver]`, TRACK-13): a
+  compatible addition bumps the revision, a break starts a new line. A typed track or item takes only types of a crate
+  on `w1.0` or later, per wire_weaver's AGENTS.md, "Calls and files differ"; the writer refuses others (TRACK-14).
 - Dependencies live in the root `[workspace.dependencies]`. Crates inherit `authors`, `edition`, `rust-version`,
   `license`, `repository` and `[lints]`.
 - The workspace `[lints]` hold the panic-class lints. Tests, benches, the figures and the fuzz bodies allow those
