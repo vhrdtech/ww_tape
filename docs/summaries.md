@@ -18,12 +18,17 @@ covers a power of two of items, 1 024 samples for the drive's current. Each leve
 level below: at level 1, 16 384 samples. The nodes run over [[item numbers]], not time. A sparse track therefore has no
 empty nodes, and the nodes of two pieces of one track line up.
 
-A track has one of two kinds of tree:
+A track has one of three kinds of tree:
 
 | Tree | Level 0 | A node holds |
 |---|---|---|
 | events | 2 048 items | the first and last item's start, the OR of the items' flags, and for spans the latest end |
 | series | a power of two of samples, which the track picks | per channel, the statistics the track declares |
+| bits | as a series | per channel, the first and last value, the true samples, and the transitions with their first and last place |
+
+A series of bits, such as a wall sensor's flag, keeps the third kind. A viewer draws it as a digital row. A node of
+false samples stays empty, a node of true samples is filled, and a mixed node shows its share of true samples. The
+places of the first and last transition put the edges where they are when a node spans several pixels.
 
 A series declares its statistics in its definition, a [`SeriesSummarySpec`]. The drive's `phase_a` keeps the minimum,
 the maximum, the sum and the sum of squares. From them a viewer draws the envelope and the root mean square:

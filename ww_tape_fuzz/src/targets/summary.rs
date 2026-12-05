@@ -9,7 +9,8 @@ use ww_tape::{
     SessionTag, set_id,
 };
 use ww_tape_summary::{
-    EventTree, ItemRun, SeriesStart, SeriesStats, SeriesSummaries, SeriesSummarySpec, Stat, Summary,
+    EventTree, ItemRun, SeriesStart, SeriesStats, SeriesSummaries, SeriesSummarySpec, Stat,
+    Summary, Tree,
 };
 
 /// Look at everything a summary block read from `data` gives.
@@ -38,6 +39,10 @@ pub(crate) fn walk(data: &[u8]) {
         let _ = s.series_node(i);
         for ch in 0..4 {
             let _ = s.channel_stats(ch, i);
+            if let Some(b) = s.bit_stats(ch, i) {
+                assert_eq!(h.tree, Tree::Bits, "bits only in a bits tree");
+                let _ = b.state();
+            }
             for stat in Stat::ALL {
                 for c in 0..3 {
                     if let Some(col) = s.series_column(stat, ch, c) {
@@ -48,7 +53,7 @@ pub(crate) fn walk(data: &[u8]) {
             }
         }
     }
-    assert_eq!(s.scale().is_some(), s.event_node(0).is_none());
+    assert_eq!(s.scale().is_some(), h.tree == Tree::Series);
     let mut copy = b.bytes().to_vec();
     let id = BlockId::new(
         SessionTag::from_u32(b.session.get().wrapping_add(1)),
@@ -215,4 +220,35 @@ pub fn summary(data: &[u8]) {
             all.merge(n, 1, 1).expect("decimal scales merge");
         }
     }
+
+    // a series of bits, each input byte 8 samples of its channels
+    let channels = 1 + usize::from(data[3] % 3);
+    let bits: Vec<bool> = body
+        .iter()
+        .flat_map(|x| (0..8).map(move |k| x >> k & 1 != 0))
+        .collect();
+    let bits = &bits[..bits.len() / channels * channels];
+    let start = SeriesStart {
+        shape: SampleShape::new(ElementDesc::of(Element::Bool), channels as u32),
+        grid: SeriesGrid::start(first, -5, Magnitude::ONE),
+        tile: ww_tape::TileCoords::NONE,
+        tile_cells: 1,
+        ..start
+    };
+    let spec = SeriesSummarySpec {
+        base_shift: 4 + data[2] % 3,
+        stats: SeriesStats::default(),
+        clip: None,
+    };
+    let mut s = SeriesSummaries::<bool>::new(start, spec).expect("a valid spec");
+    s.set_max_block_bytes(exact_units::Bytes::new(256));
+    for part in bits.chunks(channels * (1 + usize::from(data[3] % 7) * 9)) {
+        s.push(part, 0).expect("pushes");
+    }
+    s.finish().expect("finishes");
+    check(
+        &s.take_blocks(),
+        first,
+        first + (bits.len() / channels) as u64,
+    );
 }

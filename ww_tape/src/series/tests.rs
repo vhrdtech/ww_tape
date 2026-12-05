@@ -112,6 +112,8 @@ fn def_takes_element_and_scale_from_the_type() {
     assert_eq!(one, [-7]);
 }
 
+/// A definition that breaks a rule of its own is refused on decode. Summaries of no statistics decode: whether they
+/// fit is the track's check, by its element ([a_series_track_is_checked_with_its_items]).
 #[test]
 fn bad_defs_are_refused_on_decode() {
     let bad = [
@@ -131,14 +133,6 @@ fn bad_defs_are_refused_on_decode() {
             }),
             ..def()
         },
-        GridDef {
-            summaries: Some(SeriesSummarySpec {
-                base_shift: 6,
-                stats: SeriesStats::default(),
-                clip: None,
-            }),
-            ..def()
-        },
     ];
     for def in bad {
         assert!(def.check().is_err(), "{def:?}");
@@ -148,7 +142,8 @@ fn bad_defs_are_refused_on_decode() {
 }
 
 /// What a series asks of its items: numbers of an element the raw codec codes; summaries of at most 2 parts, power
-/// only of a pair. A definition that passes alone is refused with the wrong items.
+/// only of a pair, statistics of numbers and none of bits. A definition that passes alone is refused with the wrong
+/// items.
 #[test]
 fn a_series_track_is_checked_with_its_items() {
     let ok = track(TrackKind::Series(def()), false);
@@ -201,6 +196,37 @@ fn a_series_track_is_checked_with_its_items() {
     let mut twelve = d(Element::U16);
     twelve.bits = 12;
     assert_eq!(with(twelve, plain).check_kind(), Ok(()));
+    // bits keep bit summaries: a base shift alone; numbers keep statistics
+    let bits = Some(SeriesSummarySpec {
+        base_shift: 6,
+        stats: SeriesStats::default(),
+        clip: None,
+    });
+    assert_eq!(with(d(Element::Bool), bits).check_kind(), Ok(()));
+    assert_eq!(
+        with(d(Element::I16), bits).check_kind(),
+        Err(SeriesError::Def("summaries with no statistics"))
+    );
+    let bits_refused = Err(SeriesError::Def(
+        "statistics or a clip range of a series of bits: it keeps bit summaries",
+    ));
+    assert_eq!(with(d(Element::Bool), plain).check_kind(), bits_refused);
+    let clipped = bits.map(|s| SeriesSummarySpec {
+        clip: Some(crate::summary::ClipRange {
+            low: 0.0,
+            high: 1.0,
+        }),
+        ..s
+    });
+    assert_eq!(with(d(Element::Bool), clipped).check_kind(), bits_refused);
+    let bytes = encode(&GridDef {
+        summaries: bits,
+        ..def()
+    });
+    assert!(
+        GridDef::from_ww_bytes(&bytes).is_ok(),
+        "summaries of no statistics decode"
+    );
     for items in [
         Items::RawBytes,
         Items::ShrinkWrap(sample_type()),

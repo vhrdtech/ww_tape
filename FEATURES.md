@@ -831,6 +831,23 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 - It is a format change: the summary block's version and its readers change with it.
 - Lives in: `ww_tape_summary::series`.
 
+### ✅ SUM-5 bit-summaries-digital-rows
+
+- A series of `Bool` samples keeps bit summaries (`BitStats`) per channel and node.
+- A node holds its first and last value, its true samples, its transitions and where the first and last lie.
+- `BitStats::state` says whether a node was all false, all true or mixed, and nodes merge in item order.
+- A track declares them with a base shift alone; statistics or a clip range of bits are refused.
+- Summary blocks of tree 3 hold them, with no scale. Counts and edges take 1, 2, 4 or 8 bytes by the node shift.
+- A flag at 1 kHz for 60 s takes 5,974 bytes of bit summaries at 64 samples a node. The statistics of a `u8` take
+  47,556, and the packed samples 7,500.
+- `SeriesSummaries::<bool>`, `GridHandle<bool>` and a sender's `sample_leaves::<bool>` build them, and a resumed mux
+  rebuilds them from the chunks.
+- Lives in: `ww_tape_summary` (`bits`, `series`, `nodes`), `ww_tape::summary` (`Tree::Bits`, `BitFields`).
+- Tested: golden file `v1-bit-summary.hex`; `bits_tests`, `head_tests`; `mux_bits.rs`; fuzz targets `tape-summary`,
+  `tape-summary-hostile`.
+- Docs: [Summary nodes](docs/format.md#summary-nodes), [Summaries](docs/summaries.md#a-tree-over-item-numbers).
+- Open: a reader's bound on raw samples per read is its own; eventfull's digital lane reads samples, not these nodes.
+
 ## Book (`BOOK`)
 
 The pages in `docs/`.

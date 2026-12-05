@@ -616,7 +616,7 @@ pub(crate) fn read_summary(def: &TrackDef<'_>, chunk: &Chunk<'_>) -> Option<Chun
         ScalarKind::U64 => read.leaves::<u64>(),
         ScalarKind::F32 => read.leaves::<f32>(),
         ScalarKind::F64 => read.leaves::<f64>(),
-        ScalarKind::Bool => None,
+        ScalarKind::Bool => read.leaves::<bool>(),
     }?;
     Some(ChunkSummary::Series {
         shape,

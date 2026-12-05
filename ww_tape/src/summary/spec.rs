@@ -1,12 +1,21 @@
 //! What summaries a series track declares: the statistics, their order and widths in a block, the base node.
+//!
+//! A series of bits ([is_bits]) keeps bit summaries ([BitFields](super::BitFields)) instead: its
+//! [SeriesSummarySpec] declares the base node alone, no statistics and no clip range.
 
 use shrink_wrap::prelude::*;
 
-use crate::ElementDesc;
+use crate::{Element, ElementDesc};
 
 /// Scalars per sample of `element`: 2 for a pair, else 1 (a summary head takes elements of at most 2 parts).
 pub fn components(element: ElementDesc) -> u8 {
     if is_complex(element) { 2 } else { 1 }
+}
+
+/// Whether a series of `element` keeps bit summaries ([Tree::Bits](super::Tree::Bits)) rather than statistics: a
+/// [Bool](Element::Bool), bit order aside.
+pub fn is_bits(element: ElementDesc) -> bool {
+    element.summary_element() == ElementDesc::of(Element::Bool)
 }
 
 /// Whether `element` is a pair (I/Q).
@@ -105,8 +114,12 @@ impl Stat {
 }
 
 impl SeriesStats {
-    /// Every statistic for an element: power only for pairs.
+    /// Every statistic for an element: power only for pairs; none for a bit, whose series keeps bit summaries
+    /// instead ([is_bits]).
     pub fn all(element: ElementDesc) -> Self {
+        if is_bits(element) {
+            return Self::default();
+        }
         Self {
             min: true,
             max: true,

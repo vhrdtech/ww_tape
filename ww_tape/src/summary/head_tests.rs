@@ -482,3 +482,74 @@ fn a_tile_head_that_lies_is_refused() {
         Some(SummaryError::Invalid("a tile in an event tree"))
     );
 }
+
+/// A bits head: the Bool element, the fixed fields and no scale, a node's bytes by its shift. A head that says
+/// another element, other fields or a scale is refused under a good CRC.
+#[test]
+fn a_bits_head_has_its_fields_and_no_scale() {
+    let h = SummaryHead {
+        track_id: TrackId::new(9),
+        track_number: TrackNum::new(2),
+        tree: Tree::Bits,
+        level: 1,
+        node_shift: 10,
+        layout: Layout::Bits { channels: 3 },
+        first_item: ItemNum::new(1000),
+        items: 5000,
+        first_tick: 100,
+        last_tick: 900,
+        latest_end: 900,
+        tile: crate::TileCoords::NONE,
+    };
+    let len = summary_len(&h).unwrap();
+    let mut b = vec![0u8; len];
+    let w = SummaryWriter::new(&mut b, id(7), &h).unwrap();
+    assert_eq!(w.nodes(), 6);
+    assert_eq!(w.finish(), len);
+    let (head, body, _) = SummaryHead::read(&b).unwrap();
+    assert_eq!(head, h);
+    // per channel and node: the ends, then ones, transitions and two edges of 2 bytes at a shift of 10
+    assert_eq!(body.len(), 6 * 3 * 9);
+    assert_eq!(
+        (b[44], b[47], u16::from_le_bytes([b[48], b[49]])),
+        (3, 12, 0b1111)
+    );
+    assert_eq!(u16::from_le_bytes([b[52], b[53]]), 0, "no scale");
+    let refused = |at: usize, v: u8| {
+        let mut x = b.clone();
+        x[at] = v;
+        let n = x.len();
+        let crc = crate::CRC.checksum(&x[..n - 4]);
+        x[n - 4..].copy_from_slice(&crc.to_le_bytes());
+        SummaryHead::read(&x).unwrap_err()
+    };
+    assert_eq!(
+        refused(47, crate::Element::U8.code()),
+        SummaryError::Invalid("an element other than Bool, or a scale, in a bits tree")
+    );
+    assert_eq!(
+        refused(48, 0b0111),
+        SummaryError::Invalid("unknown bit fields")
+    );
+    assert_eq!(
+        refused(46, 3),
+        SummaryError::Invalid("bits node shift below 4 · level")
+    );
+    assert_eq!(
+        refused(50, 0),
+        SummaryError::Invalid("a series has no channels")
+    );
+    assert_eq!(refused(44, 4), SummaryError::Invalid("unknown tree"));
+    for (shift, node) in [
+        (4, 5),
+        (7, 5),
+        (8, 9),
+        (15, 9),
+        (16, 17),
+        (31, 17),
+        (32, 33),
+        (62, 33),
+    ] {
+        assert_eq!(bit_node_len(shift), node, "shift {shift}");
+    }
+}

@@ -7,7 +7,8 @@ use super::SUMMARY_MIN_LEN;
 #[cfg(feature = "alloc")]
 use super::SeriesNode;
 use super::{
-    ChannelStats, Layout, Stat, SummaryError, SummaryHead, SummaryWriter, Value, components,
+    BitFields, BitStats, ChannelStats, Layout, Stat, SummaryError, SummaryHead, SummaryWriter,
+    Value, bit_width, components,
 };
 use ww_tape::{Block, ElementDesc};
 use ww_tape_codecs::bytes::{self, le_u32, le_u64};
@@ -41,11 +42,11 @@ impl<'b> Summary<'b> {
         self.head
     }
 
-    /// The scale of a series block's numbers, None in an event tree.
+    /// The scale of a series block's numbers, None in an event tree and a series of bits.
     pub fn scale(&self) -> Option<Magnitude> {
         match self.head.layout {
             Layout::Series { scale, .. } => Some(scale),
-            Layout::Events(_) => None,
+            Layout::Events(_) | Layout::Bits { .. } => None,
         }
     }
 
@@ -194,19 +195,72 @@ impl<'b> Summary<'b> {
         Some(s)
     }
 
-    /// Node `i` of a series, every channel, at the block's scale; None past the last node or in an event tree.
-    #[cfg(feature = "alloc")]
-    pub fn series_node(&self, i: usize) -> Option<SeriesNode> {
-        let Layout::Series {
-            channels, scale, ..
-        } = self.head.layout
-        else {
+    /// The bits of `channel` in node `i` of a series of bits; None past the last node or channel, or in another
+    /// tree.
+    pub fn bit_stats(&self, channel: u16, i: usize) -> Option<BitStats> {
+        let Layout::Bits { channels } = self.head.layout else {
             return None;
         };
-        let channels = (0..channels)
-            .map(|ch| self.channel_stats(ch, i))
-            .collect::<Option<_>>()?;
-        Some(SeriesNode { scale, channels })
+        if i >= self.nodes || channel >= channels {
+            return None;
+        }
+        let (n, ch) = (self.nodes, usize::from(channel));
+        let w = bit_width(self.head.node_shift);
+        // the columns of every channel of a field, then the next field's: ends of 1 byte, ones and transitions of
+        // w, the first and last edge of w per channel
+        let field_len = |f: BitFields| {
+            f.node_len(self.head.node_shift)
+                .checked_mul(usize::from(channels))?
+                .checked_mul(n)
+        };
+        let ones_at = field_len(BitFields::Ends)?;
+        let transitions_at = ones_at.checked_add(field_len(BitFields::Ones)?)?;
+        let edges_at = transitions_at.checked_add(field_len(BitFields::Transitions)?)?;
+        let column =
+            |field_at: usize, k: usize| field_at.checked_add(k.checked_mul(w)?.checked_mul(n)?);
+        let value =
+            |column_at: usize| le_uint(self.body, column_at.checked_add(i.checked_mul(w)?)?, w);
+        let ends = *self.body.get(ch.checked_mul(n)?.checked_add(i)?)?;
+        let first_col = ch.checked_mul(2)?;
+        Some(BitStats {
+            first: ends & 1 != 0,
+            last: ends & 2 != 0,
+            ones: value(column(ones_at, ch)?)?,
+            transitions: value(column(transitions_at, ch)?)?,
+            first_edge: value(column(edges_at, first_col)?)?,
+            last_edge: value(column(edges_at, first_col.checked_add(1)?)?)?,
+        })
+    }
+
+    /// Node `i` of a series, every channel, at the block's scale; None past the last node or in an event tree. A
+    /// series of bits gives its [SeriesNode::bits], at scale 1.
+    #[cfg(feature = "alloc")]
+    pub fn series_node(&self, i: usize) -> Option<SeriesNode> {
+        match self.head.layout {
+            Layout::Series {
+                channels, scale, ..
+            } => {
+                let channels = (0..channels)
+                    .map(|ch| self.channel_stats(ch, i))
+                    .collect::<Option<_>>()?;
+                Some(SeriesNode {
+                    scale,
+                    channels,
+                    bits: alloc::vec::Vec::new(),
+                })
+            }
+            Layout::Bits { channels } => {
+                let bits = (0..channels)
+                    .map(|ch| self.bit_stats(ch, i))
+                    .collect::<Option<_>>()?;
+                Some(SeriesNode {
+                    scale: Magnitude::ONE,
+                    channels: alloc::vec::Vec::new(),
+                    bits,
+                })
+            }
+            Layout::Events(_) => None,
+        }
     }
 }
 
@@ -251,6 +305,13 @@ impl StatColumn<'_> {
         }
         le_u32(self.bytes, i.checked_mul(4)?)
     }
+}
+
+/// The little-endian unsigned integer of `w` bytes (1, 2, 4 or 8) at `at`, None past the bytes.
+fn le_uint(b: &[u8], at: usize, w: usize) -> Option<u64> {
+    let mut v = [0u8; 8];
+    v.get_mut(..w)?.copy_from_slice(b.get(at..)?.get(..w)?);
+    Some(u64::from_le_bytes(v))
 }
 
 /// A node of an event tree, or the merge of consecutive nodes.
@@ -396,6 +457,62 @@ pub fn write_series_summary(
                     }?;
                 }
             }
+        }
+    }
+    out.done()?;
+    Ok(w.finish())
+}
+
+/// Encode a bit summary block into `buf`: `nodes[i][ch]` is channel `ch` of node `i` of `head`; returns its length.
+/// A count or edge past what the block's [bit_width] holds is refused: more than the node's samples.
+pub fn write_bit_summary(
+    buf: &mut [u8],
+    id: ww_tape::BlockId,
+    head: &SummaryHead,
+    nodes: &[&[BitStats]],
+) -> Result<usize, SummaryError> {
+    let Layout::Bits { channels } = head.layout else {
+        return Err(SummaryError::Invalid("not a series of bits"));
+    };
+    let mut w = SummaryWriter::new(buf, id, head)?;
+    let missing = SummaryError::Invalid("nodes or channels differ from the head");
+    if nodes.len() != w.nodes() || nodes.iter().any(|c| c.len() != usize::from(channels)) {
+        return Err(missing);
+    }
+    let width = bit_width(head.node_shift);
+    let mut out = Columns {
+        body: w.body_mut(),
+        at: 0,
+    };
+    let past = SummaryError::Invalid("a bit count or edge past the node's samples");
+    let put = |out: &mut Columns<'_>, v: u64| -> Result<(), SummaryError> {
+        let bytes = v.to_le_bytes();
+        let (keep, rest) = bytes.split_at_checked(width).ok_or(past)?;
+        if rest.iter().any(|b| *b != 0) {
+            return Err(past);
+        }
+        for b in keep {
+            out.put([*b])?;
+        }
+        Ok(())
+    };
+    let each = |f: &mut dyn FnMut(&BitStats) -> Result<(), SummaryError>| {
+        for ch in 0..usize::from(channels) {
+            for node in nodes {
+                f(node.get(ch).ok_or(missing)?)?;
+            }
+        }
+        Ok::<(), SummaryError>(())
+    };
+    each(&mut |s| out.put([u8::from(s.first) | u8::from(s.last) << 1]))?;
+    each(&mut |s| put(&mut out, s.ones))?;
+    each(&mut |s| put(&mut out, s.transitions))?;
+    for ch in 0..usize::from(channels) {
+        for node in nodes {
+            put(&mut out, node.get(ch).ok_or(missing)?.first_edge)?;
+        }
+        for node in nodes {
+            put(&mut out, node.get(ch).ok_or(missing)?.last_edge)?;
         }
     }
     out.done()?;

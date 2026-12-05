@@ -197,6 +197,7 @@ const GOLDEN_SAMPLES: &str = include_str!("../../ww_tape/golden/v1-samples.hex")
 const GOLDEN_SERIES: &str = include_str!("../../ww_tape/golden/v1-series.hex");
 const GOLDEN_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-summary.hex");
 const GOLDEN_GRID_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-grid-summary.hex");
+const GOLDEN_BIT_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-bit-summary.hex");
 const GOLDEN_TIMES: &str = include_str!("../../ww_tape/golden/v1-times.hex");
 const GOLDEN_KEYED: &str = include_str!("../../ww_tape/golden/v1-keyed.hex");
 const GOLDEN_CODED: &str = include_str!("../../ww_tape/golden/v1-coded.hex");
@@ -1065,6 +1066,11 @@ pub fn all() -> Vec<Seed> {
         "tape-summary",
         "v1-grid-summary",
         GOLDEN_GRID_SUMMARY,
+    ));
+    out.extend(golden_blocks(
+        "tape-summary",
+        "v1-bit-summary",
+        GOLDEN_BIT_SUMMARY,
     ));
     out.extend(golden_blocks("tape-times", "v1-times", GOLDEN_TIMES));
     out.extend(times_fixes());

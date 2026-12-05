@@ -1062,7 +1062,8 @@ impl<'i> TrackDef<'i> {
 
     /// Check what the kind asks of the track: a series has the plain policy (its chunks are data and carry their
     /// grids), its items are numbers of an element the raw codec codes, its summaries fit the element (at most 2
-    /// parts, power only of a pair) and its [GridDef] is valid.
+    /// parts, power only of a pair; statistics of numbers, none and no clip range of bits) and its [GridDef] is
+    /// valid.
     pub fn check_kind(&self) -> Result<(), crate::SeriesError> {
         use crate::SeriesError::Def;
         let Some(s) = self.series() else {
@@ -1088,6 +1089,15 @@ impl<'i> TrackDef<'i> {
             }
             if (sum.stats.power_mean || sum.stats.power_max) && element.parts.0 != 2 {
                 return Err(Def("power of a real element"));
+            }
+            let bits = crate::summary::is_bits(*element);
+            if bits && (!sum.stats.is_empty() || sum.clip.is_some()) {
+                return Err(Def(
+                    "statistics or a clip range of a series of bits: it keeps bit summaries",
+                ));
+            }
+            if !bits && sum.stats.is_empty() {
+                return Err(Def("summaries with no statistics"));
             }
         }
         s.check()

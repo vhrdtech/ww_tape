@@ -175,7 +175,7 @@ pub struct IndexEntry {
     pub kind: BlockKind,
     /// A summary block's level, a grid chunk's overview level ([ChunkHead::level]), else 0.
     pub level: u8,
-    /// A summary block's tree (1 events, 2 series), else 0.
+    /// A summary block's tree (1 events, 2 series, 3 bits), else 0.
     pub tree: u8,
     /// The track's identity hash ([TrackDef::id](crate::TrackDef::id)); [RECORDS_TRACK_ID] for record blocks of data,
     /// [STATE_TRACK_ID] for a state record.
@@ -613,7 +613,8 @@ impl IndexEntry {
             || (self.range.is_none()
                 && (self.kind == BlockKind::Series
                     || (self.kind == BlockKind::TileSummary
-                        && self.tree == crate::summary::Tree::Series.to_u8())));
+                        && crate::summary::Tree::from_u8(self.tree)
+                            .is_some_and(crate::summary::Tree::is_series))));
         let mark = (!self.relation_break || self.kind == BlockKind::Events)
             && (!self.grid_start || (self.kind == BlockKind::Series && self.level == 0));
         let unit = !self.unhashed || self.unit.is_none();

@@ -6,12 +6,14 @@
 //! index without reading their nodes. This crate builds the nodes and reads them:
 //!
 //! - **Building**: [EventTree] builds the item tree of an event track, [SeriesSummaries] the statistics a series
-//!   track declares ([SeriesSummarySpec]). Both write a block when a level's batch fills and the partial nodes at
-//!   `finish`, for [TapeWriter::defer_block](ww_tape::TapeWriter::defer_block).
+//!   track declares ([SeriesSummarySpec]), or the [BitStats] of a series of bits. Both write a block when a level's
+//!   batch fills and the partial nodes at `finish`, for [TapeWriter::defer_block](ww_tape::TapeWriter::defer_block).
 //! - **Reading**: [Summary] reads a summary block's nodes in place ([Summary::of_block]): [EventNode]s of an event
-//!   tree, [ChannelStats] and [StatColumn]s of a series, [SeriesNode]s with every channel at the block's scale.
+//!   tree, [ChannelStats] and [StatColumn]s of a series, [BitStats] of a series of bits, [SeriesNode]s with every
+//!   channel at the block's scale.
 //!
-//! Every statistic merges: a parent is its 16 children merged ([EventNode::merge], [ChannelStats::merge]), in item
+//! Every statistic merges: a parent is its 16 children merged ([EventNode::merge], [ChannelStats::merge],
+//! [BitStats::merge]), in item
 //! order, so a reader building coarser bins (a view cache) gets what the writer would have written. Nodes of two
 //! scales merge at their [common_scale] ([SeriesNode::merge]); two scales with no common scale are refused, never
 //! mixed.
@@ -54,17 +56,23 @@ extern crate alloc;
 
 use ww_tape::summary::components;
 pub use ww_tape::summary::{
-    ClipRange, EVENT_BASE_SHIFT, EventFields, FANOUT_SHIFT, LEVEL_MAX, Layout, NODE_SHIFT_MAX,
-    NotSummary, SCALE_LEN_MAX, SUMMARY_FIXED_LEN, SeriesStats, SeriesSummarySpec, Stat,
-    SummaryError, SummaryHead, SummaryWriter, Tree, summary_len,
+    BitFields, ClipRange, EVENT_BASE_SHIFT, EventFields, FANOUT_SHIFT, LEVEL_MAX, Layout,
+    NODE_SHIFT_MAX, NotSummary, SCALE_LEN_MAX, SUMMARY_FIXED_LEN, SeriesStats, SeriesSummarySpec,
+    Stat, SummaryError, SummaryHead, SummaryWriter, Tree, bit_node_len, bit_width, is_bits,
+    summary_len,
 };
 #[cfg(feature = "std")]
 use ww_tape::summary::{SUMMARY_MIN_LEN, is_complex, level_shift, node_span};
 
+mod bits;
+pub use bits::{BitState, BitStats};
+
 mod nodes;
 #[cfg(feature = "std")]
 use nodes::batch_nodes;
-pub use nodes::{EventNode, StatColumn, Summary, write_event_summary, write_series_summary};
+pub use nodes::{
+    EventNode, StatColumn, Summary, write_bit_summary, write_event_summary, write_series_summary,
+};
 
 mod series;
 #[cfg(feature = "alloc")]
@@ -95,6 +103,8 @@ mod tree;
 #[cfg(feature = "std")]
 pub use tree::{EVENT_BLOCK_BYTES, EventRuns, EventTree, ItemRun};
 
+#[cfg(all(test, feature = "std"))]
+mod bits_tests;
 #[cfg(all(test, feature = "std"))]
 mod kernel_tests;
 #[cfg(all(test, feature = "std"))]

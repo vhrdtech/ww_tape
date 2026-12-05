@@ -15,6 +15,9 @@
 //! - **Series summaries** ([Tree::Series]): nodes of `2^base_shift` samples at level 0 ([SeriesSummarySpec]). A node
 //!   holds per channel the statistics the track declares ([SeriesStats]); no ticks, since a series' sample ticks
 //!   follow from the grids its chunks carry and its period.
+//! - **Bit summaries** ([Tree::Bits]): the tree of a series of `Bool` samples, nodes as a series' ([BitFields]). A node
+//!   holds per channel its first and last value, the count of true samples, the count of transitions and where the
+//!   first and last transition lie: what a digital row draws at any zoom without the samples.
 //!
 //! Every statistic merges: a parent is its 16 children merged (`EventNode::merge`, `ChannelStats::merge`), in item
 //! order, so a reader building coarser bins (a view cache) gets what the writer would have written.
@@ -43,14 +46,14 @@
 //!  31  u8  its parts, 1 or 2
 //!  32 u64  track id (TrackDef::id)
 //!  40 u32  track number (TrackDef::number)
-//!  44  u8  tree: 1 events, 2 series (Tree)
+//!  44  u8  tree: 1 events, 2 series, 3 bits (Tree)
 //!  45  u8  level, 0 and up
-//!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series: base_shift + 4 · level)
+//!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series and bits: base_shift + 4 · level)
 //!  47  u8  element of a series' summaries: an Element code, or 13 for the element bytes 28..32 describe
-//!          (ElementDesc::summary_element); 0 for events
-//!  48 u16  fields: the statistics stored (EventFields, SeriesStats bits)
-//!  50 u16  channels of a series, 1 and up; 0 for events
-//!  52 u16  scale length: bytes of the scale after the head, 1 to SCALE_LEN_MAX for a series, 0 for events
+//!          (ElementDesc::summary_element); 12 (Bool) for bits; 0 for events
+//!  48 u16  fields: the statistics stored (EventFields, SeriesStats bits, BitFields)
+//!  50 u16  channels of a series or bits, 1 and up; 0 for events
+//!  52 u16  scale length: bytes of the scale after the head, 1 to SCALE_LEN_MAX for a series, 0 for events and bits
 //!  54 u16  first channel or leaf of this block: reserved, 0 (the block's channels start at channel 0); a reader
 //!          refuses another value
 //!  56 u64  first item: the first item the block covers (the first node's first item, or later in a partial node)
@@ -76,6 +79,14 @@
 //! ElementDesc::summary_element): for an element with a zero `p/q`, `q · sample - p` in a signed integer of twice
 //! the container's bits, at the block's scale over `q`.
 //!
+//! Bits body: for each field of [BitFields::ALL], for each channel, one column (two for the edges: first, then last).
+//! The ends are a u8 per node: bit 0 the value of the node's first sample, bit 1 of its last, the other bits zero.
+//! The counts and edges take [bit_width] bytes each, by the block's node shift: 1 below a shift of 8, 2 below 16, 4
+//! below 32, else 8, so a node's count of `2^shift` samples fits. The ones count the true samples, the transitions
+//! the samples that differ from the sample before them in the node. An edge is the place of such a sample, counted
+//! from the node's first covered sample; 0 when the node has none. A transition between the last sample of one node
+//! and the first of the next is in neither: the ends show it.
+//!
 //! # Tiles
 //!
 //! A grid's chunks each hold one tile ([grid](crate::grid#tiles)), and each tile has a series tree of its own: an item
@@ -100,7 +111,7 @@ use crate::{BlockKind, BoundError, CRC_LEN, HEADER_LEN, MAGIC, MAX_BLOCK_LEN, Tr
 use crate::grid::GRID_FIXED_AXES_MAX;
 use crate::{Element, ElementDesc, TileCoords};
 mod spec;
-pub use spec::{ClipRange, SeriesStats, SeriesSummarySpec, Stat, components, is_complex};
+pub use spec::{ClipRange, SeriesStats, SeriesSummarySpec, Stat, components, is_bits, is_complex};
 
 /// Bytes of the summary head after the block header (32..96).
 pub const SUMMARY_FIXED_LEN: usize = 64;
@@ -159,13 +170,21 @@ pub enum Tree {
     Events,
     /// The summaries of a fixed-rate series.
     Series,
+    /// The summaries of a fixed-rate series of bits ([Element::Bool]).
+    Bits,
 }
 
 impl Tree {
-    fn from_u8(v: u8) -> Option<Self> {
+    /// Whether the tree is a series': of numbers or of bits, a tile's tree in a grid.
+    pub fn is_series(self) -> bool {
+        matches!(self, Self::Series | Self::Bits)
+    }
+
+    pub(crate) fn from_u8(v: u8) -> Option<Self> {
         match v {
             1 => Some(Self::Events),
             2 => Some(Self::Series),
+            3 => Some(Self::Bits),
             _ => None,
         }
     }
@@ -174,6 +193,7 @@ impl Tree {
         match self {
             Self::Events => 1,
             Self::Series => 2,
+            Self::Bits => 3,
         }
     }
 }
@@ -214,6 +234,59 @@ impl EventFields {
             (false, true) => 24,
             (true, true) => 28,
         }
+    }
+}
+
+/// What a bit summary stores per channel and node: the format's fixed set, all of [Self::ALL].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum BitFields {
+    /// The values of the node's first and last sample: a u8, bit 0 and bit 1.
+    Ends,
+    /// The count of true samples.
+    Ones,
+    /// The count of samples that differ from the sample before them in the node.
+    Transitions,
+    /// The places of the first and last such sample from the node's first covered sample, 0 for none: two columns.
+    Edges,
+}
+
+impl BitFields {
+    /// Every field, in the order a summary block stores them.
+    pub const ALL: [Self; 4] = [Self::Ends, Self::Ones, Self::Transitions, Self::Edges];
+
+    /// The fields word of a bits head: every field's bit, `1 <<` its place in [Self::ALL].
+    pub const WORD: u16 = 0b1111;
+
+    /// Bytes per channel and node of the field in a block of `node_shift`.
+    pub fn node_len(self, node_shift: u8) -> usize {
+        let w = bit_width(node_shift);
+        match self {
+            Self::Ends => 1,
+            Self::Ones | Self::Transitions => w,
+            Self::Edges => w.saturating_mul(2),
+        }
+    }
+}
+
+/// Bytes of a count or edge of a bit summary block of `node_shift`: the fewest of 1, 2, 4 or 8 that hold
+/// `2^node_shift`, a whole node's count.
+pub const fn bit_width(node_shift: u8) -> usize {
+    match node_shift {
+        0..8 => 1,
+        8..16 => 2,
+        16..32 => 4,
+        _ => 8,
+    }
+}
+
+/// Bytes per channel and node of a bit summary block of `node_shift`: the ends and four counts or edges of
+/// [bit_width] bytes.
+pub const fn bit_node_len(node_shift: u8) -> usize {
+    match bit_width(node_shift) {
+        1 => 5,
+        2 => 9,
+        4 => 17,
+        _ => 33,
     }
 }
 
@@ -261,6 +334,10 @@ pub enum Layout {
         /// What a stored minimum, maximum or sum of every node in the block is worth in the sample type's unit.
         scale: Magnitude,
     },
+    /// A series of bits: every field of [BitFields] per channel.
+    Bits {
+        channels: u16,
+    },
 }
 
 impl SummaryHead {
@@ -296,6 +373,9 @@ impl SummaryHead {
                 stats,
                 ..
             } => stats.node_len(element).checked_mul(usize::from(channels)),
+            Layout::Bits { channels } => {
+                bit_node_len(self.node_shift).checked_mul(usize::from(channels))
+            }
         }
     }
 
@@ -374,6 +454,17 @@ impl SummaryHead {
                     .ok_or(SummaryError::Invalid("unknown statistics"))?,
                 scale: read_scale(scale_bytes)?,
             },
+            Tree::Bits => {
+                if element != Element::Bool.code() || scale_len != 0 {
+                    return Err(SummaryError::Invalid(
+                        "an element other than Bool, or a scale, in a bits tree",
+                    ));
+                }
+                if fields != BitFields::WORD {
+                    return Err(SummaryError::Invalid("unknown bit fields"));
+                }
+                Layout::Bits { channels }
+            }
         };
         let first_item = le_u64(b, 56).ok_or(short)?;
         let head = Self {
@@ -421,7 +512,7 @@ impl SummaryHead {
         if self.node_shift > NODE_SHIFT_MAX {
             return Err(SummaryError::Invalid("node shift past 62"));
         }
-        if !self.tile.is_empty() && self.tree != Tree::Series {
+        if !self.tile.is_empty() && self.tree == Tree::Events {
             return Err(SummaryError::Invalid("a tile in an event tree"));
         }
         if self.last_tick < self.first_tick || self.latest_end < self.last_tick {
@@ -468,6 +559,22 @@ impl SummaryHead {
                 }
                 if (stats.power_mean || stats.power_max) && !is_complex(element) {
                     return Err(SummaryError::Invalid("power of a real element"));
+                }
+                if self.latest_end != self.last_tick {
+                    return Err(SummaryError::Invalid(
+                        "latest end of a series not the last tick",
+                    ));
+                }
+            }
+            (Tree::Bits, Layout::Bits { channels }) => {
+                if FANOUT_SHIFT
+                    .checked_mul(self.level)
+                    .is_none_or(|min| self.node_shift < min)
+                {
+                    return Err(SummaryError::Invalid("bits node shift below 4 · level"));
+                }
+                if channels == 0 {
+                    return Err(SummaryError::Invalid("a series has no channels"));
                 }
                 if self.latest_end != self.last_tick {
                     return Err(SummaryError::Invalid(
@@ -556,7 +663,7 @@ fn scale_bytes<'a>(
     buf: &'a mut [u8; SCALE_LEN_MAX],
 ) -> Result<&'a [u8], SummaryError> {
     match head.layout {
-        Layout::Events(_) => Ok(&[]),
+        Layout::Events(_) | Layout::Bits { .. } => Ok(&[]),
         Layout::Series { scale, .. } => scale.to_ww_bytes(buf).map_err(SummaryError::ScaleBytes),
     }
 }
@@ -657,6 +764,7 @@ impl<'b> SummaryWriter<'b> {
                 let (code, described) = element_bytes(&element);
                 (code, described, stats.bits(), channels)
             }
+            Layout::Bits { channels } => (Element::Bool.code(), [0; 4], BitFields::WORD, channels),
         };
         let mut scale = [0u8; SCALE_LEN_MAX];
         let scale = scale_bytes(head, &mut scale)?;

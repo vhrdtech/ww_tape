@@ -95,8 +95,8 @@ impl<N> Level<N> {
 pub(super) struct Levels<N> {
     origin: u64,
     base_shift: u8,
-    /// Nodes per block, a power of two
-    batch: u64,
+    /// Nodes per block of each level 0 to [LEVEL_MAX], a power of two
+    batches: Vec<u64>,
     levels: Vec<Level<N>>,
     out: Vec<Output<N>>,
 }
@@ -105,13 +105,25 @@ pub(super) struct Levels<N> {
 const NO_NODE: BuildError = BuildError::Invalid("a level or node outside the tree");
 
 impl<N: LevelNode> Levels<N> {
-    /// Levels of a tree whose first item is `origin` and whose level-0 nodes hold `2^base_shift` items of
-    /// `node_len` bytes in a block of at most `max_block_bytes`.
-    pub fn new(origin: u64, base_shift: u8, node_len: usize, max_block_bytes: usize) -> Self {
+    /// Levels of a tree whose first item is `origin` and whose level-0 nodes hold `2^base_shift` items, a node of
+    /// `2^shift` items taking `node_len(shift)` bytes in a block of at most `max_block_bytes`.
+    pub fn new(
+        origin: u64,
+        base_shift: u8,
+        node_len: impl Fn(u8) -> usize,
+        max_block_bytes: usize,
+    ) -> Self {
+        let batches = (0..=LEVEL_MAX)
+            .map(|level| {
+                // a level whose shift passes a u8 holds no node: its batch is never used
+                let shift = level_shift(base_shift, level).unwrap_or(u8::MAX);
+                batch_nodes(node_len(shift), max_block_bytes)
+            })
+            .collect();
         Self {
             origin,
             base_shift,
-            batch: batch_nodes(node_len, max_block_bytes),
+            batches,
             levels: Vec::new(),
             out: Vec::new(),
         }
@@ -149,7 +161,7 @@ impl<N: LevelNode> Levels<N> {
         let parent_level = level
             .checked_add(1)
             .filter(|p| self.shift(*p).is_ok_and(|s| s <= NODE_SHIFT_MAX));
-        let batch = self.batch;
+        let batch = *self.batches.get(usize::from(level)).ok_or(NO_NODE)?;
         let lv = self.level_mut(level)?;
         if lv.batch.is_empty() {
             lv.batch_first = idx;

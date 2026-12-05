@@ -1,6 +1,6 @@
-//! Summary blocks: the head (tree, level, node shift, element, fields, channels, scale length, item range, ticks),
-//! the scale bytes, a grid tile's axis count and coordinates after the scale (kind 17, or kind 6 and 17 swapped)
-//! and the node values.
+//! Summary blocks of events, series and bits: the head (tree, level, node shift, element, fields, channels, scale
+//! length, item range, ticks), the scale bytes, a grid tile's axis count and coordinates after the scale (kind 17, or
+//! kind 6 and 17 swapped) and the node values.
 
 use ww_tape::ItemNum;
 
@@ -21,7 +21,7 @@ const HEAD_FIELDS: [Field; 16] = [
     Field::new(28, 4, &[]),
     Field::new(32, 8, &[]),
     Field::new(40, 4, &[]),
-    Field::new(44, 1, &[1, 2]),
+    Field::new(44, 1, &[1, 2, 3]),
     Field::new(45, 1, &[15, 16, NODE_SHIFT_MAX as u64]),
     Field::new(
         46,
@@ -33,7 +33,7 @@ const HEAD_FIELDS: [Field; 16] = [
         ],
     ),
     Field::new(47, 1, &[12, 13]),
-    Field::new(48, 2, &[]),
+    Field::new(48, 2, &[0b1111]),
     Field::new(50, 2, &[ww_tape::series::SERIES_CHANNELS_MAX as u64]),
     Field::new(52, 2, &[SCALE_LEN_MAX as u64]),
     Field::new(54, 2, &[]),
@@ -153,12 +153,54 @@ fn series(d: &mut Draw<'_>) -> Vec<Vec<u8>> {
     s.take_blocks()
 }
 
-/// A summary block of an event tree or series summaries drawn from the input, whose head, scale or node values take
-/// hostile values.
+/// The blocks of bit summaries of bits drawn from the input: a series', or a grid tile's.
+fn bit_series(d: &mut Draw<'_>) -> Vec<Vec<u8>> {
+    let (tile, cells) = tile(d);
+    let shape = SampleShape::new(ElementDesc::of(Element::Bool), 1 + d.below(3) as u32);
+    let lanes = shape.lanes().expect("lanes") as usize * cells as usize;
+    let first = u64::from(d.u16());
+    let start = SeriesStart {
+        track_id: TrackId::new(3),
+        track_number: TrackNum::new(3),
+        shape,
+        first_item: ItemNum::new(first),
+        grid: SeriesGrid::start(first, -5, Magnitude::ONE),
+        period: Ratio64::new(3, 2).expect("a ratio"),
+        tile,
+        tile_cells: cells,
+    };
+    let spec = SeriesSummarySpec {
+        base_shift: 4 + d.below(3) as u8,
+        stats: SeriesStats::default(),
+        clip: None,
+    };
+    let Ok(mut s) = SeriesSummaries::<bool>::new(start, spec) else {
+        return vec![];
+    };
+    s.set_max_block_bytes(exact_units::Bytes::new(256));
+    let mut r = d.bits();
+    for _ in 0..d.below(12) {
+        let part: Vec<bool> = (0..lanes * (1 + r.below(80)))
+            .map(|_| r.u8() < 64)
+            .collect();
+        if s.push(&part, 0).is_err() {
+            break;
+        }
+    }
+    if s.finish().is_err() {
+        return vec![];
+    }
+    s.take_blocks()
+}
+
+/// A summary block of an event tree, series summaries or bit summaries drawn from the input, whose head, scale or
+/// node values take hostile values.
 pub fn summary(data: &[u8]) -> Vec<u8> {
     let mut d = Draw::new(data);
     let mut blocks = if d.bool() {
         events(&mut d)
+    } else if d.below(3) == 0 {
+        bit_series(&mut d)
     } else {
         series(&mut d)
     };

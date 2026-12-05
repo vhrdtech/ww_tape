@@ -412,20 +412,18 @@ fn def_valid(d: &impl DefParts) -> Result<(), shrink_wrap::Error> {
         .map_err(|_| shrink_wrap::Error::SubtypeOutOfRange)
 }
 
-/// The rules of a definition's channels and summaries; the period and scale are valid by their types.
+/// The rules of a definition's channels and summaries; the period and scale are valid by their types. Whether the
+/// statistics fit the element is the track's check ([TrackDef::check_kind](crate::TrackDef::check_kind)): a series of
+/// bits declares none.
 fn check_def(channels: u32, summaries: Option<SeriesSummarySpec>) -> Result<(), SeriesError> {
     if channels == 0 || channels > SERIES_CHANNELS_MAX {
         return Err(SeriesError::Def("channels out of range"));
     }
-    if let Some(s) = summaries {
-        if !(SeriesSummarySpec::BASE_SHIFT_MIN..=SeriesSummarySpec::BASE_SHIFT_MAX)
+    if let Some(s) = summaries
+        && !(SeriesSummarySpec::BASE_SHIFT_MIN..=SeriesSummarySpec::BASE_SHIFT_MAX)
             .contains(&s.base_shift)
-        {
-            return Err(SeriesError::Def("summary base shift out of range"));
-        }
-        if s.stats.is_empty() {
-            return Err(SeriesError::Def("summaries with no statistics"));
-        }
+    {
+        return Err(SeriesError::Def("summary base shift out of range"));
     }
     Ok(())
 }

@@ -1344,7 +1344,7 @@ impl Definitions {
             let track = head.track_number;
             let t = self.check_track_id(track, head.track_id)?;
             // a grid's series trees are its tiles', one per tile of the grid; an event tree has no tile
-            if head.tree == crate::summary::Tree::Series && !t.tiles.holds(&head.tile) {
+            if head.tree.is_series() && !t.tiles.holds(&head.tile) {
                 return Err(DescribeError::Kind {
                     track,
                     error: crate::SeriesError::TileOutside {

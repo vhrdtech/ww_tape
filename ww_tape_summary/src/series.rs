@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 
 use exact_units::Magnitude;
 
+#[cfg(feature = "alloc")]
+use super::BitStats;
 #[cfg(feature = "std")]
 use super::{SeriesStats, SeriesSummarySpec, components, is_complex};
 use ww_tape::ElementDesc;
@@ -322,15 +324,17 @@ impl ChannelStats {
     }
 }
 
-/// A node of a series: per channel its statistics, all at one scale.
+/// A node of a series: per channel its statistics, all at one scale; or per channel its bits, for a series of bits.
 #[cfg(feature = "alloc")]
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeriesNode {
     /// What a stored number (minimum, maximum, sum) is worth in the sample type's unit; squares and powers are at
-    /// its square.
+    /// its square. 1 for a series of bits.
     pub scale: Magnitude,
-    /// One per channel.
+    /// One per channel; none for a series of bits.
     pub channels: Vec<ChannelStats>,
+    /// One per channel of a series of bits ([is_bits](crate::is_bits)); none for a series of numbers.
+    pub bits: Vec<BitStats>,
 }
 
 #[cfg(feature = "alloc")]
@@ -366,6 +370,9 @@ impl SeriesNode {
         for (x, y) in a.channels.iter_mut().zip(&b.channels) {
             x.merge(y, samples, next_samples);
         }
+        for (x, y) in a.bits.iter_mut().zip(&b.bits) {
+            x.merge(y, samples, next_samples);
+        }
         *self = a;
         Ok(())
     }
@@ -378,8 +385,8 @@ impl SeriesNode {
 )]
 mod scalar {
     use super::{
-        ChannelStats, ElementDesc, SeriesStats, Value, components, f64_f32, fmax, i128_f64,
-        is_complex, u64_f64,
+        BitStats, ChannelStats, ElementDesc, SeriesStats, Value, components, f64_f32, fmax,
+        i128_f64, is_complex, u64_f64,
     };
     use ww_tape::samples::Scalar as ScalarType;
     use ww_tape_codecs::kernel::{IntBatch, Kernel, Narrow, int_channel};
@@ -576,6 +583,89 @@ mod scalar {
         };
     }
 
+    impl private::Sealed for bool {
+        fn add_channel(acc: &mut Acc<Self>, xs: &[Self], ch: Channel<Self>, _kernel: Kernel) {
+            for &[x] in samples::<Self, 1>(xs, ch) {
+                acc.bits.add(x);
+            }
+        }
+    }
+
+    /// A bit: its series keeps [BitStats] per node, not statistics.
+    #[expect(
+        clippy::use_self,
+        reason = "the constants are the trait's flags, bool by its declaration, not values of the type"
+    )]
+    impl Scalar for bool {
+        const SCALAR: ScalarType = ScalarType::Bool;
+        const LOWEST: Self = false;
+        const HIGHEST: Self = true;
+        const SQ_EXACT: bool = true;
+        const INT: bool = true;
+        fn to_f64(self) -> f64 {
+            f64::from(u8::from(self))
+        }
+        fn to_i128(self) -> i128 {
+            i128::from(self)
+        }
+        fn value(self) -> Value {
+            Value::U64(u64::from(self))
+        }
+        fn from_f64(v: f64, up: bool) -> Self {
+            // rounded down or up, then saturated to 0 or 1; NaN is false
+            if up { v > 0.0 } else { v >= 1.0 }
+        }
+        fn from_i128(v: i128) -> Self {
+            v > 0
+        }
+    }
+
+    /// Running bits of one channel over the open part of a level-0 node.
+    #[derive(Copy, Clone, Debug)]
+    struct BitAcc {
+        /// Samples so far
+        samples: u64,
+        /// The last sample's value; None before the first
+        last: Option<bool>,
+        stats: BitStats,
+    }
+
+    impl BitAcc {
+        const NEW: Self = Self {
+            samples: 0,
+            last: None,
+            stats: BitStats {
+                first: false,
+                last: false,
+                ones: 0,
+                transitions: 0,
+                first_edge: 0,
+                last_edge: 0,
+            },
+        };
+
+        /// Add the next sample. A node holds at most `2^BASE_SHIFT_MAX` (2^24) samples: no count saturates.
+        #[inline]
+        fn add(&mut self, x: bool) {
+            let s = &mut self.stats;
+            match self.last {
+                None => s.first = x,
+                Some(prev) if prev != x => {
+                    s.transitions = s.transitions.saturating_add(1);
+                    if s.first_edge == 0 {
+                        s.first_edge = self.samples;
+                    }
+                    s.last_edge = self.samples;
+                }
+                Some(_) => {}
+            }
+            s.last = x;
+            s.ones = s.ones.saturating_add(u64::from(x));
+            self.last = Some(x);
+            self.samples = self.samples.saturating_add(1);
+        }
+    }
+
     float_scalar!(f32, F32, super::f64_f32);
     float_scalar!(f64, F64, core::convert::identity);
 
@@ -759,6 +849,8 @@ mod scalar {
         pmax: f64,
         clipped: u64,
         pub(super) flags: u32,
+        /// The bits of a series of bits
+        bits: BitAcc,
     }
 
     impl<T: Scalar> Acc<T> {
@@ -769,7 +861,13 @@ mod scalar {
             pmax: f64::NAN,
             clipped: 0,
             flags: 0,
+            bits: BitAcc::NEW,
         };
+
+        /// The bits of a series of bits over the samples added.
+        pub(crate) fn bit_stats(&self) -> BitStats {
+            self.bits.stats
+        }
 
         pub(crate) fn stats(&self, element: ElementDesc, samples: u64) -> ChannelStats {
             let mut s = ChannelStats::empty(element);
@@ -831,10 +929,14 @@ mod builder {
     use super::i128_f64;
     use super::scalar::{Acc, Channel};
     use super::{
-        ChannelStats, Scalar, SeriesNode, SeriesSummarySpec, common_scale, components, is_complex,
+        BitStats, ChannelStats, Scalar, SeriesNode, SeriesSummarySpec, common_scale, components,
+        is_complex,
     };
     use crate::levels::{BuildError, LevelNode, Levels, Output};
-    use crate::{Layout, SCALE_LEN_MAX, SummaryHead, Tree, summary_len, write_series_summary};
+    use crate::{
+        Layout, SCALE_LEN_MAX, SummaryHead, Tree, bit_node_len, is_bits, summary_len,
+        write_bit_summary, write_series_summary,
+    };
     use ww_tape::grid::GRID_TILE_CELLS_MAX;
     use ww_tape::samples::Sample;
     use ww_tape::{
@@ -1001,8 +1103,10 @@ mod builder {
         components: usize,
         /// Scalars per frame: channels times components
         stride: usize,
-        /// Bytes of a node in a block
+        /// Bytes of a node in a block; a series of bits' depend on the node's shift ([Self::node_len])
         node_len: usize,
+        /// Whether the series is of bits: it keeps [BitStats](super::BitStats), not statistics
+        bits: bool,
         /// `2^base_shift - 1`: an item's place in its level-0 node
         node_mask: u64,
         spec: SeriesSummarySpec,
@@ -1039,7 +1143,13 @@ mod builder {
             {
                 return Err(BuildError::Invalid("base shift out of range"));
             }
-            if spec.stats.is_empty() {
+            let bits = is_bits(element);
+            if bits && (!spec.stats.is_empty() || spec.clip.is_some()) {
+                return Err(BuildError::Invalid(
+                    "statistics or a clip range of a series of bits",
+                ));
+            }
+            if !bits && spec.stats.is_empty() {
                 return Err(BuildError::Invalid("no statistics"));
             }
             if (spec.stats.power_mean || spec.stats.power_max) && !is_complex(element) {
@@ -1063,6 +1173,7 @@ mod builder {
                 components,
                 stride,
                 node_len,
+                bits,
                 // base_shift is at most BASE_SHIFT_MAX, checked above
                 node_mask: !(u64::MAX << spec.base_shift),
                 spec,
@@ -1072,6 +1183,15 @@ mod builder {
         /// The level-0 node of sample `item`.
         fn node_of(&self, item: u64) -> u64 {
             item >> self.spec.base_shift
+        }
+
+        /// Bytes of a node of `2^shift` samples in a block.
+        fn node_len(&self, shift: u8) -> usize {
+            if self.bits {
+                bit_node_len(shift).saturating_mul(usize::from(self.channels))
+            } else {
+                self.node_len
+            }
         }
     }
 
@@ -1313,18 +1433,24 @@ mod builder {
             let cells = samples
                 .checked_mul(self.cells)
                 .ok_or(BuildError::Invalid("open node past u64 samples"))?;
-            let channels = self
-                .acc
-                .iter()
-                .map(|a| a.stats(self.d.element, cells))
-                .collect();
-            Ok((
+            let node = if self.d.bits {
                 SeriesNode {
                     scale: self.scale,
-                    channels,
-                },
-                samples,
-            ))
+                    channels: Vec::new(),
+                    bits: self.acc.iter().map(Acc::bit_stats).collect(),
+                }
+            } else {
+                SeriesNode {
+                    scale: self.scale,
+                    channels: self
+                        .acc
+                        .iter()
+                        .map(|a| a.stats(self.d.element, cells))
+                        .collect(),
+                    bits: Vec::new(),
+                }
+            };
+            Ok((node, samples))
         }
 
         /// The open part so far: the part before the last change of scale merged with the samples since; None
@@ -1436,7 +1562,7 @@ mod builder {
                 levels: Levels::new(
                     first,
                     spec.base_shift,
-                    d.node_len,
+                    |shift| d.node_len(shift),
                     head_room(SERIES_BLOCK_BYTES, &start.tile),
                 ),
                 blocks: Vec::new(),
@@ -1445,10 +1571,11 @@ mod builder {
 
         /// Keep blocks within `bytes` (default [SERIES_BLOCK_BYTES]); call before the first sample.
         pub fn set_max_block_bytes(&mut self, bytes: Bytes<u32>) {
+            let d = self.d;
             self.levels = Levels::new(
                 self.origin,
-                self.d.spec.base_shift,
-                self.d.node_len,
+                d.spec.base_shift,
+                |shift| d.node_len(shift),
                 head_room(bytes, &self.tile),
             );
         }
@@ -1589,18 +1716,31 @@ mod builder {
                     .and_then(|n| first_item.checked_add(n))
                     .ok_or(BuildError::Invalid("a batch of no items"))?;
                 let last_tick = self.tick(last)?;
+                let (tree, layout) = if self.d.bits {
+                    (
+                        Tree::Bits,
+                        Layout::Bits {
+                            channels: self.d.channels,
+                        },
+                    )
+                } else {
+                    (
+                        Tree::Series,
+                        Layout::Series {
+                            element: self.d.element,
+                            channels: self.d.channels,
+                            stats: self.d.spec.stats,
+                            scale,
+                        },
+                    )
+                };
                 let head = SummaryHead {
                     track_id: self.track_id,
                     track_number: self.track_number,
-                    tree: Tree::Series,
+                    tree,
                     level,
                     node_shift: self.levels.shift(level)?,
-                    layout: Layout::Series {
-                        element: self.d.element,
-                        channels: self.d.channels,
-                        stats: self.d.spec.stats,
-                        scale,
-                    },
+                    layout,
                     first_item: ItemNum::new(first_item),
                     items,
                     first_tick: self.tick(first_item)?,
@@ -1608,15 +1748,16 @@ mod builder {
                     latest_end: last_tick,
                     tile: self.tile,
                 };
-                let refs: Vec<&[ChannelStats]> =
-                    nodes.iter().map(|n| n.channels.as_slice()).collect();
                 let mut buf = vec![0u8; summary_len(&head)?];
-                let len = write_series_summary(
-                    &mut buf,
-                    ww_tape::BlockId::new(ww_tape::SessionTag::NONE, 0),
-                    &head,
-                    &refs,
-                )?;
+                let id = ww_tape::BlockId::new(ww_tape::SessionTag::NONE, 0);
+                let len = if self.d.bits {
+                    let refs: Vec<&[BitStats]> = nodes.iter().map(|n| n.bits.as_slice()).collect();
+                    write_bit_summary(&mut buf, id, &head, &refs)?
+                } else {
+                    let refs: Vec<&[ChannelStats]> =
+                        nodes.iter().map(|n| n.channels.as_slice()).collect();
+                    write_series_summary(&mut buf, id, &head, &refs)?
+                };
                 buf.truncate(len);
                 self.blocks.push(buf);
             }

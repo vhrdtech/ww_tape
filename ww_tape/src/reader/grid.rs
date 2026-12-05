@@ -80,13 +80,15 @@ impl<S: ByteSource> TapeReader<S> {
         if time.is_empty() {
             return Ok(out);
         }
-        let series_tree = crate::summary::Tree::Series.to_u8();
         let layout = tiles.layout();
         let meets = |e: &IndexEntry| {
             let kind = match of {
                 Of::Chunks => e.kind == BlockKind::Series && e.level == layout.level(),
                 Of::Summaries(level) => {
-                    e.kind.is_summary() && e.tree == series_tree && e.level == level
+                    e.kind.is_summary()
+                        && crate::summary::Tree::from_u8(e.tree)
+                            .is_some_and(crate::summary::Tree::is_series)
+                        && e.level == level
                 }
             };
             kind && e.first_tick < time.end && time.start <= e.last_tick

@@ -6,6 +6,17 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `SeriesNode` gains `bits`, the `BitStats` per channel of a series of bits (SUM-5).
+- `SeriesStats::all` of `Bool` is empty: a series of bits declares a base shift alone (SUM-5).
+- Earlier readers refuse bit summary blocks and a summarized series of bits' definition (SUM-5).
+
+### Features
+
+- Bit summaries: per node a `Bool` series keeps first and last value, true samples, transitions and edges (SUM-5).
+- `bool` is a summary `Scalar`: `SeriesSummaries`, `GridHandle` and sender leaves build bit summaries (SUM-5).
+
 ## [0.20.0] - 2026-12-05
 
 ### Breaking

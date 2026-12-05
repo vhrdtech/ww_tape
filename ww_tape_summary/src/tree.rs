@@ -72,7 +72,7 @@ impl EventTree {
             levels: Levels::new(
                 first_item.get(),
                 EVENT_BASE_SHIFT,
-                fields.node_len(),
+                |_| fields.node_len(),
                 crate::block_room(EVENT_BLOCK_BYTES),
             ),
             blocks: Vec::new(),
@@ -82,10 +82,11 @@ impl EventTree {
 
     /// Keep blocks within `bytes` (default [EVENT_BLOCK_BYTES]); call before the first item.
     pub fn set_max_block_bytes(&mut self, bytes: Bytes<u32>) {
+        let len = self.fields.node_len();
         self.levels = Levels::new(
             self.origin,
             EVENT_BASE_SHIFT,
-            self.fields.node_len(),
+            |_| len,
             crate::block_room(bytes),
         );
     }

@@ -466,6 +466,9 @@ A node holds:
 
 - in an event tree, its first and last item's start, the OR of the items' flags and, for spans, the latest end. Counts
   follow from the item range.
+- in a series of bits (`Bool` samples), `2^base_shift` samples and, per channel, its bits (`BitStats`). They are the
+  values of its first and last sample, its true samples and its transitions, with the places of the first and last.
+  A digital row draws a node from them at any zoom.
 - in a series, `2^base_shift` samples and, per channel, the statistics the track declares (`SeriesSummarySpec`), from
   this set:
   - minimum and maximum;
@@ -476,8 +479,13 @@ A node holds:
 
 A series node holds no ticks, since the chunks' grids and the period give them.
 
-Every statistic merges in item order (`EventNode::merge`, `ChannelStats::merge`). A reader that builds coarser bins
-therefore gets the bits the writer stored one level up.
+Every statistic merges in item order (`EventNode::merge`, `ChannelStats::merge`, `BitStats::merge`). A reader that
+builds coarser bins therefore gets the bits the writer stored one level up.
+
+A series of bits declares its summaries with a base shift alone: no statistics and no clip range. A transition is a
+sample that differs from the sample before it in the node. Its place counts samples from the node's first covered
+sample, so the first sample of a node is never one. A change between two nodes therefore lies in neither node. The
+value of the first node's last sample and the next node's first sample show it, and the merged node counts it.
 
 #### 3.7.2 Scales of series nodes {#scales-of-series-nodes}
 
@@ -525,13 +533,13 @@ describe a series' element when byte 47 is 13, and are 0 otherwise
 | 31 | u8 | parts | of that element, 1 or 2 |
 | 32 | u64 | track id | `TrackDef::id` |
 | 40 | u32 | track number | `TrackDef::number` |
-| 44 | u8 | tree | 1 events, 2 series (`Tree`) |
+| 44 | u8 | tree | 1 events, 2 series, 3 bits (`Tree`) |
 | 45 | u8 | level | 0 and up |
 | 46 | u8 | node shift | a node holds 2^shift items |
-| 47 | u8 | element | of a series' summaries: an `Element` code, or 13 for the element bytes 28..32 describe; 0 for events |
-| 48 | u16 | fields | the statistics stored (`EventFields`, `SeriesStats` bits) |
-| 50 | u16 | channels | of a series, 1 and up; 0 for events |
-| 52 | u16 | scale length | bytes of the scale after the head: 1 to `SCALE_LEN_MAX` for a series, 0 for events |
+| 47 | u8 | element | of a series' summaries: an `Element` code, or 13 for the element bytes 28..32 describe; 12 (`Bool`) for bits; 0 for events |
+| 48 | u16 | fields | the statistics stored (`EventFields`, `SeriesStats` bits); `0b1111` for bits (`BitFields::WORD`) |
+| 50 | u16 | channels | of a series or bits, 1 and up; 0 for events |
+| 52 | u16 | scale length | bytes of the scale after the head: 1 to `SCALE_LEN_MAX` for a series, 0 for events and bits |
 | 54 | u16 | first channel or leaf | of this block: reserved, 0; a reader refuses another value |
 | 56 | u64 | first item | the first item the block covers |
 | 64 | u64 | items | the items the block covers, 1 and up |
@@ -568,6 +576,10 @@ The body holds one column per field:
   refuses a description of a predefined one.
 - In a series block, minimum and maximum take 8 bytes and sums are f64. The clipped count is u64, flags u32, and the
   mean and maximum power f32.
+- A bits block holds a column of ends per channel: a u8, bit 0 the first sample's value and bit 1 the last's. The
+  ones and the transitions follow, a column per channel each, then per channel the first and the last edge. A count
+  or an edge takes the fewest of 1, 2, 4 or 8 bytes that hold 2^shift (`bit_width`). A level-0 node of 64 samples
+  therefore takes 5 bytes per channel. An edge of 0 means the node has no transition.
 
 ### 3.8 Event times {#event-times}
 
