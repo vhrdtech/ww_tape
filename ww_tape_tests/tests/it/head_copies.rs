@@ -329,8 +329,8 @@ fn a_piece_written_before_head_copies_reads() {
     }
     let now = piece(1024, Layout::UNALIGNED, 100, true);
     assert_ne!(bytes, now);
-    // the puts differ only by the layout's policy, which now asks for two copies, and by the wire version the track's
-    // definition now states (TRACK-14): one byte more
+    // the puts differ only by the layout's policy, which now asks for two copies, by the wire version the track's
+    // definition now states (TRACK-14), one byte more, and by the producer's wire line, two more
     let head = |b: &[u8]| u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
     assert_eq!(
         bytes[..head(&bytes)],
@@ -338,7 +338,7 @@ fn a_piece_written_before_head_copies_reads() {
         "the head is the same"
     );
     assert_eq!(
-        first_data(&bytes) + 1,
+        first_data(&bytes) + 3,
         first_data(&now),
         "the puts take the same bytes but the wire version"
     );

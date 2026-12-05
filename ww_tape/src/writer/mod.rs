@@ -2008,9 +2008,7 @@ impl<S: TapeSink> TapeWriter<S> {
     fn head_candidates(&self) -> Result<Vec<Candidate<'static>>, WriteError<S::Error>> {
         let rule = self.definitions_rule();
         let layout = Describe::Layout(self.layout);
-        let producer = Describe::Producer(Producer {
-            name: &self.producer,
-        });
+        let producer = Describe::Producer(Producer::new(&self.producer));
         [layout, producer]
             .iter()
             .map(|d| {

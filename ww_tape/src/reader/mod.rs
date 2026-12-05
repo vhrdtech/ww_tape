@@ -170,12 +170,19 @@ pub enum ReadError<E> {
     /// ([FLAG_GRID_START](crate::FLAG_GRID_START)) where its grid and scale are its track and tile's chunk's before it
     /// in the piece, or unmarked where they aren't.
     GridStart { offset: u64, track_id: TrackId },
+    /// Piece `piece`'s producer states a newer major wire line than this reader reads ([Producer::check_line](
+    /// crate::Producer::check_line)): its definitions may have another shape, so no block of it is read.
+    WireLine {
+        piece: usize,
+        error: alloc::boxed::Box<crate::WireLineError>,
+    },
 }
 
 impl<E: core::fmt::Debug> core::fmt::Display for ReadError<E> {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Source(e) => write!(f, "reading the bytes: {e:?}"),
+            Self::WireLine { piece, error } => write!(f, "piece {piece}: {error}"),
             Self::Index(e) => write!(f, "index or piece block: {e}"),
             Self::Block { offset, error } => write!(f, "block at byte {offset}: {error}"),
             Self::Unclosed => write!(f, "the piece has no close record"),

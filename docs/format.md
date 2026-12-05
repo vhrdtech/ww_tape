@@ -695,7 +695,7 @@ A record holds one `Describe`, the item's whole bytes, with no time delta. A def
 
 | Definition | Says |
 |---|---|
-| `Producer` | the producer's name |
+| `Producer` | the producer's name and the wire line of the tape's definitions (below) |
 | `Layout` | how blocks are placed: alignment, `gap_max`, `resume_align`, and the `StatePolicy` of track 0 (`definitions`) |
 | `Bundle` | an API bundle (a `ww_self` `ApiBundle` in its ShrinkWrap encoding) and its hash, by which the producer, a track's `Items::WireWeaver` and `TypeRef::bundle` name it |
 | `Clock` | a `ClockDef`: number, stable key, exact rate and resolution as `Magnitude`s, and origin |
@@ -719,10 +719,21 @@ Definitions sit in records blocks of their own, with no record of another track.
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
 `Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line
-1, at `w1.1`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]`. A format that saves
-them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate version. A change follows
-WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible addition bumps the revision to
-`w1.2`, and a break starts the line `w2.0`.
+2, at `w2.0`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
+format that saves them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate
+version. A change follows WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible
+addition bumps the revision to `w2.1`, and a break starts the line `w3.0`.
+
+Every tape states the wire line of its definitions in its producer record (`Producer::wire`). The writer puts the
+producer after every piece head and before the first block of a file without one, so each piece states it.
+
+A reader refuses a piece whose producer states a newer major line than it reads, with `ReadError::WireLine`.
+`TapeReader::definitions_at` refuses before it hands over a definition, and `Definitions::take_items` before it
+decodes the definitions after the producer. Its types may have another shape on that line, so a decode could misread
+them.
+
+An older line reads, and so does a producer that states none: a tape written before the field, on line 1. Line 2
+only widened what a definition may say, so a reader of line 2 reads every tape of line 1.
 
 ### 4.1 Track definitions {#track-definitions}
 
@@ -1670,7 +1681,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,464 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,466 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1933,8 +1944,8 @@ Rot that zeroes the end of a complete close across a sector boundary looks the s
 bytes cannot tell it from a crash, and a stricter rule would refuse real crashes. Reading and verify never change a
 file.
 
-Take a 12,288-byte piece closed three times, whose last final index starts at offset 9514 of the file. Zeros from 9614
-to the end cross the sector boundary at 9728, so a resume cuts the 2,774 bytes from 9514 on.
+Take a 12,288-byte piece closed three times, whose last final index starts at offset 9515 of the file. Zeros from 9615
+to the end cross the sector boundary at 9728, so a resume cuts the 2,773 bytes from 9515 on.
 
 For example, one flipped bit makes the last tail fail its CRC, so the reader takes the close before it. The resume
 refuses and keeps every byte, also when the tail's last byte is zero.

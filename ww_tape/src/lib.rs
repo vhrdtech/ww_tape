@@ -331,6 +331,11 @@ pub use writer::{
 pub const MAGIC: [u8; 4] = *b"WWTP";
 /// The format version: 1, the first.
 pub const VERSION: u8 = 1;
+/// The wire version of this crate's saved types: [Describe] and the types it names.
+///
+/// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
+/// refuses a tape of a newer major line.
+pub const WIRE: WireVersion = WireVersion::new(2, 0);
 /// Bytes of the block header.
 pub const HEADER_LEN: usize = 32;
 /// Longest block a reader takes (64 MiB): a longer length is damage. Blocks are small (a producer hands over 64 KiB

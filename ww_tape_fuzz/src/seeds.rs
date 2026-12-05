@@ -677,7 +677,7 @@ fn describe(id: BlockId, layout: Layout, put: bool) -> Vec<u8> {
     if put {
         w.set_flags(FLAG_REPEAT);
     }
-    let producer = definition(&Describe::Producer(Producer { name: "media" }));
+    let producer = definition(&Describe::Producer(Producer::new("media")));
     w.push_describe(&[&producer]).expect("fits");
     w.push_describe(&[&definition(&Describe::Layout(layout))])
         .expect("fits");

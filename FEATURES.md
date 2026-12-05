@@ -381,7 +381,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 - ✅ **TRACK-13 Saved types on a wire line**
 
-  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line 1, at `w1.1`, declared in `ww_tape/Cargo.toml`. A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
+  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line 2, at `w2.0`, declared in `ww_tape/Cargo.toml` (`ww_tape::WIRE`). A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
 
   A change follows WireWeaver's evolution rules. `tests/evolution.rs` and `just api-check` check the source against the newest snapshot.
 
@@ -398,6 +398,16 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Lives in: `ww_tape::describe` (`StoredType`, `WireLineError`), `ww_tape::open`.
 - Tested: `wire_line.rs`.
 - Docs: [Typed items on a stable wire line](docs/items.md#typed-items-on-a-stable-wire-line).
+
+### ✅ TRACK-15 tape-states-its-line
+
+- Every tape states the wire line of its definitions in its producer record (`Producer::wire`, `ww_tape::WIRE`).
+- A reader refuses a piece of a newer major line with `ReadError::WireLine` before it hands over a definition.
+- `Definitions::take_items` refuses such a producer before it decodes the definitions after it.
+- An older line reads, and so does a producer stating none: a tape of line 1, such as one of release 0.20.0.
+- Lives in: `ww_tape::describe` (`Producer::check_line`), `ww_tape::reader` (`definitions_at`), `ww_tape::open`.
+- Tested: `tests.rs` (`a_tape_of_a_newer_wire_line_is_refused`); `wire_line.rs` (`a_tape_of_release_0_20_0_reads`).
+- Docs: [Definitions on track 0](docs/format.md#definitions-on-track-0).
 - Refs: WireWeaver's rule for stored types (`docs/evolution/versions.md`, "Calls and stored values").
 
 ## Writer (`WRITE`)
@@ -846,6 +856,7 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 - Tested: golden file `v1-bit-summary.hex`; `bits_tests`, `head_tests`; `mux_bits.rs`; fuzz targets `tape-summary`,
   `tape-summary-hostile`.
 - Docs: [Summary nodes](docs/format.md#summary-nodes), [Summaries](docs/summaries.md#a-tree-over-item-numbers).
+- Release 0.20.0 reports a tape holding bit summary blocks as damaged; tapes without them it reads.
 - Open: a reader's bound on raw samples per read is its own; eventfull's digital lane reads samples, not these nodes.
 
 ## Book (`BOOK`)

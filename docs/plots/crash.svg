@@ -11,22 +11,22 @@
 <rect x="147.9" y="96.0" width="12.4" height="30.0" rx="1" class="tint-purple"/>
 <rect x="161.3" y="96.0" width="10.5" height="30.0" rx="1" class="tint-blue"/>
 <rect x="172.8" y="96.0" width="3.9" height="30.0" rx="1" class="tint-purple"/>
-<rect x="177.6" y="96.0" width="38.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="217.0" y="96.0" width="49.6" height="30.0" rx="1" class="tint-amber"/>
+<rect x="177.7" y="96.0" width="38.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="217.1" y="96.0" width="49.5" height="30.0" rx="1" class="tint-amber"/>
 <rect x="267.6" y="96.0" width="3.2" height="30.0" rx="1" class="tint-purple"/>
-<rect x="271.8" y="96.0" width="1.6" height="30.0" rx="1" class="tint-purple"/>
-<rect x="274.4" y="96.0" width="10.6" height="30.0" rx="1" class="tint-blue"/>
-<rect x="285.9" y="96.0" width="41.9" height="30.0" rx="1" class="tint-blue"/>
+<rect x="271.9" y="96.0" width="1.6" height="30.0" rx="1" class="tint-purple"/>
+<rect x="274.5" y="96.0" width="10.6" height="30.0" rx="1" class="tint-blue"/>
+<rect x="286.0" y="96.0" width="41.9" height="30.0" rx="1" class="tint-blue"/>
 <rect x="328.9" y="96.0" width="20.7" height="30.0" rx="1" class="tint-amber"/>
-<rect x="350.5" y="96.0" width="10.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="350.6" y="96.0" width="10.5" height="30.0" rx="1" class="tint-blue"/>
 <rect x="362.1" y="96.0" width="43.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="406.1" y="96.0" width="6.2" height="30.0" rx="1" class="tint-amber"/>
-<rect x="413.3" y="96.0" width="10.6" height="30.0" rx="1" class="tint-blue"/>
+<rect x="406.2" y="96.0" width="6.2" height="30.0" rx="1" class="tint-amber"/>
+<rect x="413.4" y="96.0" width="10.6" height="30.0" rx="1" class="tint-blue"/>
 <rect x="424.9" y="96.0" width="41.7" height="30.0" rx="1" class="tint-blue"/>
 <rect x="467.6" y="96.0" width="10.6" height="30.0" rx="1" class="tint-blue"/>
 <rect x="479.2" y="96.0" width="9.1" height="30.0" rx="1" class="tint-amber"/>
 <rect x="489.3" y="96.0" width="38.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="528.7" y="96.0" width="1.6" height="30.0" rx="1" class="tint-purple"/>
+<rect x="528.8" y="96.0" width="1.5" height="30.0" rx="1" class="tint-purple"/>
 <rect x="531.3" y="96.0" width="1.2" height="30.0" rx="1" class="tint-blue"/>
 <rect x="533.5" y="96.0" width="10.7" height="30.0" rx="1" class="tint-blue"/>
 <rect x="545.2" y="96.0" width="38.4" height="30.0" rx="1" class="tint-blue"/>
@@ -35,14 +35,14 @@
 <rect x="600.5" y="96.0" width="4.8" height="30.0" rx="1" class="tint-accent"/>
 <rect x="607.8" y="96.0" width="56.2" height="30.0" rx="1" class="faint"/>
 <text x="634.9" y="115.5" text-anchor="middle" class="soft small">no tail</text>
-<path d="M241.8 94.0 C241.8 66.0 126.4 66.0 126.4 89.0" class="thin"/>
+<path d="M241.9 94.0 C241.9 66.0 126.4 66.0 126.4 89.0" class="thin"/>
 <path d="M126.4 94.5 l-3.5 -6 h7 Z" class="thin head"/>
-<path d="M339.2 94.0 C339.2 66.0 241.8 66.0 241.8 89.0" class="thin"/>
-<path d="M241.8 94.5 l-3.5 -6 h7 Z" class="thin head"/>
-<path d="M409.2 94.0 C409.2 66.0 339.2 66.0 339.2 89.0" class="thin"/>
-<path d="M339.2 94.5 l-3.5 -6 h7 Z" class="thin head"/>
-<path d="M483.8 94.0 C483.8 66.0 409.2 66.0 409.2 89.0" class="thin"/>
-<path d="M409.2 94.5 l-3.5 -6 h7 Z" class="thin head"/>
+<path d="M339.3 94.0 C339.3 66.0 241.9 66.0 241.9 89.0" class="thin"/>
+<path d="M241.9 94.5 l-3.5 -6 h7 Z" class="thin head"/>
+<path d="M409.3 94.0 C409.3 66.0 339.3 66.0 339.3 89.0" class="thin"/>
+<path d="M339.3 94.5 l-3.5 -6 h7 Z" class="thin head"/>
+<path d="M483.8 94.0 C483.8 66.0 409.3 66.0 409.3 89.0" class="thin"/>
+<path d="M409.3 94.5 l-3.5 -6 h7 Z" class="thin head"/>
 <path d="M592.0 94.0 C592.0 66.0 483.8 66.0 483.8 89.0" class="thin"/>
 <path d="M483.8 94.5 l-3.5 -6 h7 Z" class="thin head"/>
 <path d="M584.1 130.0 v4 H609.4 v-4" class="thin"/>

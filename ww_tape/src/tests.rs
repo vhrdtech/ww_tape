@@ -398,7 +398,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
             hash: RefVec::Slice { slice: &[1, 2] },
             bytes: RefVec::Slice { slice: &[9; 40] },
         },
-        Describe::Producer(Producer { name: "test" }),
+        Describe::Producer(Producer::new("test")),
         Describe::Map(ClockMap {
             from: EPOCH,
             to: HOST,
@@ -564,15 +564,19 @@ fn track_identity() {
 /// definitions from seq 0: the definitions held and the blocks.
 fn defined(records: impl IntoIterator<Item = Describe<'static>>) -> (Definitions, Vec<Vec<u8>>) {
     let records: Vec<_> = records.into_iter().collect();
-    let items: Vec<Vec<u8>> = records.iter().map(|d| open::encode(d).unwrap()).collect();
     let mut table = Definitions::new();
     relay(&mut table, &records).unwrap();
+    (table, blocks_of(&records))
+}
+
+/// `records` written as blocks of definitions from seq 0, as they are: none is checked or held.
+fn blocks_of(records: &[Describe<'static>]) -> Vec<Vec<u8>> {
+    let items: Vec<Vec<u8>> = records.iter().map(|d| open::encode(d).unwrap()).collect();
     let refs: Vec<RecordRef<'_>> = items
         .iter()
         .map(|item| RecordRef::definition(item))
         .collect();
-    let mut blocks = vec![];
-    let mut seq = 0;
+    let (mut blocks, mut seq) = (vec![], 0);
     open::write_records(
         &refs,
         4096,
@@ -587,7 +591,7 @@ fn defined(records: impl IntoIterator<Item = Describe<'static>>) -> (Definitions
         },
     )
     .unwrap();
-    (table, blocks)
+    blocks
 }
 
 fn open_of(records: impl IntoIterator<Item = Describe<'static>>) -> Definitions {
@@ -729,7 +733,7 @@ fn definitions_open_by_slot() {
     let host = Slot::Clock { number: HOST };
     assert_ne!(replaced.get(&host), forward.get(&host));
     assert_eq!(
-        replaced.define(&Describe::Producer(Producer { name: "p" })),
+        replaced.define(&Describe::Producer(Producer::new("p"))),
         Err(DescribeError::WriterOwned)
     );
 }
@@ -813,7 +817,7 @@ fn records_are_on_their_tracks_clock() {
 #[test]
 fn definitions_are_not_in_a_callers_block() {
     let table = open_of(sample_with_wall_track());
-    let (_, blocks) = defined([Describe::Producer(Producer { name: "p" })]);
+    let (_, blocks) = defined([Describe::Producer(Producer::new("p"))]);
     let item = Block::read(&blocks[0])
         .unwrap()
         .records()
@@ -2127,5 +2131,59 @@ fn a_codec_error_is_the_source_of_its_column_error_said_once() {
         assert_eq!(e.source().map(ToString::to_string), Some(cause.clone()));
         let chain = chain_text(e);
         assert_eq!(chain.matches(cause.as_str()).count(), 1, "{chain}");
+    }
+}
+
+/// A tape's producer states the wire line of its definitions: a reader refuses a newer major line before it hands
+/// over or decodes a definition, and reads this line, an older one and a producer that states none (a tape written
+/// before the field).
+#[test]
+fn a_tape_of_a_newer_wire_line_is_refused() {
+    let newer = WireVersion::new(WIRE.line.0 + 1, 0);
+    for (wire, refused) in [
+        (Some(newer), true),
+        (Some(WIRE), false),
+        (Some(WireVersion::new(1, 1)), false),
+        (None, false),
+    ] {
+        let producer = Describe::Producer(Producer { name: "p", wire });
+        let records: Vec<Describe<'static>> = core::iter::once(producer.clone())
+            .chain(test_definitions(C1, &[1]))
+            .collect();
+        let bytes = blocks_of(&records).concat();
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        let at = r.definitions_at(0, u64::MAX);
+        let item = open::encode(&producer).unwrap();
+        let taken = Definitions::new().take_items([item.as_slice()]);
+        if refused {
+            let error = WireLineError {
+                krate: "ww_tape".to_owned(),
+                version: String::new(),
+                path: "Describe".to_owned(),
+                wire,
+                read: Some(WIRE),
+            };
+            assert!(
+                matches!(&at, Err(ReadError::WireLine { piece: 0, error: e }) if **e == error),
+                "{at:?}"
+            );
+            assert_eq!(
+                taken,
+                Err(DescribeError::WireLine {
+                    track: None,
+                    error: error.clone()
+                })
+            );
+            assert_eq!(
+                error.to_string(),
+                format!(
+                    "type Describe of crate ww_tape on wire {newer}: this reader reads line w2"
+                )
+            );
+        } else {
+            let at = at.unwrap();
+            assert!(at.items.contains_key(&Slot::Producer), "{wire:?}");
+            assert_eq!(taken, Ok(0), "{wire:?}");
+        }
     }
 }

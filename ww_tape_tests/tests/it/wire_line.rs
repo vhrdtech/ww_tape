@@ -192,3 +192,37 @@ fn a_unit_needs_no_wire_version() {
     w.define(&typed_track(Items::numbers::<i32>(Some(unit))))
         .unwrap();
 }
+
+/// A piece written by ww_tape 0.20.0 (`data/v0.20.0/flag-and-current.wwt`, on wire line 1): a `u8` flag and an `i16`
+/// current with summaries of 64 samples. A reader on line 2 reads and verifies it, takes every definition, and reads
+/// the current's summaries; its producer states no line.
+#[test]
+fn a_tape_of_release_0_20_0_reads() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/it/data/v0.20.0/flag-and-current.wwt");
+    let bytes = std::fs::read(path).unwrap();
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    assert_eq!(r.pieces().len(), 1);
+    assert!(r.verify(0).unwrap().holds, "the piece verifies");
+    let at = r.definitions_at(0, u64::MAX).unwrap();
+    let producer = at.items.get(&Slot::Producer).expect("a producer");
+    let Ok(Describe::Producer(p)) = Describe::from_ww_bytes(&producer.item) else {
+        panic!("a producer reads")
+    };
+    assert_eq!(p.wire, None, "a tape of line 1 states none");
+    let mut defs = ww_tape::Definitions::new();
+    let held = defs
+        .take_items(at.items.values().map(|s| s.item.as_slice()))
+        .unwrap();
+    assert_eq!(held, 3, "the clock and both tracks");
+    let mut buf = Vec::new();
+    let mut summaries = 0;
+    for e in r.entries(0).unwrap().iter().filter(|e| e.kind.is_summary()) {
+        let b = r.read_block(0, e, &mut buf).unwrap();
+        let s = ww_tape_summary::Summary::of_block(&b).unwrap();
+        assert_eq!(s.head().tree, ww_tape_summary::Tree::Series);
+        assert!(s.channel_stats(0, 0).is_some(), "a node reads");
+        summaries += 1;
+    }
+    assert!(summaries > 0, "the current's summary blocks");
+}

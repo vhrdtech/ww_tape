@@ -148,11 +148,45 @@ impl Layout {
     }
 }
 
-/// Who writes the blocks.
+/// Who writes the blocks, and the wire line of the definitions it writes.
+///
+/// Its shape stays the same on every wire line: a reader of any line reads a tape's producer, and refuses a tape of
+/// a newer major line by it ([Self::check_line]) before it reads a definition.
 #[derive_shrink_wrap(owned(feature = "std"), derive(Debug, PartialEq, Clone))]
 pub struct Producer<'i> {
     /// What it is, for people (`ww link tap`).
     pub name: &'i str,
+    /// The wire version of `ww_tape`'s saved types the tape's definitions are on ([WIRE](crate::WIRE)); None: a tape
+    /// written before the field, on line 1.
+    #[default = None]
+    #[since = "w2.0"]
+    pub wire: Option<WireVersion>,
+}
+
+impl<'i> Producer<'i> {
+    /// The producer `name`, writing on this crate's wire line ([WIRE](crate::WIRE)).
+    pub fn new(name: &'i str) -> Self {
+        Self {
+            name,
+            wire: Some(crate::WIRE),
+        }
+    }
+
+    /// Refuse a tape whose definitions are on a newer major line than this crate reads ([WIRE](crate::WIRE)): its
+    /// types may have another shape. An older line, or none stated (line 1), reads.
+    #[cfg(feature = "alloc")]
+    pub fn check_line(&self) -> Result<(), WireLineError> {
+        match self.wire {
+            Some(w) if w.line.0 > crate::WIRE.line.0 => Err(WireLineError {
+                krate: alloc::borrow::ToOwned::to_owned("ww_tape"),
+                version: alloc::string::String::new(),
+                path: alloc::borrow::ToOwned::to_owned("Describe"),
+                wire: Some(w),
+                read: Some(crate::WIRE),
+            }),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// A clock: what record times of the tracks on it count.
@@ -502,7 +536,7 @@ impl StoredType<'_> {
 pub struct WireLineError {
     /// The crate the type is defined in.
     pub krate: alloc::string::String,
-    /// The crate's version, as the definition names it.
+    /// The crate's version, as the definition names it; empty where the tape names none (a tape's own line).
     pub version: alloc::string::String,
     /// The type's path in the crate; empty for an API stream's values.
     pub path: alloc::string::String,
@@ -523,9 +557,12 @@ impl core::fmt::Display for WireLineError {
             read,
         } = self;
         if path.is_empty() {
-            write!(f, "the stream values of crate {krate} {version}")?;
+            write!(f, "the stream values of crate {krate}")?;
         } else {
-            write!(f, "type {path} of crate {krate} {version}")?;
+            write!(f, "type {path} of crate {krate}")?;
+        }
+        if !version.is_empty() {
+            write!(f, " {version}")?;
         }
         match wire {
             Some(w) => write!(f, " on wire {w}")?,

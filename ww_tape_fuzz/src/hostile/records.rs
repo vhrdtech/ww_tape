@@ -59,7 +59,7 @@ fn describe_item(d: &mut Draw<'_>) -> Vec<u8> {
         4096,
     ];
     let d = if d.bool() {
-        Describe::Producer(Producer { name: "hostile" })
+        Describe::Producer(Producer::new("hostile"))
     } else {
         let mut v = || exact_units::Bytes::new(d.value(32, caps, &[]) as u32);
         Describe::Layout(Layout {

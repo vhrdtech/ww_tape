@@ -569,11 +569,15 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// Every definition in force at `offset` in piece `i` (`u64::MAX`: at its end): each definition slot's newest
     /// record whose block starts before `offset`, an older one where that block doesn't read.
+    ///
+    /// A piece whose producer states a newer major wire line than this reader reads is refused
+    /// ([ReadError::WireLine]): no definition of it is handed over to be decoded.
     pub fn definitions_at(&self, i: usize, offset: u64) -> R<DefinitionsAt, S> {
         self.definitions_of(i, offset, Slot::is_definition)
     }
 
-    /// [Self::definitions_at] of only the definition slots `of` takes: a lookup that reads no other block.
+    /// [Self::definitions_at] of only the definition slots `of` takes, and the producer's, whose wire line it checks:
+    /// a lookup that reads no other block.
     pub(crate) fn definitions_of(
         &self,
         i: usize,
@@ -581,7 +585,9 @@ impl<S: ByteSource> TapeReader<S> {
         of: impl Fn(&Slot) -> bool,
     ) -> R<DefinitionsAt, S> {
         let ix = self.state_index(i)?;
-        let slots = ix.slots(offset, |s| s.is_definition() && of(s));
+        let slots = ix.slots(offset, |s| {
+            s.is_definition() && (of(s) || *s == Slot::Producer)
+        });
         let wanted: BTreeSet<(Slot, ItemHash)> = slots
             .iter()
             .flat_map(|slot| ix.of_slot(*slot, offset).map(|(_, s)| (s.slot, s.hash)))
@@ -608,6 +614,19 @@ impl<S: ByteSource> TapeReader<S> {
                         break 'slots;
                     }
                 }
+            }
+        }
+        if let Some(p) = out.items.get(&Slot::Producer) {
+            if let Ok(crate::Describe::Producer(p)) = crate::Describe::from_ww_bytes(&p.item)
+                && let Err(error) = p.check_line()
+            {
+                return Err(ReadError::WireLine {
+                    piece: i,
+                    error: alloc::boxed::Box::new(error),
+                });
+            }
+            if !of(&Slot::Producer) {
+                out.items.remove(&Slot::Producer);
             }
         }
         let piece = self.piece(i)?;

@@ -130,7 +130,7 @@ fn series_def() -> GridDef<'static> {
 /// The definitions of the recording.
 fn definitions() -> Vec<Describe<'static>> {
     vec![
-        Describe::Producer(Producer { name: "series" }),
+        Describe::Producer(Producer::new("series")),
         Describe::Layout(Layout::ALIGNED),
         Describe::Clock(ClockDef {
             number: CLOCK,

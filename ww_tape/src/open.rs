@@ -162,7 +162,8 @@ pub enum DescribeError {
     /// A block doesn't read.
     Block(crate::BlockError),
     /// A track's items or a typed item of a type whose crate is not on a stable wire line, `w1.0` or later
-    /// ([StoredType](crate::StoredType)); `track` is None for a typed item.
+    /// ([StoredType](crate::StoredType)), or a producer of a newer major line than this crate reads
+    /// ([Producer::check_line](crate::Producer::check_line)); `track` is None for a typed item or a producer.
     WireLine {
         track: Option<TrackNum>,
         error: crate::WireLineError,
@@ -334,7 +335,7 @@ impl core::fmt::Display for DescribeError {
                 track: Some(track),
                 error,
             } => write!(f, "track {track}: {error}"),
-            Self::WireLine { track: None, error } => write!(f, "typed item: {error}"),
+            Self::WireLine { track: None, error } => write!(f, "{error}"),
         }
     }
 }
@@ -891,7 +892,8 @@ impl Definitions {
 
     /// Hold the definitions of the record block `b` (its body readable: [Block::decode]), as a capture tool takes a
     /// producer's: its track-0 records, checked as one batch; a producer, a layout, a typed item or a kind this crate
-    /// doesn't know is passed over. How many are held.
+    /// doesn't know is passed over, a producer of a newer major wire line refused ([DescribeError::WireLine]). How
+    /// many are held.
     pub fn take_block(&mut self, b: &Block<'_>) -> Result<usize, DescribeError> {
         // one allocation of the size the block's records need
         let n = b
@@ -910,7 +912,8 @@ impl Definitions {
 
     /// Hold the definitions `items`, encoded [Describe] items as a block of definitions holds them (those
     /// [TapeReader::definitions_at](crate::TapeReader::definitions_at) gives), checked as one batch; a producer, a
-    /// layout, a typed item or a kind this crate doesn't know is passed over. How many are held.
+    /// layout, a typed item or a kind this crate doesn't know is passed over, a producer of a newer major wire line
+    /// refused ([DescribeError::WireLine]) before any later item is decoded. How many are held.
     pub fn take_items<'a>(
         &mut self,
         items: impl IntoIterator<Item = &'a [u8]>,
@@ -920,6 +923,10 @@ impl Definitions {
         let mut batch: Vec<(Describe<'_>, &[u8])> = Vec::with_capacity(items.size_hint().0);
         for item in items {
             let d = Describe::from_ww_bytes(item).map_err(DescribeError::Decode)?;
+            if let Describe::Producer(p) = &d {
+                p.check_line()
+                    .map_err(|error| DescribeError::WireLine { track: None, error })?;
+            }
             if is_held(&d) {
                 batch.push((d, item));
             }

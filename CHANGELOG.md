@@ -10,12 +10,14 @@ benchmarks, golden files and book pages.
 
 - `SeriesNode` gains `bits`, the `BitStats` per channel of a series of bits (SUM-5).
 - `SeriesStats::all` of `Bool` is empty: a series of bits declares a base shift alone (SUM-5).
-- Earlier readers refuse bit summary blocks and a summarized series of bits' definition (SUM-5).
+- Saved types move to wire `w2.0`: 0.20.0 calls bit summary tapes damaged, its tapes still read (SUM-5).
+- `Producer` gains `wire`; build it with `Producer::new` (TRACK-15).
 
 ### Features
 
 - Bit summaries: per node a `Bool` series keeps first and last value, true samples, transitions and edges (SUM-5).
 - `bool` is a summary `Scalar`: `SeriesSummaries`, `GridHandle` and sender leaves build bit summaries (SUM-5).
+- Each tape states its wire line (`Producer::wire`); readers refuse a newer major line: `ReadError::WireLine` (TRACK-15).
 
 ## [0.20.0] - 2026-12-05
 

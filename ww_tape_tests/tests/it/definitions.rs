@@ -99,7 +99,7 @@ fn state_with(number: u32, policy: StatePolicy) -> Describe<'static> {
 /// ([crate::pieces::records] writes on track 9, [crate::pieces::chunk] on tracks 1 to 3).
 pub(crate) fn base(layout: Layout) -> Vec<Describe<'static>> {
     let mut out = vec![
-        Describe::Producer(Producer { name: "tests" }),
+        Describe::Producer(Producer::new("tests")),
         Describe::Layout(layout),
         clock(CLOCK),
     ];
@@ -1230,7 +1230,7 @@ fn definitions_report_their_size() {
     assert_eq!(defs.len(), 2);
     assert!(defs.bytes() > bytes);
     for d in [
-        Describe::Producer(Producer { name: "p" }),
+        Describe::Producer(Producer::new("p")),
         Describe::Layout(Layout::UNALIGNED),
     ] {
         assert_eq!(

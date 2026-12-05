@@ -75,7 +75,7 @@ pub fn file(data: &[u8]) -> Vec<u8> {
         let b = piece_head_block(&mut d, BlockId::new(SESSION, 0));
         place(&mut f, &mut placed, &b, BlockKind::PieceHead);
     }
-    let producer = definition(&Describe::Producer(Producer { name: "hostile" }));
+    let producer = definition(&Describe::Producer(Producer::new("hostile")));
     let layout = layout(&mut d);
     let items: Vec<&[u8]> = core::iter::once(producer.as_slice())
         .chain(layout.as_deref())
