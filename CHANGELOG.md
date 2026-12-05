@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-05
+
 ### Breaking
 
 - `SeriesNode` gains `bits`, the `BitStats` per channel of a series of bits (SUM-5).
