@@ -11,10 +11,10 @@ use ww_tape::reader::ByteSource;
 use ww_tape::samples::{encode, max_encoded_len};
 use ww_tape::{
     Block, BlockKind, ChainOptions, ClockOrigin, ClockSpec, Codec, ColumnKind, ColumnSpec,
-    CutPolicy, Definitions, EndMode, FileBlocks, GridDef, ItemNum, Magnitude, MemPieces, MemSink,
-    OwnerId, PieceChain, Ratio64, ReadError, SampleShape, Segment, SeriesGrid, SeriesTimeline,
-    SeriesValue, TapeReader, TapeWriter, TileCoords, TrackId, TrackKind, TrackNum, TrackSpec,
-    clock_key, track_key,
+    CutPolicy, Definitions, EndMode, EntrySpan, FileBlocks, GridDef, GridFollow, ItemNum,
+    Magnitude, MemPieces, MemSink, OwnerId, PieceChain, Ratio64, ReadError, SampleShape, Segment,
+    SeriesGrid, SeriesTimeline, SeriesValue, TapeReader, TapeWriter, TileCoords, TrackId,
+    TrackKind, TrackNum, TrackSpec, clock_key, track_key,
 };
 
 /// Samples per second: 48 kHz.
@@ -748,5 +748,84 @@ fn a_left_out_mark_may_keep_the_ticks() {
     assert_eq!(
         g2.tick(period(), six).unwrap() - g1.tick(period(), six).unwrap(),
         -1
+    );
+}
+
+/// The span of a chunk of `count` samples from `first` on `grid` at `offset`, its ticks its samples'.
+fn span_on(grid: SeriesGrid, offset: u64, first: u64, count: u32) -> EntrySpan {
+    let (first_tick, last_tick) = grid
+        .chunk_ticks(period(), ItemNum::new(first), count)
+        .unwrap();
+    EntrySpan {
+        offset,
+        first_item: ItemNum::new(first),
+        count: u64::from(count),
+        first_tick,
+        last_tick,
+        grid_start: false,
+    }
+}
+
+/// The public rule: a chunk goes on from the newest chunk taken only unmarked, right after it in samples, after every
+/// chunk taken in the file and with ticks on its grid; a loss ends it. Fails with any condition left out.
+#[test]
+fn a_chunk_goes_on_only_by_every_condition_of_the_rule() {
+    let grid = SeriesGrid::start(0, 0, Magnitude::ONE);
+    let mut f = GridFollow::new();
+    let first = span_on(grid, 100, 0, 1000);
+    assert_eq!(
+        f.goes_on(period(), &first),
+        None,
+        "the first chunk's head is read"
+    );
+    f.took(grid, &first);
+    let next = span_on(grid, 200, 1000, 1000);
+    assert_eq!(
+        f.goes_on(period(), &next),
+        Some((grid, 1000)),
+        "unmarked, in order, on the grid"
+    );
+    let marked = EntrySpan {
+        grid_start: true,
+        ..next
+    };
+    assert_eq!(f.goes_on(period(), &marked), None, "a mark");
+    let after_lost = span_on(grid, 200, 1500, 1000);
+    assert_eq!(
+        f.goes_on(period(), &after_lost),
+        None,
+        "lost samples between"
+    );
+    let before_in_file = span_on(grid, 50, 1000, 1000);
+    assert_eq!(
+        f.goes_on(period(), &before_in_file),
+        None,
+        "before a chunk taken in the file"
+    );
+    let off = EntrySpan {
+        last_tick: next.last_tick + 1,
+        ..next
+    };
+    assert_eq!(f.goes_on(period(), &off), None, "ticks off the grid");
+    let rescaled = span_on(grid.rescaled(Magnitude::pow10(-3)), 200, 1000, 1000);
+    assert_eq!(
+        f.goes_on(period(), &rescaled),
+        Some((grid, 1000)),
+        "an unmarked rescale keeps its ticks: only the mark tells it"
+    );
+    f.took(grid, &next);
+    f.lost();
+    let third = span_on(grid, 300, 2000, 1000);
+    assert_eq!(
+        f.goes_on(period(), &third),
+        None,
+        "after a loss the head is read"
+    );
+    f.took(grid, &third);
+    let fourth = span_on(grid, 250, 3000, 1000);
+    assert_eq!(
+        f.goes_on(period(), &fourth),
+        None,
+        "the chunk taken last in the file counts, not the newest by samples"
     );
 }

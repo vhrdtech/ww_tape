@@ -201,10 +201,11 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - `TapeReader::series_timeline` builds a track's timeline from the entries, and `verify` checks the marks.
 - The timeline reads a head only at a mark, a piece's start, lost samples, a chunk out of file order or ticks that
   don't fit.
+- `GridFollow` is that rule, public for readers that keep their own chunk lists.
 - The writer marks its own chunks, refuses a caller's chunk marked otherwise than due (`mark_grid_start`) and
   restamps a relayed one.
 - Resumes and cuts keep the grids.
-- Lives in: `ww_tape::series`, `ww_tape::reader`, `ww_tape::index`.
+- Lives in: `ww_tape::series` (`follow.rs`), `ww_tape::reader`, `ww_tape::index`.
 - Tested: `grid_starts.rs`; fuzz target `tape-series-hostile`.
 - Docs: [Grid starts](docs/format.md#grid-starts).
 

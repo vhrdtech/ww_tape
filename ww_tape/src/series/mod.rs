@@ -93,6 +93,7 @@
 //! The batch's time column (`Series<Timed<T>>`) is not stored: the grid gives every sample's tick. A host checks it
 //! against the grid and starts a new grid where the device's samples left it (a gap, a restart).
 
+mod follow;
 #[cfg(feature = "alloc")]
 pub(crate) mod marks;
 #[cfg(test)]
@@ -101,6 +102,8 @@ mod tests;
 mod timeline;
 #[cfg(feature = "alloc")]
 pub use timeline::{SeriesStretch, SeriesTimeline};
+
+pub use follow::{EntrySpan, GridFollow};
 
 use exact_units::{
     Bounds, Complex, ComplexStorage, Fixed, FixedScale, Magnitude, Ratio64, Rounding, Storage,

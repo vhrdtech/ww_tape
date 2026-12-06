@@ -254,7 +254,9 @@ pub use grid::{AxisCoords, FixedAxis, Overview, OverviewError, TileBox, TileCoor
 #[cfg(feature = "std")]
 pub use grid::{AxisCoordsOwned, FixedAxisOwned};
 pub mod series;
-pub use series::{GridDef, MediaStream, SeriesError, SeriesGrid, SeriesValue};
+pub use series::{
+    EntrySpan, GridDef, GridFollow, MediaStream, SeriesError, SeriesGrid, SeriesValue,
+};
 #[cfg(feature = "std")]
 pub use series::{GridDefOwned, MediaStreamOwned};
 #[cfg(feature = "alloc")]

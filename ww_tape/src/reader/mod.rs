@@ -36,7 +36,7 @@ use crate::piece::{
     Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedPiece, TAIL_LEN, Tail,
     TrackHash, TrackRange, TrackStart, UnitHash, Walked, check_chain, payload_hash, walk_piece,
 };
-use crate::series::{SeriesError, SeriesGrid, SeriesTimeline};
+use crate::series::{EntrySpan, GridFollow, SeriesError, SeriesGrid, SeriesTimeline};
 use crate::walk::{Head, SessionState, Verdict, is_free};
 use crate::{
     Block, BlockError, BlockKind, GAP_CHECKS_MAX, HEADER_LEN, Layout, MAGIC, MAX_BLOCK_LEN, Medium,
@@ -1653,13 +1653,11 @@ impl<S: ByteSource> TapeReader<S> {
     /// The timeline of the series track `track_id` in piece `i`, of `period` ticks per sample, from its index entries,
     /// reading a chunk's head ([Self::read_chunk_head]) only where the entries don't say its grid.
     ///
-    /// The entries are taken in sample order, each tile on its own. A chunk goes on from the grid of the chunk of its
-    /// tile before it when its entry isn't marked a grid start ([IndexEntry::grid_start]), follows that chunk with no
-    /// samples between, comes after every chunk taken so far in the file, and its first and last tick are its samples'
-    /// on that grid. Any other chunk's head is read: the first of the piece, a marked one, one after lost samples, one
-    /// before a chunk taken in the file, one whose ticks don't fit. A writer marks every change of grid or scale and
-    /// every chunk out of sample order, so over a long recording the heads read are its grids, not its chunks. A mark
-    /// left out may keep a chunk's first and last tick, so the ticks don't guard against it: [Self::verify] does. In a
+    /// The entries are taken in sample order, each tile on its own, and each chunk goes on from the grid of the chunk
+    /// of its tile before it by the rule of [GridFollow]: a head is read only at a mark ([IndexEntry::grid_start]), the
+    /// first chunk of the piece, lost samples, a chunk out of file order or ticks that don't fit, so over a long
+    /// recording the heads read are its grids, not its chunks. A mark left out may keep a chunk's first and last
+    /// tick, so the ticks don't guard against it: [Self::verify] does. In a
     /// piece a scan read, the entries of a grid track may carry no tile number: such a chunk's head is read for its
     /// tile, the layout being the track definition's at its first entry.
     ///
@@ -1683,10 +1681,8 @@ impl<S: ByteSource> TapeReader<S> {
         let mut buf = Vec::new();
         let mut errors = Vec::new();
         let mut timeline = SeriesTimeline::new(period);
-        // by tile: the grid of the newest chunk taken and where its samples end
-        let mut newest: BTreeMap<Option<u128>, (SeriesGrid, ItemNum)> = BTreeMap::new();
-        // by tile: the end in the piece of the chunk taken last in the file
-        let mut last: BTreeMap<Option<u128>, u64> = BTreeMap::new();
+        // by tile: the grid followed through the entries
+        let mut follows: BTreeMap<Option<u128>, GridFollow> = BTreeMap::new();
         // a final index gives each entry of a grid track its tile number: only a scan's entries may lack one
         let scanned = self.piece(i)?.entries.is_some();
         let tiled = match entries.first().filter(|_| scanned) {
@@ -1706,27 +1702,22 @@ impl<S: ByteSource> TapeReader<S> {
                 (Some(l), Some(Ok(h))) => l.pack(&h.tile),
                 _ => e.tile,
             };
-            // a chunk before one already taken in the file was marked against the chunks before it in the file only
-            let in_file_order = last.get(&tile).is_none_or(|l| *l <= e.offset);
-            let went_on = newest
-                .get(&tile)
-                .filter(|(_, end)| {
-                    head.is_none() && !e.grid_start && in_file_order && *end == e.first_item
-                })
-                .and_then(|(grid, _)| Some((*grid, fits(grid, period, e)?)));
+            let span = EntrySpan::from(e);
+            let follow = follows.entry(tile).or_default();
+            let went_on = follow.goes_on(period, &span).filter(|_| head.is_none());
             let (grid, count) = match went_on {
                 Some(went_on) => went_on,
                 None => match head.unwrap_or_else(|| self.read_chunk_head(i, e, &mut buf)) {
                     Ok(h) => match SeriesGrid::of_chunk(&h, period) {
                         Ok(grid) => (grid, h.count),
                         Err(error) => {
-                            newest.remove(&tile);
+                            follow.lost();
                             errors.push(ReadError::Series { offset, error });
                             continue;
                         }
                     },
                     Err(error) => {
-                        newest.remove(&tile);
+                        follow.lost();
                         errors.push(match error {
                             // the index names another chunk than the one there: it is damaged
                             ReadError::Index(IndexError::BadEntries) => ReadError::Block {
@@ -1743,13 +1734,9 @@ impl<S: ByteSource> TapeReader<S> {
                 },
             };
             match timeline.push(e.first_item, count, grid) {
-                Ok(()) => {
-                    newest.insert(tile, (grid, e.end_item()));
-                    let l = last.entry(tile).or_default();
-                    *l = (*l).max(e.offset);
-                }
+                Ok(()) => follow.took(grid, &span),
                 Err(error) => {
-                    newest.remove(&tile);
+                    follow.lost();
                     errors.push(ReadError::Series { offset, error });
                 }
             }
@@ -2507,12 +2494,6 @@ fn set_scanned(p: &mut PieceInfo, n: u64) {
 
 /// The count of the samples entry `e` lists when they are on `grid`, of `period` ticks per sample: a chunk's u32, the
 /// entry's first and last tick theirs on it; else None.
-fn fits(grid: &SeriesGrid, period: Ratio64, e: &IndexEntry) -> Option<u32> {
-    let count = u32::try_from(e.count).ok()?;
-    (grid.chunk_ticks(period, e.first_item, count) == Ok((e.first_tick, e.last_tick)))
-        .then_some(count)
-}
-
 #[cfg(test)]
 mod tests {
     use super::read_len;
