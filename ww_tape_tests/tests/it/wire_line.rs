@@ -194,9 +194,10 @@ fn a_unit_needs_no_wire_version() {
 }
 
 /// A piece written by ww_tape 0.20.0 (`data/v0.20.0/flag-and-current.wwt`, on wire line 1): a `u8` flag and an `i16`
-/// current with summaries of 64 samples. Its final index, written before pages, is refused and doesn't verify. A scan
-/// on line 2 reads it and takes every definition; its producer states no line. Its summary blocks, with a minimum
-/// and maximum of 8 bytes for an `i16`, are refused by their length, and the scan lists none.
+/// current with summaries of 64 samples. Its close names its final index by kind 0 at byte 33, a kind this build
+/// doesn't read: the piece is taken from a scan, and verify checks its hashes and rows, not its index. A scan on line 2
+/// reads it and takes every definition; its producer states no line. Its summary blocks, with a minimum and maximum of
+/// 8 bytes for an `i16`, are refused by their length, and the scan lists none.
 #[test]
 fn a_tape_of_release_0_20_0_reads() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -204,15 +205,10 @@ fn a_tape_of_release_0_20_0_reads() {
     let bytes = std::fs::read(path).unwrap();
     let by_tail = TapeReader::open(&bytes[..]).unwrap();
     assert_eq!(by_tail.pieces().len(), 1);
-    // its final index, written before pages, is refused
-    assert!(
-        !by_tail.verify(0).unwrap().holds,
-        "the piece doesn't verify"
-    );
-    assert!(matches!(
-        by_tail.entries(0),
-        Err(ww_tape::ReadError::Index(ww_tape::IndexError::BadHead))
-    ));
+    // its final index, written before the close named its kind, is skipped
+    assert_eq!(by_tail.pieces()[0].unknown_index, Some(0));
+    let v = by_tail.verify(0).unwrap();
+    assert_eq!((v.holds, v.final_unknown), (true, Some(0)));
     let scan = ww_tape::OpenOptions {
         medium: ww_tape::Medium::Raw,
         ..ww_tape::OpenOptions::default()

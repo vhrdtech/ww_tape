@@ -239,6 +239,8 @@ pub(super) struct Replay<L> {
     unhashed: bool,
     /// The stretches the final index states, checked against the chunks walked
     stretches: StretchCheck,
+    /// The final index is of a kind this build doesn't read: each block counts as listed as its writer lists it
+    unlisted: bool,
 }
 
 impl<L: Listed> Replay<L> {
@@ -273,6 +275,7 @@ impl<L: Listed> Replay<L> {
             grid_mark: None,
             unhashed,
             stretches,
+            unlisted: false,
         };
         for t in starts {
             let key = (t.track_id, t.owner);
@@ -283,6 +286,13 @@ impl<L: Listed> Replay<L> {
             }
         }
         r
+    }
+
+    /// The replay of a piece whose final index is of a kind this build doesn't read: the blocks walked are taken as
+    /// their writer lists them, so the hashes, the track rows and the order of each track are checked, the listing not.
+    pub(super) fn unlisted(mut self) -> Self {
+        self.unlisted = true;
+        self
     }
 
     /// The steps taken so far.
@@ -451,7 +461,11 @@ impl<L: Listed> Replay<L> {
         for e in &mut expected {
             e.unhashed = self.unhashed;
         }
-        let mut listed = self.take_listed(at, expected.len().saturating_add(1));
+        let mut listed = if self.unlisted {
+            expected.clone()
+        } else {
+            self.take_listed(at, expected.len().saturating_add(1))
+        };
         if listed.is_empty() {
             let copy = !self.prev.is_empty() && self.prev == block;
             self.same &= expected.is_empty() || copy;

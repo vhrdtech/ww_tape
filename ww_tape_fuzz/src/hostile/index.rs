@@ -56,12 +56,15 @@ const PAGE_LEN_DRAWS: [u64; 5] = row_len_draws(PAGE_LEN);
 const STRETCH_LEN_DRAWS: [u64; 5] = row_len_draws(STRETCH_LEN);
 
 /// The fixed fields of an index head after the block header.
-const INDEX_FIELDS: [Field<'static>; 11] = [
+const INDEX_FIELDS: [Field<'static>; 12] = [
     Field::new(32, 4, &[INDEX_LEN_MAX as u64]),
     Field::new(36, 4, &[CHECKPOINT_ENTRIES_MAX as u64]),
     Field::new(40, 8, &[MAX_BLOCK_LEN as u64]),
     Field::new(48, 8, &[u64::MAX]),
-    Field::new(56, 2, &[1]),
+    // the kind: final, the first later kind, the last
+    Field::new(56, 1, &[1, 2, 0xff]),
+    // flags this build doesn't know
+    Field::new(57, 1, &[0xff]),
     Field::new(58, 2, &ENTRY_LEN_DRAWS),
     Field::new(64, 2, &DIR_AT_DRAWS),
     Field::new(66, 2, &TRACK_LEN_DRAWS),
@@ -138,7 +141,7 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
     let tracks = get(b, 36, 4) as usize;
     let l = layout(b);
     let entry_len = l.entry;
-    let paged = get(b, 56, 2) & 2 != 0;
+    let paged = get(b, 56, 1) == IndexKind::Final.to_u8().into();
     let page_entries = if paged { get(b, 60, 4) as usize } else { 0 };
     let dir_end = l.dir_at.saturating_add(tracks.saturating_mul(l.track));
     if dir_end <= entries_at && dir_end <= b.len() {
@@ -172,7 +175,7 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                         }
                     }
                 }
-                b[at + 16..at + 20].copy_from_slice(&crc.to_le_bytes());
+                put(b, at + 16, 4, u64::from(crc));
             }
             if !paged {
                 continue;
@@ -189,7 +192,7 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 .and_then(|(n, f)| n.checked_add(f));
             if let Some(rows) = rows_at.zip(rows_end).and_then(|(f, t)| span(b, f, t)) {
                 let crc = crc32c(&[rows]);
-                b[at + 24..at + 28].copy_from_slice(&crc.to_le_bytes());
+                put(b, at + 24, 4, u64::from(crc));
             }
             let first_stretch = get(b, at + 32, 4) as usize;
             let n = get(b, at + 36, 4) as usize;
@@ -202,7 +205,7 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 .and_then(|(n, f)| n.checked_add(f));
             if let Some(rows) = from.zip(to).and_then(|(f, t)| span(b, f, t)) {
                 let crc = crc32c(&[rows]);
-                b[at + 40..at + 44].copy_from_slice(&crc.to_le_bytes());
+                put(b, at + 40, 4, u64::from(crc));
             }
         }
     }
@@ -515,6 +518,8 @@ pub(crate) fn close_block(
         hash,
         checkpoint: offsets[0],
         final_index: offsets[1],
+        // a later kind, as a close of a final index names it
+        final_unknown: offsets[1].and(Some(d.u8())).filter(|k| *k != 1),
         prev: None,
         summary: None,
         ident: d.bool().then(|| ident(d)),
@@ -749,9 +754,9 @@ pub fn index(data: &[u8]) -> Vec<u8> {
                     b = cut_entries(&b, ENTRY_LEN - 1 - d.below(8));
                     reseal_index(&mut b);
                 }
-                1 if kind == IndexKind::Final => {
-                    // a final index without its paged bit, as a writer before pages marked it, which a reader refuses
-                    put(&mut b, 56, 2, 1);
+                1 => {
+                    // an index of a later kind, which a reader skips
+                    put(&mut b, 56, 1, 2 + d.below(254) as u64);
                     reseal_index(&mut b);
                 }
                 _ => {}

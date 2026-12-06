@@ -125,19 +125,17 @@ fn a_scanned_piece_pages_its_entries() {
     assert!(c.page_entries(0, &pages[0]).is_err());
 }
 
-/// A piece whose final index was written before pages (`data/before-head-copies/`): its index is refused, so its
-/// pages are; a scan pages each track's list as a scanned piece's, each page read again alone and checked by its row.
+/// A piece whose final index was written before pages (`data/before-head-copies/`): its close names the index by kind
+/// 0, which this build doesn't read, so its tracks are paged from a scan, the same as a raw scan's; a scan pages each
+/// track's list as a scanned piece's, each page read again alone and checked by its row.
 #[test]
-fn an_index_written_before_pages_is_refused_and_a_scan_pages_its_lists() {
+fn an_index_written_before_pages_is_skipped_and_a_scan_pages_its_lists() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/it/data/before-head-copies/head-copies.wwt");
     let bytes = std::fs::read(path).unwrap();
     let by_tail = TapeReader::open(&bytes[..]).unwrap();
     assert!(by_tail.pieces()[0].close.is_some());
-    assert!(matches!(
-        by_tail.track_pages(0, TrackId::new(1)),
-        Err(ww_tape::ReadError::Index(ww_tape::IndexError::BadHead))
-    ));
+    assert_eq!(by_tail.pieces()[0].unknown_index, Some(0));
     let scan = ww_tape::OpenOptions {
         medium: ww_tape::Medium::Raw,
         ..ww_tape::OpenOptions::default()
@@ -157,5 +155,6 @@ fn an_index_written_before_pages_is_refused_and_a_scan_pages_its_lists() {
             all.extend(r.page_entries(0, page).unwrap());
         }
         assert_eq!(all, want, "{id:?}");
+        assert_eq!(by_tail.track_pages(0, id).unwrap(), pages, "{id:?}");
     }
 }

@@ -1114,13 +1114,29 @@ fn pages_of_a_head_are_checked() {
     let bytes = write(&checkpoint, &[entry(1, 0)]);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries_per_page(), 0, "a checkpoint has no pages");
-    let mut bytes = bytes;
-    bytes[56] |= FLAG_PAGED as u8;
-    restamp_head(&mut bytes);
-    assert!(
-        IndexBlock::read_head(&bytes).is_err(),
-        "a checkpoint of pages"
-    );
+    // flags a later writer sets (byte 57) are ignored
+    let mut flagged = bytes.clone();
+    flagged[57] = 0xff;
+    restamp_head(&mut flagged);
+    seal(&mut flagged);
+    let ix = IndexBlock::read(&Block::read(&flagged).unwrap()).unwrap();
+    assert_eq!(ix.entries().count(), 1, "flags unknown to the reader");
+    // a later kind (byte 56) is named, from the whole block or its head
+    for kind in [2, 0xff] {
+        let mut later = bytes.clone();
+        later[56] = kind;
+        restamp_head(&mut later);
+        seal(&mut later);
+        let block = Block::read(&later).unwrap();
+        assert_eq!(
+            IndexBlock::read(&block).unwrap_err(),
+            IndexError::UnknownKind(kind)
+        );
+        assert_eq!(
+            IndexBlock::head_len(&later[..HEAD_LEN_PREFIX]).unwrap_err(),
+            IndexError::UnknownKind(kind)
+        );
+    }
     let mut buf = vec![0u8; 4096];
     for page_entries in [0, INDEX_PAGE_ENTRIES_MAX + 1] {
         let head = IndexHead {
@@ -1156,7 +1172,8 @@ fn unpaged(bytes: &[u8]) -> Vec<u8> {
     let n = out.len() as u32;
     out[8..12].copy_from_slice(&n.to_le_bytes());
     out[32..36].copy_from_slice(&(entries_at as u32).to_le_bytes());
-    out[56..58].copy_from_slice(&FLAG_FINAL.to_le_bytes());
+    // its flags: bit 0 final
+    out[56..58].copy_from_slice(&1u16.to_le_bytes());
     restamp_head(&mut out);
     seal(&mut out);
     out

@@ -9,10 +9,11 @@ benchmarks, golden files and book pages.
 ### Breaking
 
 - A final index pages each track's entries; readers older than this one refuse it (FMT-18).
-- Final indexes written before paged indexes no longer read or verify; a scan (`Medium::Raw`) still reads their pieces (FMT-18).
+- Final indexes written before paged indexes are skipped; their pieces read from checkpoints or a scan (FMT-18, FMT-21).
 - A final index's track rows are 48 bytes, followed by stretch rows; older readers refuse it (FMT-19).
 - Index heads state entry and row lengths; entries are 120 bytes, and older readers refuse the blocks (FMT-20).
 - Series summaries keep minimum and maximum at the element's width; older blocks of narrower elements are refused (SUM-4).
+- Index heads hold a kind byte and flags; a close names its final index's kind; unknown kinds are skipped (FMT-21).
 
 ### Features
 

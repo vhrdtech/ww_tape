@@ -4548,6 +4548,7 @@ impl<S: TapeSink> TapeWriter<S> {
             hash,
             checkpoint: self.indexer.last_checkpoint(),
             final_index: prev,
+            final_unknown: None,
             prev: self.closed_at.map(|c| c.offset),
             summary,
             ident,
@@ -4670,7 +4671,8 @@ impl<S: TapeSink> TapeWriter<S> {
             hash: close.hash,
         });
         self.hash = crate::piece::chained(&close.hash);
-        self.indexer.closed(at, close.final_index, close.checkpoint);
+        let final_read = close.final_unknown.is_none();
+        (self.indexer).closed(at, close.final_index, close.checkpoint, final_read);
     }
 
     /// Write on after the piece's last close record and tail, which end the bytes: the append head naming them

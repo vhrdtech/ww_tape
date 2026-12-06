@@ -24,7 +24,7 @@
 use alloc::vec::Vec;
 
 use super::{End, TapeWriter, WriteError};
-use crate::index::{IndexBlock, IndexKind, IndexPolicy};
+use crate::index::{IndexBlock, IndexError, IndexKind, IndexPolicy};
 use crate::piece::{
     APPEND_HEAD_LEN, CloseBlock, ContentHash, Integrity, PieceHeadBlock, PieceId, PieceIdent,
     TAIL_LEN, Tail, TrackStart, hash_block, piece_head_len, write_piece_head,
@@ -128,6 +128,31 @@ impl<B: ByteSource> Src<'_, B> {
         Ok(block.kind)
     }
 
+    /// Whether the run of index blocks of kinds this build doesn't know from `at` ends at a close record, and where the
+    /// run ends: a later writer's final index, in parts or not, ends a piece there. At most [END_BLOCKS_MAX] blocks
+    /// are read.
+    fn later_run<E: From<B::Error>>(&self, mut at: u64) -> Result<(bool, u64), WriteError<E>> {
+        let mut buf = Vec::new();
+        for _ in 0..END_BLOCKS_MAX {
+            if at >= self.len {
+                break;
+            }
+            match self.block(at, &mut buf)? {
+                BlockKind::Close => return Ok((true, at)),
+                BlockKind::Index
+                    if crate::index::unknown_kind(
+                        &Block::read(&buf).map_err(WriteError::Block)?,
+                    )
+                    .is_some() =>
+                {
+                    at = at.saturating_add(wide(buf.len()));
+                }
+                _ => break,
+            }
+        }
+        Ok((false, at))
+    }
+
     fn read<E: From<B::Error>>(&self, at: u64, buf: &mut [u8]) -> Result<(), WriteError<E>> {
         let at = self
             .start
@@ -182,13 +207,23 @@ impl<S: TapeSink> TapeWriter<S> {
         let was = w.seal_head(&buf, after)?;
         let mut at = wide(buf.len());
         let mut last = None;
+        // where a run of index blocks that ends at no close ends: those before it are copied
+        let mut copied_until = 0;
         while at < len {
             let kind = src.block(at, &mut buf)?;
             let block = Block::read(&buf).map_err(WriteError::Block)?;
-            let checkpoint = kind == BlockKind::Index
-                && IndexBlock::read(&block).is_ok_and(|ix| ix.kind() == IndexKind::Checkpoint);
+            let index = (kind == BlockKind::Index).then(|| IndexBlock::read(&block));
+            let checkpoint = matches!(&index, Some(Ok(ix)) if ix.kind() == IndexKind::Checkpoint);
+            // an index of a later kind is a block like any, copied as it is, but for a final index a close names: the
+            // seal writes its own end there
+            let mut later = matches!(index, Some(Err(IndexError::UnknownKind(_))));
+            if later && at >= copied_until {
+                let (closed, run_end) = src.later_run(at)?;
+                later = !closed;
+                copied_until = run_end;
+            }
             let ends = matches!(kind, BlockKind::CloseSummary | BlockKind::Close)
-                || (kind == BlockKind::Index && !checkpoint);
+                || (kind == BlockKind::Index && !checkpoint && !later);
             if checkpoint {
                 let b = w
                     .indexer

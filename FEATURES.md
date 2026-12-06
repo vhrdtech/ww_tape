@@ -231,7 +231,8 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   own CRC, outside the head's.
 - `TapeReader::track_pages` reads only the head and one track's rows; `TapeReader::page_entries` reads one page,
   checked by its row. Pages hold file order, so a lookup picks pages by their rows.
-- A final index written before pages is refused: its piece reads by a scan, and verify doesn't hold. Verify checks every row.
+- A final index written before pages is skipped: its close names it by kind 0. Its piece reads from its checkpoints
+  or a scan, and verify checks hashes and rows without it (FMT-21). Verify checks every row.
 - Lives in: `ww_tape::index` (`PageRow`, `IndexPage`), `ww_tape::reader` (`pages.rs`).
 - Tested: `pages.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Pages of a track](docs/format.md#pages-of-a-track).
@@ -262,7 +263,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `index/tests.rs`, `reserved.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Index entries](docs/format.md#index-entries).
 
-### 🚧 FMT-21 unknown-kinds-skipped
+### ✅ FMT-21 unknown-kinds-skipped
 
 - A block of a kind this build doesn't know reads by its length and is listed as `BlockKind::Other`. Resume, close
   and verify keep it.
@@ -271,9 +272,17 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - A summary block of a tree this build doesn't know reads by its CRC. The index lists it with its tree byte and no
   track, `Block::summary_tree` names the tree and `Summary::read` says `SummaryError::UnknownTree`. A scan and a
   resume go on past it; a writer refuses such a block from a caller.
-- Missing: an index block of an unknown kind still reads as damage.
-- Lives in: `ww_tape::writer` (`seal.rs`), `ww_tape::summary` (`SummaryHead::read`), `ww_tape::Block`.
-- Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`, `ww_tape_summary` `tests.rs`, `head_tests.rs`.
+- An index head states its kind at byte 56 and flags at 57; a close states its final index's kind at byte 33. An index
+  of a kind this build doesn't know is `IndexError::UnknownKind`. A reader skips it and takes the piece from its
+  checkpoints or a scan; `PieceInfo::unknown_index` names it. Opening reads no index block to learn its kind.
+- Verify of a piece whose final index is of another kind checks its hashes, rows and order, not the index;
+  `Verification::final_unknown` says so. A resume keeps such a block; a writer going on after its close lists the
+  whole piece in its own final index. A seal copies one in the piece and writes its own end over a final index a
+  close names.
+- Lives in: `ww_tape::writer` (`seal.rs`, `resume.rs`), `ww_tape::summary` (`SummaryHead::read`), `ww_tape::Block`,
+  `ww_tape::index` (`IndexKind`), `ww_tape::piece` (`Close::final_unknown`), `ww_tape::reader` (`unknown_final.rs`).
+- Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`, `ww_tape_summary` `tests.rs`, `head_tests.rs`,
+  `index/tests.rs`; fuzz targets `tape-index-hostile`, `tape-bytes`.
 - Docs: [Versions and unknown blocks](docs/format.md#versions-and-unknown-blocks).
 
 ## Tracks, clocks and definitions (`TRACK`)
@@ -459,7 +468,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - A reader refuses a piece of a newer major line with `ReadError::WireLine` before it hands over a definition.
 - `Definitions::take_items` refuses such a producer before it decodes the definitions after it.
 - An older line reads, and so does a producer stating none: a tape of line 1. One of release
-  0.20.0 reads by a scan: its final index, written before pages, is refused (FMT-18). Its series summary blocks are
+  0.20.0 reads by a scan: its final index, written before pages, is skipped (FMT-18, FMT-21). Its series summary blocks are
   refused by their length (SUM-4).
 - Lives in: `ww_tape::describe` (`Producer::check_line`), `ww_tape::reader` (`definitions_at`), `ww_tape::open`.
 - Tested: `tests.rs` (`a_tape_of_a_newer_wire_line_is_refused`); `wire_line.rs` (`a_tape_of_release_0_20_0_reads`).

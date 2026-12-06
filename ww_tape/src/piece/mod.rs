@@ -81,7 +81,7 @@
 //!
 //! close (kind 8)
 //!  32 u8   reason (1 closed, 2 aborted; a piece that goes on in the next one, next id below, is closed)
-//!  33 u8   reserved
+//!  33 u8   kind of the last final index (80), as its byte 56: 1; another is a kind this reader doesn't read; 0 with none
 //!  34 u16  track row length, 136 (a reader takes longer rows and reads their first 136 bytes)
 //!  36 u16  removed-piece row length, 56 (a reader takes longer rows and reads their first 56 bytes; 0 with no rows)
 //!  38 [2]  reserved
@@ -162,7 +162,7 @@ use crate::bytes::{
     array, le_i64, le_u8, le_u16, le_u32, le_u64, put, put_i64, put_u16, put_u32, put_u64,
 };
 use crate::chunk::{len_u64, to_boundary, u32_len};
-use crate::index::{IndexError, NONE, seal};
+use crate::index::{IndexError, IndexKind, NONE, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
 
 /// Bytes of a tail block.
@@ -1098,6 +1098,11 @@ pub struct Close {
     pub checkpoint: Option<u64>,
     /// The last final index block (each points at the one before, across closes).
     pub final_index: Option<u64>,
+    /// The kind (byte 33) of the final index block [Self::final_index] names when it is a later writer's, not 1
+    /// ([IndexKind::Final]); None for one this build reads. A reader then takes the
+    /// piece's blocks from its checkpoints or a scan, and a writer going on after this close lists every block of
+    /// the piece in its own final index, which points at none before it.
+    pub final_unknown: Option<u8>,
     /// The previous close record's offset in the piece; None for the piece's first.
     pub prev: Option<u64>,
     /// Where the summary block of the caller's own ([write_close_summary]) placed right before the final index is, and
@@ -1216,6 +1221,13 @@ fn fill_close(b: &mut [u8], close: &Close, tracks: &[TrackRange]) -> Option<()> 
     put(b, 40, close.hash.0)?;
     put_u64(b, 72, opt(close.checkpoint))?;
     put_u64(b, 80, opt(close.final_index))?;
+    if close.final_index.is_some() {
+        put(
+            b,
+            33,
+            [close.final_unknown.unwrap_or(IndexKind::Final.to_u8())],
+        )?;
+    }
     put_u64(b, 88, opt(close.prev))?;
     let (summary_at, summary_len) = close.summary.unwrap_or((NONE, 0));
     put_u64(b, 176, summary_at)?;
@@ -1380,11 +1392,15 @@ fn read_close(b: &[u8]) -> Option<Close> {
     } else {
         None
     };
+    let final_index = get_opt(b, 80)?;
     Some(Close {
         reason,
         hash: ContentHash(array(b, 40)?),
         checkpoint: get_opt(b, 72)?,
-        final_index: get_opt(b, 80)?,
+        final_index,
+        final_unknown: final_index
+            .and(le_u8(b, 33))
+            .filter(|k| *k != IndexKind::Final.to_u8()),
         prev: get_opt(b, 88)?,
         summary: get_opt(b, 176)?.zip(Some(le_u32(b, 184)?)),
         ident,

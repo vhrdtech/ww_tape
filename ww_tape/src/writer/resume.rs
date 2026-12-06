@@ -72,7 +72,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use super::{InputError, ResumeError, TapeWriter, WriteError, WriterOptions};
-use crate::index::{IndexBlock, IndexEntry, IndexKind, STATE_TRACK_ID, is_structural};
+use crate::index::{IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural};
 use crate::piece::{
     AppendHead, Close, CloseBlock, CloseReason, PieceHeadBlock, TAIL_LEN, Tail, TrackRange,
     TrackStart, Walked, hash_block, walk_piece,
@@ -660,7 +660,7 @@ fn taken_after_end<S: TapeSink>(
         let step = layout.step(src, at)?;
         if let What::Block { flags, .. } = step.what
             && flags & crate::FLAG_WITH_NEXT == 0
-            && !ends_piece(src, &step)?
+            && !ends_piece(src, &step, true)?
         {
             let mut tag = [0u8; 4];
             src.read_at(step.at.saturating_add(24), &mut tag)
@@ -675,8 +675,9 @@ fn taken_after_end<S: TapeSink>(
 }
 
 /// Whether step `s` of the piece in `src` ends the piece: a close's summary block, a final index block, a close or a
-/// tail.
-fn ends_piece<S: TapeSink>(src: &S, s: &Step) -> Result<bool, WriteError<S::Error>> {
+/// tail. An index block of a kind this build doesn't know ends it inside an end already begun (`in_end`), as a later
+/// writer's final index after its summary; elsewhere it is a block like any.
+fn ends_piece<S: TapeSink>(src: &S, s: &Step, in_end: bool) -> Result<bool, WriteError<S::Error>> {
     let What::Block { kind, .. } = s.what else {
         return Ok(false);
     };
@@ -688,14 +689,11 @@ fn ends_piece<S: TapeSink>(src: &S, s: &Step) -> Result<bool, WriteError<S::Erro
             let mut buf = vec![0u8; len];
             src.read_at(s.at, &mut buf)
                 .map_err(sink_err("reading back an index block"))?;
-            Ok(Block::read(&buf)
-                .ok()
-                .and_then(|b| {
-                    IndexBlock::read(&b)
-                        .ok()
-                        .map(|ix| ix.kind() == IndexKind::Final)
-                })
-                .unwrap_or(false))
+            Ok(Block::read(&buf).is_ok_and(|b| match IndexBlock::read(&b) {
+                Ok(ix) => ix.kind() == IndexKind::Final,
+                Err(IndexError::UnknownKind(_)) => in_end,
+                Err(_) => false,
+            }))
         }
         _ => Ok(false),
     }
@@ -806,7 +804,7 @@ impl ResumeWalk {
                 }
                 self.ending.drain(..).for_each(|e| self.kept.take(&e));
                 self.closes.insert(c.0, (tail, c.1));
-            } else if ends_piece(sink, &step)? {
+            } else if ends_piece(sink, &step, !self.ending.is_empty())? {
                 self.ending.push(step);
                 continue;
             } else if let Some(first) = self.ending.first() {

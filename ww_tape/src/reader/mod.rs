@@ -49,6 +49,7 @@ mod pages;
 mod runs;
 mod state;
 mod stretches;
+mod unknown_final;
 mod verify;
 pub use grid::GridTile;
 pub use pages::IndexPage;
@@ -333,6 +334,9 @@ pub struct Verification {
     /// The bytes after them that no close covers, their place in the source ([TapeReader::unclosed]); None when the
     /// close in force ends the piece's stretch.
     pub unchecked: Option<core::ops::Range<u64>>,
+    /// The kind of the close's final index when this build doesn't read it ([Close::final_unknown]): the blocks are
+    /// checked against the hashes and track rows, not against the index.
+    pub final_unknown: Option<u8>,
 }
 
 /// A piece of the tape.
@@ -356,6 +360,10 @@ pub struct PieceInfo {
     pub close_error: Option<IndexError>,
     /// The close record's offset in the piece.
     pub close_offset: Option<u64>,
+    /// The kind of an index block of the piece this build doesn't read ([IndexError::UnknownKind]): the final index's
+    /// as the close names it ([Close::final_unknown]), else the newest such block a scan met. The reader skips it, and
+    /// the piece's blocks come from its checkpoints or a scan.
+    pub unknown_index: Option<u8>,
     pub tail: Option<Tail>,
     pub found: Found,
     /// Where the bytes stopped being good blocks, when a scan stopped before the end of the piece's stretch: a cut
@@ -424,6 +432,7 @@ impl PieceInfo {
             removed,
             close_error,
             close_offset,
+            unknown_index,
             tail,
             found,
             cut,
@@ -447,6 +456,7 @@ impl PieceInfo {
             removed: removed.clone(),
             close_error: *close_error,
             close_offset: *close_offset,
+            unknown_index: *unknown_index,
             tail: *tail,
             found: *found,
             cut: *cut,
@@ -481,6 +491,7 @@ impl PieceInfo {
             removed: Vec::new(),
             close_error: None,
             close_offset: None,
+            unknown_index: None,
             tail: None,
             found,
             cut: None,
@@ -967,6 +978,7 @@ impl<S: ByteSource> TapeReader<S> {
         p.close_offset = Some(tail.close_offset);
         p.tail = Some(tail);
         p.entries = None;
+        self.take_unknown_final(&mut p, close_at)?;
         Ok(Some(p))
     }
 
@@ -1310,6 +1322,9 @@ impl<S: ByteSource> TapeReader<S> {
                 // the writer's own blocks, never written inside a run: it ended whole
                 BlockKind::Close | BlockKind::CloseSummary | BlockKind::Index => {
                     runs.end_whole(&mut piece);
+                    if let Some(k) = crate::index::unknown_kind(&block) {
+                        piece.unknown_index = Some(k);
+                    }
                 }
                 k if crate::index::is_structural(k) => runs.drop_torn(&mut piece),
                 _ => {}
@@ -1805,6 +1820,9 @@ impl<S: ByteSource> TapeReader<S> {
     /// whose stretches are stated lies in one, on its grid, and the chunks cover each whole. Verify holds them, at most
     /// [VERIFY_STRETCHES_MAX].
     ///
+    /// A close naming a final index of a kind this build doesn't read ([Verification::final_unknown]): the blocks are
+    /// checked against the hashes, the track rows and their order, each block taken as its writer lists it.
+    ///
     /// The check ends at the close in force. The result says where: what it checked, and the bytes after it that no
     /// close covers ([Verification::unchecked]).
     pub fn verify(&self, i: usize) -> R<Verification, S> {
@@ -1822,6 +1840,7 @@ impl<S: ByteSource> TapeReader<S> {
             stretches: self.closes(i)?.len(),
             checked_end,
             unchecked: (hi > checked_end).then_some(checked_end..hi),
+            final_unknown: close.final_unknown,
         })
     }
 
@@ -1942,20 +1961,26 @@ impl<S: ByteSource> TapeReader<S> {
         // where each track list of the final index is: its blocks read whole and checked once, its entries read later
         let mut lists: Vec<(u64, u32, u64)> = Vec::new();
         let mut stated = stretches::StretchCheck::new();
-        let read = self.for_final(p, |ix| {
-            let block = p.start.saturating_add(ix.self_offset());
-            for list in ix.tracks() {
-                stated.list(ix, &list);
-                if lists.len() <= verify::VERIFY_LISTS_MAX {
-                    let (from, _) = ix.track_range(&list);
-                    lists.push((
-                        block.saturating_add(wide(from)),
-                        list.count,
-                        wide(ix.entry_len()),
-                    ));
+        // a final index of a later kind: the blocks walked are taken as listed
+        let unlisted = fin.final_unknown.is_some();
+        let read = if unlisted {
+            Ok(())
+        } else {
+            self.for_final(p, |ix| {
+                let block = p.start.saturating_add(ix.self_offset());
+                for list in ix.tracks() {
+                    stated.list(ix, &list);
+                    if lists.len() <= verify::VERIFY_LISTS_MAX {
+                        let (from, _) = ix.track_range(&list);
+                        lists.push((
+                            block.saturating_add(wide(from)),
+                            list.count,
+                            wide(ix.entry_len()),
+                        ));
+                    }
                 }
-            }
-        });
+            })
+        };
         let not = verify::Verified::default();
         match read {
             Ok(()) if lists.len() <= verify::VERIFY_LISTS_MAX => {}
@@ -1975,6 +2000,9 @@ impl<S: ByteSource> TapeReader<S> {
         let hashed = p.integrity() == Integrity::Full;
         stated.joined();
         let mut replay = verify::Replay::new(starts, listed, stated, end, !hashed);
+        if unlisted {
+            replay = replay.unlisted();
+        }
         let mut h = blake3::Hasher::new();
         // a walk that spent its budget before the close stops short: what it hashed is not the piece
         let walked = walk_piece(

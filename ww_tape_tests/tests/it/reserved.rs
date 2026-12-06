@@ -22,6 +22,30 @@ fn reseal(block: &mut [u8]) {
     block[n - 4..].copy_from_slice(&crc.to_le_bytes());
 }
 
+/// The content hash a close at `end` of a piece of blocks back to back from byte 0 states: each block as it is, a
+/// chunk's payload by its hash.
+fn content_hash(bytes: &[u8], end: usize) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    let mut at = 0;
+    while at < end {
+        let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+        let block = &bytes[at..at + len];
+        match ww_tape::Block::read(block).unwrap().chunk() {
+            Some(c) => {
+                let (from, to) = (c.payload_offset(), c.payload_offset() + c.payload().len());
+                h.update(&block[..from]);
+                h.update(&ww_tape::piece::payload_hash(c.payload()));
+                h.update(&block[to..]);
+            }
+            None => {
+                h.update(block);
+            }
+        }
+        at += len;
+    }
+    *h.finalize().as_bytes()
+}
+
 /// An unclosed piece of chunks of tracks 0 and 1 and record blocks, with a checkpoint every 1 KiB; its bytes.
 fn unclosed() -> Vec<u8> {
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
@@ -145,6 +169,202 @@ fn a_summary_of_an_unknown_tree_reads_as_a_block() {
     let r = TapeReader::open(&closed[..]).unwrap();
     assert!(r.verify(0).unwrap().holds);
     assert_eq!(listed(&r), (BlockKind::Summary, 9, 0));
+}
+
+/// A final index of a kind this build doesn't know (byte 56), its CRC good: the piece is found by its tail and names
+/// the kind, its blocks come from its checkpoints, or from a scan without any, and every track reads as before.
+#[test]
+fn a_final_index_of_an_unknown_kind_is_skipped() {
+    for checkpoint in [1024u64, 1 << 40] {
+        let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
+        let tape = w.sink().tape();
+        let policy = IndexPolicy {
+            bytes: exact_units::Bytes::new(checkpoint),
+            interval: None,
+            ..IndexPolicy::default()
+        };
+        w.set_index_policy(policy).unwrap();
+        let defs = base_defs();
+        for k in 0..12 {
+            let (h, b) = chunk(k % 2, k / 2);
+            w.write_chunk(defs, &h, &column(&b)).unwrap();
+            let id = w.next_id();
+            w.write_block(defs, &records(id, k as i64)).unwrap();
+        }
+        w.close().unwrap();
+        let bytes = tape.to_vec().unwrap();
+        let known = TapeReader::open(&bytes[..]).unwrap();
+        let fin = known.pieces()[0].close.as_ref().unwrap().0.final_index;
+        let at = usize::try_from(fin.unwrap()).unwrap();
+        let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+        let mut unknown = bytes.clone();
+        unknown[at + 56] = 4;
+        reseal(&mut unknown[at..at + len]);
+        // the close names the kind of the final index it points at
+        let close_at = usize::try_from(known.pieces()[0].close_offset.unwrap()).unwrap();
+        let close_len =
+            u32::from_le_bytes(unknown[close_at + 8..close_at + 12].try_into().unwrap());
+        assert_eq!(unknown[close_at + 33], 1);
+        assert_eq!(
+            unknown[close_at + 40..close_at + 72],
+            content_hash(&bytes, close_at)
+        );
+        unknown[close_at + 33] = 4;
+        let hash = content_hash(&unknown, close_at);
+        unknown[close_at + 40..close_at + 72].copy_from_slice(&hash);
+        // the tail states the hash too
+        let tail_at = bytes.len() - ww_tape::piece::TAIL_LEN;
+        unknown[tail_at + 56..tail_at + 88].copy_from_slice(&hash);
+        reseal(&mut unknown[tail_at..]);
+        reseal(&mut unknown[close_at..close_at + close_len as usize]);
+        let r = TapeReader::open(&unknown[..]).unwrap();
+        let p = &r.pieces()[0];
+        assert_eq!(
+            (p.found, p.unknown_index, p.end),
+            (ww_tape::reader::Found::Tail, Some(4), bytes.len() as u64),
+            "checkpoints every {checkpoint} bytes"
+        );
+        // an entry a scan makes holds no unit hash
+        let entries = |r: &TapeReader<&[u8]>| {
+            let mut e = r.entries(0).unwrap();
+            e.sort_by_key(|e| e.offset);
+            for e in &mut e {
+                e.unit = ww_tape::UnitHash::NONE;
+            }
+            e
+        };
+        assert_eq!(
+            entries(&r),
+            entries(&known),
+            "checkpoints every {checkpoint} bytes"
+        );
+        // a scanned chunk's unit hash is read from its head: `read` counts it
+        let hash = |r: &TapeReader<&[u8]>, t| {
+            let h = hash_of(r, t);
+            (h.hash, h.items, h.chunks, h.skipped)
+        };
+        for t in 0..2 {
+            assert_eq!(hash(&r, t), hash(&known, t), "track {t}");
+        }
+        // verify checks the hashes and track rows, not the index it can't read
+        let v = r.verify(0).unwrap();
+        assert_eq!(
+            (v.holds, v.final_unknown),
+            (true, Some(4)),
+            "checkpoints every {checkpoint} bytes"
+        );
+        let mut rotted = unknown.clone();
+        // a payload byte of the first chunk, its block's CRC made good again
+        let first = r
+            .entries(0)
+            .unwrap()
+            .into_iter()
+            .find(|e| matches!(e.kind, BlockKind::Series | BlockKind::Events))
+            .unwrap();
+        let (at, len) = (first.offset as usize, first.len as usize);
+        rotted[at + len - 8] ^= 1;
+        reseal(&mut rotted[at..at + len]);
+        let v = TapeReader::open(&rotted[..]).unwrap().verify(0).unwrap();
+        assert!(!v.holds, "checkpoints every {checkpoint} bytes");
+        // a writer going on after the close lists the whole piece in a final index of its own
+        let mem = MemPieces::new();
+        let mut sink = mem.create(&0).unwrap();
+        ww_tape::sink::TapeSink::write_all(&mut sink, &unknown).unwrap();
+        ww_tape::sink::TapeSink::close(&mut sink).unwrap();
+        drop(sink);
+        let sink = mem.reopen(&0).unwrap().unwrap();
+        let options = WriterOptions {
+            sync: SyncPolicy::None,
+            index: policy,
+            ..WriterOptions::default()
+        };
+        let (mut w, _) = TapeWriter::resume_on(sink, options).unwrap();
+        let (h, b) = chunk(0, 9);
+        w.write_chunk(defs, &h, &column(&b)).unwrap();
+        w.close().unwrap();
+        let closed = mem.get(&0).unwrap().unwrap().to_vec().unwrap();
+        let r = TapeReader::open(&closed[..]).unwrap();
+        let p = &r.pieces()[0];
+        assert_eq!(
+            (p.found, p.unknown_index),
+            (ww_tape::reader::Found::Tail, None)
+        );
+        let chunk = |e: &&ww_tape::index::IndexEntry| {
+            matches!(e.kind, BlockKind::Series | BlockKind::Events)
+        };
+        let chunks = r.entries(0).unwrap().iter().filter(chunk).count();
+        assert_eq!(chunks, 13, "checkpoints every {checkpoint} bytes");
+        let v = r.verify(0).unwrap();
+        assert!(v.holds, "checkpoints every {checkpoint} bytes: {v:?}");
+    }
+}
+
+/// The newest checkpoint of an open piece of a kind this build doesn't know: the reader takes the piece from the
+/// checkpoint before it and names the kind; a resume writes on after it and its close verifies.
+#[test]
+fn a_checkpoint_of_an_unknown_kind_is_skipped() {
+    // checkpoints every 1024 bytes
+    let mut w = crate::resume::begin_at(0, ww_tape::Integrity::Full);
+    let tape = w.sink().tape();
+    let defs = base_defs();
+    for k in 0..12 {
+        let (h, b) = chunk(k % 2, k / 2);
+        w.write_chunk(defs, &h, &column(&b)).unwrap();
+    }
+    let bytes = tape.to_vec().unwrap();
+    drop(w);
+    // the blocks' offsets and lengths, from their headers
+    let mut blocks = vec![];
+    let mut at = 0;
+    while at < bytes.len() {
+        let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+        blocks.push((at, len, BlockKind::from_u8(bytes[at + 5])));
+        at += len;
+    }
+    let checkpoints: Vec<_> = blocks.iter().filter(|b| b.2 == BlockKind::Index).collect();
+    assert!(checkpoints.len() >= 2, "{} checkpoints", checkpoints.len());
+    let &&(at, len, _) = checkpoints.last().unwrap();
+    let mut unknown = bytes.clone();
+    unknown[at + 56] = 4;
+    reseal(&mut unknown[at..at + len]);
+    let known = TapeReader::open(&bytes[..]).unwrap();
+    let r = TapeReader::open(&unknown[..]).unwrap();
+    let p = &r.pieces()[0];
+    assert_eq!(
+        (p.found, p.unknown_index, p.end),
+        (
+            ww_tape::reader::Found::Checkpoint {
+                scanned: (bytes.len()
+                    - checkpoints[checkpoints.len() - 2].0
+                    - checkpoints[checkpoints.len() - 2].1) as u64
+            },
+            Some(4),
+            bytes.len() as u64
+        )
+    );
+    assert_eq!(known.pieces()[0].unknown_index, None);
+    let chunks = |r: &TapeReader<&[u8]>| {
+        r.entries(0)
+            .unwrap()
+            .iter()
+            .filter(|e| matches!(e.kind, BlockKind::Series | BlockKind::Events))
+            .count()
+    };
+    assert_eq!(chunks(&r), 12);
+    let mem = MemPieces::new();
+    let mut sink = mem.create(&0).unwrap();
+    ww_tape::sink::TapeSink::write_all(&mut sink, &unknown).unwrap();
+    ww_tape::sink::TapeSink::close(&mut sink).unwrap();
+    drop(sink);
+    let sink = mem.reopen(&0).unwrap().unwrap();
+    let (mut w, _) = TapeWriter::resume_on(sink, crate::resume::options(0)).unwrap();
+    let (h, b) = chunk(0, 9);
+    w.write_chunk(defs, &h, &column(&b)).unwrap();
+    w.close().unwrap();
+    let closed = mem.get(&0).unwrap().unwrap().to_vec().unwrap();
+    let r = TapeReader::open(&closed[..]).unwrap();
+    assert!(r.verify(0).unwrap().holds);
+    assert_eq!(chunks(&r), 13);
 }
 
 /// Blocks of the reserved kinds 11 and 12 (a relation's postings and dictionary) in a piece are blocks like any:

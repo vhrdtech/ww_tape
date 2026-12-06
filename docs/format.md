@@ -1335,7 +1335,8 @@ The header's count is the entry count:
 | 36 | u32 | tracks n | in the directory, 0 in a checkpoint |
 | 40 | u64 | self offset | where this block starts in the piece |
 | 48 | u64 | previous | the previous index block of the piece, `u64::MAX` for none |
-| 56 | u16 | flags | bit 0 final, bit 1 paged |
+| 56 | u8 | kind | 0 checkpoint, 1 final; another is a later kind |
+| 57 | u8 | flags | none yet, 0; a reader ignores the bits it doesn't know |
 | 58 | u16 | entry length | 120 or more |
 | 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
 | 64 | u16 | directory offset | where the directory starts: 72 or more |
@@ -1349,8 +1350,13 @@ The header's count is the entry count:
 | len-4 | u32 | CRC | over bytes 0..len-4, as in every block |
 
 The previous index block of a checkpoint is the checkpoint before it, and that of a final block the final block before
-it. A final block has its flag bits 0 and 1 set, and a directory of tracks follows its head. Its entries are sorted by track id,
-then offset, with the state records of one block in block order.
+it. A final block is of kind 1, and a directory of tracks follows its head. Its entries are sorted by track id, then
+offset, with the state records of one block in block order.
+
+A later writer may add a kind of index. A reader reads the kind before the rest of the head, since another kind may
+lay out its head another way. It skips an index block of a kind it doesn't know, as it skips any block of an unknown
+kind. It then takes the piece's blocks from its checkpoints or a scan. The close names the kind of the final
+index it points at, so a reader knows it without reading that block.
 
 The head states how long its fixed part, an entry and each kind of row are. A writer writes the lengths above. A later
 writer may write longer ones, with fields of its own at the end, so a new field is an addition, not a break. A reader
@@ -1428,8 +1434,9 @@ have their own CRC in its directory entry, so a reader of one track reads its ro
 | 48 | u64 | smallest value | the smallest low of the entries' range relation, else 0 |
 | 56 | u64 | largest value | the largest high of that relation, else 0 |
 
-A checkpoint has no bit 1, no directory and no pages: its entries start at byte 72. A final block without bit 1,
-written before pages, is refused: its piece reads by a scan (`Medium::Raw`), and verify doesn't hold.
+A checkpoint has no directory and no pages: its entries start at byte 72. A close written before pages names its final
+index by kind 0 at byte 33, a kind this reader doesn't read. The piece reads from its checkpoints or a scan, and
+verify checks its hashes and rows, not that index.
 
 The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
@@ -1678,7 +1685,7 @@ The **close** (kind 8) follows the final index:
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
 | 32 | u8 | reason | 1 closed, 2 aborted |
-| 33 | u8 | reserved | |
+| 33 | u8 | final index kind | the kind of the last final index (offset 80): 1; another is a kind this reader doesn't read; 0 with none |
 | 34 | u16 | track row length | 136; a reader takes longer rows and reads their first 136 bytes |
 | 36 | u16 | removed-piece row length | 56; a reader takes longer rows and reads their first 56 bytes; 0 with no rows |
 | 38 | [2] | reserved | |

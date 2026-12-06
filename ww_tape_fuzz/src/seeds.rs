@@ -610,6 +610,7 @@ fn close_only(final_index: u64, piece_len: Option<u64>) -> Vec<u8> {
         hash: ContentHash([0; 32]),
         checkpoint: None,
         final_index: Some(final_index),
+        final_unknown: None,
         prev: None,
         summary: None,
         ident: None,

@@ -33,8 +33,9 @@
 //!  40 u64  self offset: where this block starts in the piece
 //!  48 u64  previous index block of the piece (a checkpoint's previous checkpoint, a final block's previous final
 //!          block), u64::MAX for none
-//!  56 u16  flags: bit 0 final (entries sorted by track id, then offset, state records of one block in block order; a directory
-//!          of tracks follows), bit 1 paged (a final index's: the entries per page and the page rows below)
+//!  56 u8   kind: 0 checkpoint, 1 final (entries sorted by track id, then offset, state records of one block in
+//!          block order; a directory of tracks, its page rows and stretch rows follow); another is a later kind
+//!  57 u8   flags: none yet, 0; a reader ignores the bits it doesn't know
 //!  58 u16  entry length, ENTRY_LEN (120) or more
 //!  60 u32  paged only: entries per page p, 1 to INDEX_PAGE_ENTRIES_MAX; 0 in a checkpoint
 //!  64 u16  where the directory starts, DIR_AT (72) or more
@@ -77,8 +78,11 @@
 //! bytes and skips the rest. A head stating a shorter length than above is refused ([IndexError::BadHead]). A CRC
 //! covers the bytes as stored, the ones a reader skips too.
 //!
-//! A checkpoint has no bit 1 and no directory: its entries start where the directory would. A final index without
-//! bit 1, written before pages, is refused ([IndexError::BadHead]).
+//! A checkpoint has no directory: its entries start where the directory would. An index of a kind this build doesn't
+//! know is [IndexError::UnknownKind], read before the rest of its head: a reader skips it, as it skips a block of a
+//! kind it doesn't know, and takes the piece's blocks from its checkpoints or a scan. A close names the kind of the
+//! final index it points at ([Close::final_unknown](crate::piece::Close::final_unknown)), so a reader opening a closed
+//! piece knows it without reading that block.
 //!
 //! Record blocks of data have no track id, item numbers or ticks (their records may be on many tracks and clocks);
 //! their entry says where they are and how many records they hold, under track id 0. A block of state records (a
@@ -107,7 +111,7 @@
 //! tracks in ascending track id order.
 
 use crate::TrackNum;
-use crate::bytes::{file_u16, file_u32, le_u16, le_u32, le_u64};
+use crate::bytes::{file_u16, file_u32, le_u8, le_u32, le_u64};
 use crate::chunk::u32_len;
 use crate::grid::GRID_OVERVIEW_LEVELS_MAX;
 use crate::piece::UnitHash;
@@ -182,10 +186,8 @@ const ENTRY_FLAGS_AT: usize = 15;
 /// Offset that means none.
 pub const NONE: u64 = u64::MAX;
 
-const FLAG_FINAL: u16 = 1;
-/// A paged final index: its head holds the entries per page, and its directory tracks with their page rows and
-/// stretch rows.
-const FLAG_PAGED: u16 = 2;
+/// Where an index head's kind byte is: 0 a checkpoint, 1 a final index.
+const KIND_AT: usize = 56;
 /// Bytes of the header before the head CRC (0..28).
 const PRE_CRC_LEN: usize = 28;
 /// Where the directory of an index this build writes starts, after the header and the fixed part: a checkpoint's
@@ -720,6 +722,25 @@ pub enum IndexKind {
     Final,
 }
 
+impl IndexKind {
+    /// The head's kind byte (56).
+    pub fn to_u8(self) -> u8 {
+        match self {
+            Self::Checkpoint => 0,
+            Self::Final => 1,
+        }
+    }
+
+    /// The kind of kind byte `v`: [IndexError::UnknownKind] for a kind this build doesn't know.
+    pub fn from_u8(v: u8) -> Result<Self, IndexError> {
+        match v {
+            0 => Ok(Self::Checkpoint),
+            1 => Ok(Self::Final),
+            k => Err(IndexError::UnknownKind(k)),
+        }
+    }
+}
+
 /// The fixed part of an index head.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct IndexHead {
@@ -953,6 +974,15 @@ fn pages_of(count: usize, page_entries: usize) -> usize {
     }
 }
 
+/// The kind byte (56) of index block `block` when it names a kind this build doesn't know.
+#[cfg(feature = "alloc")]
+pub(crate) fn unknown_kind(block: &Block<'_>) -> Option<u8> {
+    let k = *block.covered.get(KIND_AT)?;
+    let unknown =
+        block.kind == BlockKind::Index && block.body_known() && IndexKind::from_u8(k).is_err();
+    unknown.then_some(k)
+}
+
 /// Why an index, close, tail or piece head block can't be read or written.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -966,6 +996,9 @@ pub enum IndexError {
     BadHead,
     /// A track's entries don't match their CRC or its list, or an entry names no block (a length outside a block's).
     BadEntries,
+    /// An index head's kind byte (56) names a kind this build doesn't know: a later writer's. The block is a block
+    /// like any; only its entries don't read.
+    UnknownKind(u8),
     /// A piece head's integrity byte (146) is no [Integrity](crate::piece::Integrity) level.
     UnknownIntegrity {
         level: u8,
@@ -1000,6 +1033,7 @@ impl core::fmt::Display for IndexError {
             Self::BadHeadCrc => write!(f, "the head CRC doesn't match"),
             Self::BadHead => write!(f, "the head or the body is out of range"),
             Self::BadEntries => write!(f, "a track's entries don't match their CRC or list"),
+            Self::UnknownKind(k) => write!(f, "an index of kind {k}, unknown to this reader"),
             Self::UnknownIntegrity { level } => {
                 write!(f, "integrity byte {level} is no integrity level")
             }
@@ -1245,10 +1279,8 @@ pub fn write_index_as(
     let (entry_bytes, _) = rest.split_last_chunk_mut::<CRC_LEN>().ok_or(short)?;
 
     put_header(header, BlockKind::Index, len, count, id).ok_or(too_long)?;
-    let flags = match head.kind {
-        IndexKind::Checkpoint => 0,
-        IndexKind::Final => FLAG_FINAL | FLAG_PAGED,
-    };
+    // the kind, then flags, none yet
+    let kind_flags = [head.kind.to_u8(), 0];
     // each row as long as this build writes it, under u16::MAX
     let row_len = |n: usize| u16::try_from(n).ok().ok_or(too_long);
     let fields = u32::try_from(entries_at)
@@ -1259,7 +1291,7 @@ pub fn write_index_as(
         .chain(u32::try_from(tracks).ok().ok_or(too_long)?.to_le_bytes())
         .chain(head.self_offset.to_le_bytes())
         .chain(head.prev.unwrap_or(NONE).to_le_bytes())
-        .chain(flags.to_le_bytes())
+        .chain(kind_flags)
         .chain(row_len(lens.entry)?.to_le_bytes())
         .chain(page_entries.to_le_bytes())
         .chain(row_len(lens.dir_at)?.to_le_bytes())
@@ -1431,19 +1463,16 @@ impl<'b> IndexBlock<'b> {
             return Err(IndexError::Kind);
         }
         let max = len.checked_sub(CRC_LEN).ok_or(IndexError::BadHeadCrc)?;
-        let (Some(at), Some(tracks), Some(flags), Some(dir_at), Some(track_len)) = (
+        // a later kind may lay out its head another way: it is refused before its other fields
+        IndexKind::from_u8(le_u8(header, KIND_AT).ok_or(IndexError::BadHeadCrc)?)?;
+        let (Some(at), Some(tracks), Some(dir_at), Some(track_len)) = (
             file_u32(header, 32),
             file_u32(header, 36),
-            le_u16(header, 56),
             file_u16(header, DIR_AT_AT),
             file_u16(header, TRACK_LEN_AT),
         ) else {
             return Err(IndexError::BadHeadCrc);
         };
-        // a final index is paged: one written before pages is refused before its other fields, laid out otherwise
-        if flags & (FLAG_FINAL | FLAG_PAGED) == FLAG_FINAL {
-            return Err(IndexError::BadHead);
-        }
         // read before the head CRC can be checked: out of range, the head can't be trusted
         let (Ok(at), Ok(tracks), Ok(dir_at), Ok(track_len)) = (
             at.within(max),
@@ -1484,7 +1513,7 @@ impl<'b> IndexBlock<'b> {
         let bad = IndexError::BadHead;
         // head_len took it within the block, at or past the directory's end
         let entries_at = file_u32(bytes, 32).ok_or(bad)?.within(len)?;
-        let flags = le_u16(bytes, 56).ok_or(bad)?;
+        let kind = IndexKind::from_u8(le_u8(bytes, KIND_AT).ok_or(bad)?)?;
         // an index of no entries is shorter than one entry: bounded by the format, not the block
         let entry_len = file_u16(bytes, 58).ok_or(bad)?.at_most(INDEX_LEN_MAX)?;
         let row_len = |at: usize| -> Result<usize, IndexError> {
@@ -1502,12 +1531,7 @@ impl<'b> IndexBlock<'b> {
         }
         let tracks = file_u32(bytes, 36).ok_or(bad)?.within(len)?;
         let entries = file_u32(bytes, 12).ok_or(bad)?.within(len)?;
-        let kind = if flags & FLAG_FINAL != 0 {
-            IndexKind::Final
-        } else {
-            IndexKind::Checkpoint
-        };
-        let paged = flags & FLAG_PAGED != 0;
+        let paged = kind == IndexKind::Final;
         let page_entries = if paged {
             file_u32(bytes, 60)
                 .ok_or(bad)?
@@ -1515,8 +1539,8 @@ impl<'b> IndexBlock<'b> {
         } else {
             0
         };
-        // a paged index is a final one, of pages of at least an entry
-        if paged && (kind != IndexKind::Final || page_entries == 0) {
+        // a final index is paged, of pages of at least an entry
+        if paged && page_entries == 0 {
             return Err(bad);
         }
         let body = entries

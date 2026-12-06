@@ -509,14 +509,17 @@ impl Indexer {
     /// The piece was closed by the close record at `offset`, its last final index block at `final_index` and its
     /// newest checkpoint at `checkpoint`: what is placed from here on is listed by checkpoints chained back to that
     /// final index, and by a final index of its own whose first block points at it. The tracks' ranges and hashes go
-    /// on over the whole piece.
+    /// on over the whole piece. A final index of a kind this build doesn't read (`final_read` false) is no link for
+    /// the final index: that one lists every block of the piece and points at none; the checkpoints still chain back
+    /// to it, where a reader's walk stops and scans.
     pub(crate) fn closed(
         &mut self,
         offset: u64,
         final_index: Option<u64>,
         checkpoint: Option<u64>,
+        final_read: bool,
     ) {
-        self.closed = Some((offset, final_index));
+        self.closed = final_read.then_some((offset, final_index));
         self.pending.clear();
         self.since = 0;
         self.chained = final_index;
