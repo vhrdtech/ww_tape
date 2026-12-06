@@ -1,13 +1,12 @@
 //! ww_tape index, close, tail and piece head blocks and the positional reader on any bytes: decoding never panics,
 //! a reader opens any bytes and every entry it gives lies in its piece, a good chunk's head reads alone, a series
 //! timeline builds from the heads and a track's range hash folds from the index or the chunks, the same from both for a
-//! piece that verifies; index blocks built from the input read back equal, a final one also track by track from its
-//! head.
+//! piece that verifies; a track's pages read alone hold what their rows say and together its entries; index blocks
+//! built from the input read back equal, a final one also track by track from its head and page by page from its rows.
 use ww_tape::ItemNum;
 use ww_tape::TrackId;
 use ww_tape::index::{
-    IndexBlock, IndexEntry, IndexHead, IndexKind, STATE_TRACK_ID, index_len, track_count,
-    write_index,
+    IndexBlock, IndexEntry, IndexHead, IndexKind, STATE_TRACK_ID, index_len, write_index,
 };
 use ww_tape::piece::{CloseBlock, PieceHeadBlock};
 use ww_tape::{
@@ -65,14 +64,35 @@ fn keyed_valid(e: &IndexEntry) -> bool {
 /// Look at everything the block decoders give for `data`.
 pub(crate) fn decode(data: &[u8]) {
     if let Ok(len) = IndexBlock::head_len(data)
-        && let Ok(ix) = IndexBlock::read_head(&data[..len.min(data.len())])
+        && let Ok(head) = IndexBlock::read_head(&data[..len.min(data.len())])
     {
-        for t in ix.tracks() {
-            let (from, n) = ix.track_range(&t);
+        for t in head.tracks() {
+            let (from, n) = head.track_range(&t);
             if let Some(bytes) = data.get(from..from.saturating_add(n))
-                && let Ok(it) = ix.track_entries(&t, bytes)
+                && let Ok(it) = head.track_entries(&t, bytes)
             {
                 it.for_each(drop);
+            }
+            let (from, n) = head.rows_range(&t);
+            if let Some(bytes) = data.get(from..from.saturating_add(n))
+                && let Ok(it) = head.page_rows(&t, bytes)
+            {
+                assert_eq!(it.count(), head.page_count(&t), "a row a page");
+            }
+        }
+    }
+    // the head with its rows: every page of every list
+    if let Ok(ix) = IndexBlock::read_head(data) {
+        for t in ix.tracks() {
+            for (k, row) in ix.pages(&t).enumerate() {
+                if let Some((at, n, count)) = ix.page_range(&t, k)
+                    && let Some(bytes) = data.get(at..at.saturating_add(n))
+                    && let Ok(it) = ix.page_entries(&t, k, bytes)
+                {
+                    let got: Vec<_> = it.collect();
+                    assert_eq!(got.len(), count, "a page holds its entries");
+                    assert!(got.iter().all(|e| row_holds(&row, e)), "{row:?}: {got:?}");
+                }
             }
         }
     }
@@ -91,6 +111,55 @@ pub(crate) fn decode(data: &[u8]) {
         }
     }
     let _ = Tail::read(data);
+}
+
+/// Whether `row` states bounds that hold entry `e`.
+fn row_holds(row: &ww_tape::PageRow, e: &IndexEntry) -> bool {
+    row.first_item <= e.first_item
+        && e.end_item() <= row.end_item
+        && row.first_tick <= e.first_tick
+        && e.last_tick <= row.last_tick
+        && e.latest_end <= row.latest_end
+        && e.range
+            .is_none_or(|(lo, hi)| row.range.is_some_and(|(a, b)| a <= lo && hi <= b))
+}
+
+/// The pages of each track of piece `i`, read alone, hold what their rows say; when every page and the track's list
+/// read, the pages hold the list's entries.
+fn pages_hold_the_lists(r: &TapeReader<&[u8]>, i: usize) {
+    let mut ids: Vec<TrackId> = r
+        .entries(i)
+        .unwrap_or_default()
+        .iter()
+        .map(|e| e.track_id)
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids.into_iter().take(8) {
+        let Ok(pages) = r.track_pages(i, id) else {
+            continue;
+        };
+        let mut all = Some(Vec::new());
+        for page in &pages {
+            match r.page_entries(i, page) {
+                Ok(got) => {
+                    assert_eq!(got.len(), page.count, "a page holds its entries");
+                    assert!(
+                        got.iter().all(|e| row_holds(&page.row, e)),
+                        "a page's row holds each of its entries"
+                    );
+                    if let Some(all) = &mut all {
+                        all.extend(got);
+                    }
+                }
+                Err(_) => all = None,
+            }
+        }
+        if let (Some(mut all), Ok(list)) = (all, r.track_entries(i, id)) {
+            all.sort_by_key(|e| e.offset);
+            assert_eq!(all, list, "the pages of track {id} hold its entries");
+        }
+    }
 }
 
 /// The entries of piece `i` point within the bytes, a chunk's head reads alone, and a series' timeline holds items.
@@ -159,6 +228,7 @@ pub(crate) fn read(data: &[u8], options: OpenOptions) {
         piece_entries(&r, i, p, data);
         let _ = r.track_entries(i, TrackId::new(0));
         relations_in_order(&r, i);
+        pages_hold_the_lists(&r, i);
     }
     let _ = r.chain();
     // the hash of a track's chunks, from the index or, where it doesn't read, from the chunks; never more chunks
@@ -359,17 +429,14 @@ pub fn index(data: &[u8]) {
     } else {
         IndexKind::Checkpoint
     };
-    let tracks = if kind == IndexKind::Final {
-        track_count(&entries)
-    } else {
-        0
-    };
-    let mut buf = vec![0u8; index_len(entries.len(), tracks)];
     let head = IndexHead {
         kind,
         self_offset: u64::from(flag),
         prev: (flag & 2 == 2).then_some(7),
+        // pages of 1 to 4 entries: a track over several
+        page_entries: 1 + u32::from((flag >> 2) & 3),
     };
+    let mut buf = vec![0u8; index_len(&head, &entries)];
     // write_index refuses an entry whose end passes a u64, a range that decreases or sits on no chunk's entry, a
     // level on an events chunk's or past GRID_OVERVIEW_LEVELS_MAX on a series chunk's, and in a final index a track
     // whose blocks overlap (only a state record's entries share a block)
@@ -422,5 +489,25 @@ pub fn index(data: &[u8]) {
     }
     if kind == IndexKind::Final {
         assert_eq!(again, entries);
+        // and page by page, each row holding its entries
+        let mut paged = vec![];
+        for t in only.tracks() {
+            let (from, n) = only.rows_range(&t);
+            let rows: Vec<_> = only
+                .page_rows(&t, &buf[from..from + n])
+                .expect("good rows")
+                .collect();
+            assert_eq!(rows, ix.pages(&t).collect::<Vec<_>>());
+            for (k, row) in rows.into_iter().enumerate() {
+                let (at, n, _) = ix.page_range(&t, k).expect("a page of the list");
+                let got: Vec<_> = ix
+                    .page_entries(&t, k, &buf[at..at + n])
+                    .expect("good entries")
+                    .collect();
+                assert!(got.iter().all(|e| row_holds(&row, e)), "{row:?}: {got:?}");
+                paged.extend(got);
+            }
+        }
+        assert_eq!(paged, entries);
     }
 }

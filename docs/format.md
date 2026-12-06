@@ -1319,19 +1319,21 @@ The header's count is the entry count:
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
 | 24 | u32 | session tag | as in every block |
-| 28 | u32 | head CRC | CRC-32C over bytes 0..28, then 32..entries offset |
+| 28 | u32 | head CRC | CRC-32C over bytes 0..28, then 32..the directory's end |
 | 32 | u32 | entries offset | from the block start |
 | 36 | u32 | tracks n | in the directory, 0 in a checkpoint |
 | 40 | u64 | self offset | where this block starts in the piece |
 | 48 | u64 | previous | the previous index block of the piece, `u64::MAX` for none |
-| 56 | u16 | flags | bit 0 final |
+| 56 | u16 | flags | bit 0 final, bit 1 paged |
 | 58 | u16 | entry length | 128 |
-| 60 | n × 24 | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, reserved u32 |
+| 60 | u32 | entries per page p | paged only: 1 to 65536 |
+| 64 | n × 32 | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, reserved u32 |
+| ... | rows × 64 | page rows | per track, a row for each p of its entries, [below](#pages-of-a-track) |
 | ... | count × 128 | entries | one per block or state record, below |
 | len-4 | u32 | CRC | over bytes 0..len-4, as in every block |
 
 The previous index block of a checkpoint is the checkpoint before it, and that of a final block the final block before
-it. A final block has its flag bit 0 set, and a directory of tracks follows its head. Its entries are sorted by track id,
+it. A final block has its flag bits 0 and 1 set, and a directory of tracks follows its head. Its entries are sorted by track id,
 then offset, with the state records of one block in block order. A reader reads an entry's first 120 bytes. It takes longer
 entries, and it refuses entries shorter than 120 bytes.
 
@@ -1374,7 +1376,7 @@ The entry flags at byte 15 are:
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 412 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 704 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1385,6 +1387,35 @@ entries](#state-entries)). A series chunk of no fixed axes leaves them zero.
 
 A final index longer than `INDEX_LEN_MAX` (1 MiB) is several final blocks. Each holds whole tracks in ascending track id
 and points back at the one before.
+
+#### 7.1.1 Pages of a track {#pages-of-a-track}
+
+A final block splits each track's entries into pages of p entries, the last page shorter. The writer takes p from
+`IndexPolicy::page_entries`, 64 by default, and states it at byte 60. A reader uses what each block states.
+
+Each page has a row of 64 bytes after the directory. A track's rows follow each other from its first page on. The
+rows of all tracks follow each other in directory order. The head CRC stops at the directory's end. Each track's rows
+have their own CRC in its directory entry, so a reader of one track reads its rows alone.
+
+| Offset | Size | Field | Meaning |
+|---:|---|---|---|
+| 0 | u32 | CRC | CRC-32C of the page's entries |
+| 4 | u32 | flags | bit 0: a range at 48 |
+| 8 | u64 | first item | the smallest first item number of its entries |
+| 16 | u64 | end item | the largest end of their items, at most `u64::MAX` |
+| 24 | i64 | first tick | the smallest first tick |
+| 32 | i64 | last tick | the largest last tick |
+| 40 | i64 | latest end | the largest latest end |
+| 48 | u64 | smallest value | the smallest low of the entries' range relation, else 0 |
+| 56 | u64 | largest value | the largest high of that relation, else 0 |
+
+Without bit 1, an index block has no pages. Every checkpoint is such a block, and so is a final block written before
+pages. Its fixed part ends at byte 60, where its directory starts. A track there takes 24 bytes: id, first entry, count,
+the CRC of its entries and 4 reserved bytes. A reader cuts such a track's entries into pages as it reads them.
+
+The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
+the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
+against its row (`TapeReader::track_pages`, `TapeReader::page_entries`).
 
 ### 7.2 State entries {#state-entries}
 
@@ -1681,7 +1712,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,466 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,758 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -3005,6 +3036,7 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `ITEMS_MAX` | 16 Mi | the items of an events chunk |
 | `INDEX_LEN_MAX` | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 | `CHECKPOINT_ENTRIES_MAX` | 8191 | entries a writer puts in a checkpoint index block |
+| `INDEX_PAGE_ENTRIES_MAX` | 65536 | the entries of one page of a final index's track list |
 | `NODE_SHIFT_MAX` | 62 | a summary node's items, as a power of 2 |
 | `LEVEL_MAX` | 15 | a summary tree's level |
 | `SCALE_LEN_MAX` | 64 | the scale bytes of a series chunk or summary |

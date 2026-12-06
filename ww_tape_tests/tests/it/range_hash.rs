@@ -228,7 +228,7 @@ pub(crate) fn rewrite_final_entries_of(
     track_id: TrackId,
     mut change: impl FnMut(usize, &mut [u8]),
 ) {
-    use ww_tape::index::{ENTRY_LEN, INDEX_FIXED_LEN, IndexBlock, TRACK_LEN};
+    use ww_tape::index::{ENTRY_LEN, INDEX_FIXED_LEN, IndexBlock, PAGE_LEN, PageRow, TRACK_LEN};
     let r = TapeReader::open(&bytes[..]).unwrap();
     let p = &r.pieces()[i];
     let at = (p.start + p.close.as_ref().unwrap().0.final_index.unwrap()) as usize;
@@ -238,7 +238,9 @@ pub(crate) fn rewrite_final_entries_of(
     let k = ix.tracks().position(|l| l.track_id == track_id).unwrap();
     let list = ix.tracks().nth(k).unwrap();
     let (from, n) = ix.track_range(&list);
-    let entries_at = IndexBlock::head_len(block).unwrap();
+    let page_len = ix.entries_per_page() * ENTRY_LEN;
+    let dir_end = IndexBlock::head_len(block).unwrap();
+    let (rows_at, rows_len) = ix.rows_range(&list);
     for (j, e) in block[from..from + n]
         .as_chunks_mut::<ENTRY_LEN>()
         .0
@@ -250,7 +252,16 @@ pub(crate) fn rewrite_final_entries_of(
     let crc = crc32c(&[&block[from..from + n]]);
     let dir = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * TRACK_LEN + 16;
     block[dir..dir + 4].copy_from_slice(&crc.to_le_bytes());
-    let head = crc32c(&[&block[..28], &block[32..entries_at]]);
+    // the list's page rows, after the directory, and their CRC
+    for (j, page) in (from..from + n).step_by(page_len).enumerate() {
+        let end = (page + page_len).min(from + n);
+        let row = PageRow::of_entries(&block[page..end], ENTRY_LEN).encode();
+        let at = rows_at + j * PAGE_LEN;
+        block[at..at + PAGE_LEN].copy_from_slice(&row);
+    }
+    let rows_crc = crc32c(&[&block[rows_at..rows_at + rows_len]]);
+    block[dir + 8..dir + 12].copy_from_slice(&rows_crc.to_le_bytes());
+    let head = crc32c(&[&block[..28], &block[32..dir_end]]);
     block[28..32].copy_from_slice(&head.to_le_bytes());
     let crc = crc32c(&[&block[..len - 4]]);
     block[len - 4..].copy_from_slice(&crc.to_le_bytes());

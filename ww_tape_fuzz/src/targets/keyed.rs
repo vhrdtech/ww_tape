@@ -338,12 +338,13 @@ fn block(data: &[u8]) {
         assert_eq!(s.deleted, k.value.is_none());
         assert_eq!(s.hash, ww_tape::ItemHash::of(it));
     }
-    let mut ix = vec![0u8; index_len(listed.len(), 0)];
     let head = IndexHead {
         kind: IndexKind::Checkpoint,
         self_offset: 4096,
         prev: None,
+        page_entries: ww_tape::index::DEFAULT_PAGE_ENTRIES.get(),
     };
+    let mut ix = vec![0u8; index_len(&head, &listed)];
     let n = write_index(&mut ix, id, &head, &listed).expect("a block's own entries write");
     let read = Block::read(&ix[..n]).expect("written good");
     let back: Vec<IndexEntry> = IndexBlock::read(&read)
@@ -418,12 +419,13 @@ fn entries(data: &[u8]) {
                 && key.is_valid()
         }
     });
-    let mut buf = vec![0u8; index_len(entries.len(), 0)];
     let head = IndexHead {
         kind: IndexKind::Checkpoint,
         self_offset: 1 << 20,
         prev: None,
+        page_entries: ww_tape::index::DEFAULT_PAGE_ENTRIES.get(),
     };
+    let mut buf = vec![0u8; index_len(&head, &entries)];
     let id = BlockId::new(SessionTag::writable(1), 0);
     let n = match write_index(&mut buf, id, &head, &entries) {
         Ok(n) if valid => n,

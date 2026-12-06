@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use super::{
     CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy,
-    STATE_TRACK_ID, index_len, track_count, write_index,
+    STATE_TRACK_ID, block_len, checkpoint_len, index_len, write_index,
 };
 use crate::bytes::le_u8;
 use crate::chunk::len_u64;
@@ -19,6 +19,11 @@ use crate::{Block, BlockKind, Chunk, HEADER_LEN, MAX_BLOCK_LEN, VERSION};
 
 /// Most entries in one final index block.
 const FINAL_ENTRIES_MAX: usize = (MAX_BLOCK_LEN >> 1) / ENTRY_LEN;
+
+const _: () = assert!(
+    block_len(FINAL_ENTRIES_MAX, FINAL_ENTRIES_MAX, FINAL_ENTRIES_MAX) <= MAX_BLOCK_LEN,
+    "a final block of a track and a page per entry fits a block"
+);
 
 /// A track in a piece: its id and owner.
 pub(crate) type TrackIdent = (TrackId, OwnerId);
@@ -103,6 +108,11 @@ impl Indexer {
 
     pub(crate) fn set_policy(&mut self, policy: IndexPolicy) {
         self.policy = policy;
+    }
+
+    /// Entries per page of the final index ([IndexPolicy::page_entries]).
+    pub(crate) fn page_entries(&self) -> u32 {
+        self.policy.page_entries.get()
     }
 
     /// Start from the tracks the piece head carries over: their hashes go on.
@@ -395,18 +405,21 @@ impl Indexer {
         self.pending.len()
     }
 
-    /// Bytes the final index of the entries so far takes at most: the entries, and each block's head, directory and
-    /// CRC. It is cut into blocks of at most [FINAL_ENTRIES_MAX] entries, a track starting a new one at worst, and
-    /// lists each track once per block; the tracks counted are those with a range, the state records and the
-    /// records blocks.
+    /// Bytes the final index of the entries so far takes at most: the entries, and each block's head, directory, page
+    /// rows and CRC. It is cut into blocks of at most [FINAL_ENTRIES_MAX] entries, a track starting a new one at
+    /// worst, and lists each track once per block, each list's last page part full; the tracks counted are those
+    /// with a range, the state records and the records blocks.
     pub(crate) fn final_bytes_upper(&self) -> usize {
         let entries = self.all.len();
         let tracks = self.tracks.len().saturating_add(2);
         let blocks = entries.div_ceil(FINAL_ENTRIES_MAX).saturating_add(tracks);
         let rows = tracks.saturating_add(blocks);
-        index_len(0, 0)
+        let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
+        let pages = entries.div_ceil(per_page).saturating_add(rows);
+        block_len(0, 0, 0)
             .saturating_mul(blocks)
             .saturating_add(rows.saturating_mul(super::TRACK_LEN))
+            .saturating_add(pages.saturating_mul(super::PAGE_LEN))
             .saturating_add(entries.saturating_mul(ENTRY_LEN))
     }
 
@@ -416,7 +429,7 @@ impl Indexer {
         let mut n = 0usize;
         while left > 0 {
             let listed = left.min(CHECKPOINT_ENTRIES_MAX);
-            n = n.saturating_add(index_len(listed, 0));
+            n = n.saturating_add(checkpoint_len(listed));
             left = left.saturating_sub(listed);
         }
         n
@@ -440,10 +453,11 @@ impl Indexer {
             kind: IndexKind::Checkpoint,
             self_offset: offset,
             prev: self.chained,
+            page_entries: 0,
         };
         let n = self.pending.len().min(CHECKPOINT_ENTRIES_MAX);
         let listed = self.pending.get(..n).unwrap_or_default();
-        let mut buf = vec![0u8; index_len(listed.len(), 0)];
+        let mut buf = vec![0u8; index_len(&head, listed)];
         write_index(&mut buf, id, &head, listed)?;
         self.pending.drain(..n);
         self.since = 0;
@@ -511,6 +525,7 @@ impl Indexer {
 
     /// The final index block of `part`, placed at `offset` as block `id`, after the one at `prev`.
     pub(crate) fn final_block(
+        &self,
         part: &[IndexEntry],
         offset: u64,
         prev: Option<u64>,
@@ -520,8 +535,9 @@ impl Indexer {
             kind: IndexKind::Final,
             self_offset: offset,
             prev,
+            page_entries: self.page_entries(),
         };
-        let mut buf = vec![0u8; index_len(part.len(), track_count(part))];
+        let mut buf = vec![0u8; index_len(&head, part)];
         write_index(&mut buf, id, &head, part)?;
         Ok(buf)
     }

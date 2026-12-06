@@ -15,7 +15,8 @@
 //! ([OpenOptions::medium]).
 //!
 //! Index entries of a closed piece are read when asked for: all of them ([TapeReader::entries]) or one track's
-//! ([TapeReader::track_entries]: the final index's head and that track's entries, each checked by its own CRC).
+//! ([TapeReader::track_entries]: the final index's head and that track's entries, each checked by its own CRC), or
+//! a page at a time ([TapeReader::track_pages], [TapeReader::page_entries]).
 
 use crate::{ItemNum, TrackId};
 use alloc::collections::BTreeMap;
@@ -44,10 +45,12 @@ use crate::{
 };
 
 mod grid;
+mod pages;
 mod runs;
 mod state;
 mod verify;
 pub use grid::GridTile;
+pub use pages::IndexPage;
 pub use state::{
     DefinitionsAt, History, KeySlot, KeysAt, Lookup, Lost, STATE_CACHE_MAX, STATE_READ_MAX,
     StateItem,
@@ -1519,11 +1522,7 @@ impl<S: ByteSource> TapeReader<S> {
         let mut out = Vec::new();
         let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
         while let Some(off) = at {
-            let abs = in_piece(p, off, HEAD_LEN_PREFIX)?;
-            let header = self.read(abs, HEAD_LEN_PREFIX)?;
-            let head_len = IndexBlock::head_len(&header).map_err(ReadError::Index)?;
-            in_piece(p, off, head_len)?;
-            let head = self.read(abs, head_len)?;
+            let head = self.final_head(p, off)?;
             let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
             if ix.kind() != IndexKind::Final || ix.self_offset() != off {
                 return Err(ReadError::Index(IndexError::BadHead));
@@ -1541,6 +1540,15 @@ impl<S: ByteSource> TapeReader<S> {
             at = ix.prev().filter(|p| *p < off);
         }
         in_order(p, out)
+    }
+
+    /// The bytes of the head of the index block at `off` in piece `p` ([IndexBlock::read_head]), read alone.
+    fn final_head(&self, p: &PieceInfo, off: u64) -> R<Vec<u8>, S> {
+        let abs = in_piece(p, off, HEAD_LEN_PREFIX)?;
+        let header = self.read(abs, HEAD_LEN_PREFIX)?;
+        let head_len = IndexBlock::head_len(&header).map_err(ReadError::Index)?;
+        in_piece(p, off, head_len)?;
+        self.read(abs, head_len)
     }
 
     /// Call `f` with each final index block of closed piece `p`, newest first.

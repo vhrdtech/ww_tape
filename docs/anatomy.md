@@ -61,7 +61,7 @@ back. It then knows every block before the newest checkpoint, and scans only the
 
 The [[final index]] lists every [[block]] of the [[piece]], sorted by track, with a directory of [[tracks]] at its
 start. A [[reader]] of one track out of thousands reads that directory and that track's list, and nothing else. The
-drive's first final index takes about 444 KB of its piece's 29 MB.
+drive's first final index takes about 448 KB of its piece's 29 MB.
 
 The [[close record]] states how the piece ended. Besides the reason, it holds three things:
 

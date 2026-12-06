@@ -223,6 +223,19 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   `tape-records-hostile`.
 - Docs: [Header flags](docs/format.md#header-flags).
 
+### ✅ FMT-18 index-track-pages
+
+- A final index splits each track's entries into pages of p entries; p is stated in the block (`IndexPolicy::page_entries`,
+  64 by default).
+- Each page has a row: its entries' CRC, item and tick range, latest end and range relation. A track's rows have their
+  own CRC, outside the head's.
+- `TapeReader::track_pages` reads only the head and one track's rows; `TapeReader::page_entries` reads one page,
+  checked by its row. Pages hold file order, so a lookup picks pages by their rows.
+- A final index written before pages still reads: its lists are paged as they are read. Verify checks every row.
+- Lives in: `ww_tape::index` (`PageRow`, `IndexPage`), `ww_tape::reader` (`pages.rs`).
+- Tested: `pages.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [Pages of a track](docs/format.md#pages-of-a-track).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

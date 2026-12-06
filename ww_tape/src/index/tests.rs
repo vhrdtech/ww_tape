@@ -38,11 +38,7 @@ fn entry(track_id: u64, offset: u64) -> IndexEntry {
 }
 
 fn write(head: &IndexHead, entries: &[IndexEntry]) -> Vec<u8> {
-    let tracks = match head.kind {
-        IndexKind::Checkpoint => 0,
-        IndexKind::Final => track_count(entries),
-    };
-    let mut buf = vec![0u8; index_len(entries.len(), tracks)];
+    let mut buf = vec![0u8; index_len(head, entries)];
     let n = write_index(&mut buf, id(5), head, entries).unwrap();
     assert_eq!(n, buf.len());
     buf
@@ -56,6 +52,7 @@ fn empty_index_round_trip() {
             kind,
             self_offset: 10,
             prev: Some(7),
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         };
         let bytes = write(&head, &[]);
         assert!(bytes.len() < ENTRY_LEN, "{kind:?}: {} bytes", bytes.len());
@@ -71,6 +68,7 @@ fn checkpoint_round_trip() {
         kind: IndexKind::Checkpoint,
         self_offset: 2500,
         prev: Some(400),
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, &entries);
     let block = Block::read(&bytes).unwrap();
@@ -83,7 +81,11 @@ fn checkpoint_round_trip() {
     assert_eq!((ix.self_offset(), ix.prev()), (2500, Some(400)));
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
     assert_eq!(ix.tracks().count(), 0);
-    assert_eq!(bytes.len(), 32 + 28 + 5 * ENTRY_LEN + 4);
+    assert_eq!(
+        bytes.len(),
+        32 + 28 + 5 * ENTRY_LEN + 4,
+        "a checkpoint has no pages"
+    );
     let first = IndexHead { prev: None, ..head };
     let ix_bytes = write(&first, &entries);
     assert_eq!(
@@ -105,6 +107,7 @@ fn final_index_reads_one_track_from_its_head() {
         kind: IndexKind::Final,
         self_offset: 9000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
@@ -114,7 +117,11 @@ fn final_index_reads_one_track_from_its_head() {
     );
 
     let head_len = IndexBlock::head_len(&bytes[..HEAD_LEN_PREFIX]).unwrap();
-    assert_eq!(head_len, 32 + 28 + 4 * 24);
+    assert_eq!(
+        head_len,
+        32 + 32 + 4 * TRACK_LEN,
+        "the rows aren't in the head"
+    );
     let only_head = IndexBlock::read_head(&bytes[..head_len]).unwrap();
     assert_eq!(only_head.entries().count(), 0, "entries aren't in the head");
     let list = only_head.track(TrackId::new(7)).unwrap();
@@ -148,6 +155,7 @@ fn final_index_must_be_sorted() {
         kind: IndexKind::Final,
         self_offset: 0,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let mut buf = vec![0u8; 4096];
     assert!(matches!(
@@ -168,6 +176,7 @@ fn final_index_refuses_overlapping_blocks() {
         kind: IndexKind::Final,
         self_offset: 0,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let mut buf = vec![0u8; 4096];
     // a block of 100 bytes at 0 and one at 64 of the same track overlap
@@ -298,6 +307,7 @@ fn entries_of_blocks() {
             kind: IndexKind::Checkpoint,
             self_offset: 0,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         },
         &[],
     );
@@ -315,6 +325,7 @@ fn damaged_heads_are_refused() {
             kind: IndexKind::Final,
             self_offset: 0,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         },
         &entries,
     );
@@ -341,6 +352,7 @@ fn renumbered_index_block_reads() {
             kind,
             self_offset: 900,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         };
         let mut bytes = write(&head, &entries);
         crate::set_id(&mut bytes, id(77)).unwrap();
@@ -366,6 +378,7 @@ fn structural_blocks_are_not_deferred() {
         kind: IndexKind::Checkpoint,
         self_offset: 0,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let index = write(&head, &[entry(1, 0)]);
     assert!(matches!(
@@ -421,6 +434,7 @@ fn entries_naming_no_block_are_refused() {
             kind,
             self_offset: 9000,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         };
         let bytes = write(&head, &entries);
         let at = IndexBlock::read(&Block::read(&bytes).unwrap())
@@ -471,6 +485,7 @@ fn entry_past_the_last_is_none() {
             kind: IndexKind::Checkpoint,
             self_offset: 9000,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         },
         &entries,
     );
@@ -493,6 +508,7 @@ fn lists_past_the_entries_are_refused() {
             kind: IndexKind::Final,
             self_offset: 9000,
             prev: None,
+            page_entries: DEFAULT_PAGE_ENTRIES.get(),
         },
         &sorted,
     );
@@ -534,6 +550,7 @@ fn an_unhashed_entry_reads_back_with_no_unit_hash() {
         kind: IndexKind::Checkpoint,
         self_offset: 2500,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
@@ -550,16 +567,22 @@ fn refused_both_ways(change: impl Fn(&mut [u8]), error: IndexError) {
         kind: IndexKind::Final,
         self_offset: 4000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let mut bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     let list = ix.track(TrackId::new(1)).unwrap();
     let (from, n) = ix.track_range(&list);
+    let (row_at, _) = ix.rows_range(&list);
     change(&mut bytes[from..from + ENTRY_LEN]);
-    // the list's CRC in the directory, then the head CRC and the block CRC
+    // the list's CRC in the directory, its page's row and the rows' CRC, then the head CRC and the block CRC
     let dir_at = DIR_AT + TRACK_LEN + 16;
     let crc = crate::CRC.checksum(&bytes[from..from + n]);
     bytes[dir_at..dir_at + 4].copy_from_slice(&crc.to_le_bytes());
+    let row = PageRow::of_entries(&bytes[from..from + n], ENTRY_LEN).encode();
+    bytes[row_at..row_at + PAGE_LEN].copy_from_slice(&row);
+    let rows_crc = crate::CRC.checksum(&row);
+    bytes[dir_at + 8..dir_at + 12].copy_from_slice(&rows_crc.to_le_bytes());
     restamp_head(&mut bytes);
     seal(&mut bytes);
     let block = Block::read(&bytes).expect("a good block");
@@ -643,6 +666,7 @@ fn summary_entries_carry_tile_numbers() {
         kind: IndexKind::Checkpoint,
         self_offset: 4000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let series = [tree(crate::summary::Tree::Series)];
     let bytes = write(&head, &series);
@@ -693,11 +717,12 @@ fn tile_numbers_round_trip() {
         kind: IndexKind::Checkpoint,
         self_offset: 4000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = HEADER_LEN + INDEX_FIXED_LEN;
+    let at = UNPAGED_DIR_AT;
     let first = &bytes[at..at + ENTRY_LEN];
     assert_eq!(first[ENTRY_FLAGS_AT] & ENTRY_TILE, 0);
     assert_eq!(first[ENTRY_RANGE_AT..ENTRY_UNIT_AT], [0; 16]);
@@ -729,11 +754,12 @@ fn grid_starts_round_trip() {
         kind: IndexKind::Checkpoint,
         self_offset: 4000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = HEADER_LEN + INDEX_FIXED_LEN;
+    let at = UNPAGED_DIR_AT;
     for k in 0..3 {
         assert_eq!(
             bytes[at + k * ENTRY_LEN + ENTRY_FLAGS_AT] & ENTRY_BREAK,
@@ -749,9 +775,10 @@ fn entries_cut_to(entries: &[IndexEntry], len: usize) -> Vec<u8> {
         kind: IndexKind::Checkpoint,
         self_offset: 4000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, entries);
-    let at = HEADER_LEN + INDEX_FIXED_LEN;
+    let at = UNPAGED_DIR_AT;
     let mut out = bytes[..at].to_vec();
     for e in bytes[at..bytes.len() - CRC_LEN].chunks(ENTRY_LEN) {
         out.extend_from_slice(&e[..len]);
@@ -826,10 +853,11 @@ fn overview_levels_of_entries_are_checked() {
         kind: IndexKind::Checkpoint,
         self_offset: 9000,
         prev: None,
+        page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     for e in bad {
         assert!(!e.is_valid(), "{e:?}");
-        let mut buf = vec![0u8; index_len(1, 0)];
+        let mut buf = vec![0u8; index_len(&head, &[e])];
         assert!(
             matches!(
                 write_index(&mut buf, id(5), &head, &[e]),
@@ -889,4 +917,278 @@ fn a_key_and_the_kind_of_keyed_puts_go_together() {
         ..keyed
     };
     assert!(!no_key.is_valid(), "an entry of keyed puts without a key");
+}
+
+/// A final index of pages of 3 entries: one track of 10 entries out of item order, written by offset.
+fn paged() -> (Vec<IndexEntry>, Vec<u8>) {
+    let mut entries: Vec<_> = (0..10u64)
+        .map(|i| IndexEntry {
+            // items run backwards over the file: the pages, not the order, say where an item is
+            first_item: ItemNum::new((9 - i) * 100),
+            ..entry(4, i * 64)
+        })
+        .collect();
+    entries.insert(0, entry(1, 2000));
+    let head = IndexHead {
+        kind: IndexKind::Final,
+        self_offset: 9000,
+        prev: None,
+        page_entries: 3,
+    };
+    let bytes = write(&head, &entries);
+    (entries, bytes)
+}
+
+/// A track's page rows read alone after the head, checked by their CRC.
+#[test]
+fn rows_read_alone_after_the_head() {
+    let (_, bytes) = paged();
+    let head_len = IndexBlock::head_len(&bytes[..HEAD_LEN_PREFIX]).unwrap();
+    assert_eq!(head_len, DIR_AT + 2 * TRACK_LEN, "two lists");
+    let only_dir = IndexBlock::read_head(&bytes[..head_len]).unwrap();
+    let list = only_dir.track(TrackId::new(4)).unwrap();
+    assert_eq!((list.first_page, only_dir.page_count(&list)), (1, 4));
+    assert_eq!(only_dir.pages(&list).count(), 0, "no row is in the head");
+    // the track's rows alone, after the other list's one, checked by their CRC
+    let (rows_at, rows_len) = only_dir.rows_range(&list);
+    assert_eq!((rows_at, rows_len), (head_len + PAGE_LEN, 4 * PAGE_LEN));
+    let rows: Vec<_> = only_dir
+        .page_rows(&list, &bytes[rows_at..rows_at + rows_len])
+        .unwrap()
+        .collect();
+    let mut bad_rows = bytes[rows_at..rows_at + rows_len].to_vec();
+    bad_rows[PAGE_LEN + 8] ^= 1;
+    assert!(only_dir.page_rows(&list, &bad_rows).is_err(), "a bad row");
+    assert!(
+        only_dir
+            .page_rows(&list, &bytes[rows_at..rows_at + PAGE_LEN])
+            .is_err(),
+        "a row short"
+    );
+    let head = IndexBlock::read_head(&bytes[..rows_at + rows_len]).unwrap();
+    assert_eq!(head.pages(&list).collect::<Vec<_>>(), rows);
+}
+
+/// Each page row holds its entries' CRC and bounds, and a page reads alone, checked by its row.
+#[test]
+fn a_page_reads_alone_from_the_head() {
+    let (entries, bytes) = paged();
+    let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
+    assert_eq!(ix.entries_per_page(), 3);
+    let head = IndexBlock::read_head(&bytes).unwrap();
+    let list = head.track(TrackId::new(4)).unwrap();
+    let rows: Vec<_> = head.pages(&list).collect();
+    let track = &entries[1..];
+    for (k, row) in rows.iter().enumerate() {
+        let (at, n, count) = head.page_range(&list, k).unwrap();
+        assert_eq!(count, if k == 3 { 1 } else { 3 }, "page {k}");
+        let got: Vec<_> = head
+            .page_entries(&list, k, &bytes[at..at + n])
+            .unwrap()
+            .collect();
+        let want = &track[k * 3..k * 3 + count];
+        assert_eq!(got, want, "page {k}");
+        assert_eq!(row.crc, crate::CRC.checksum(&bytes[at..at + n]));
+        assert_eq!(
+            row.first_item,
+            want.iter().map(|e| e.first_item).min().unwrap()
+        );
+        assert_eq!(
+            row.end_item,
+            want.iter().map(IndexEntry::end_item).max().unwrap()
+        );
+        assert_eq!(
+            row.first_tick,
+            want.iter().map(|e| e.first_tick).min().unwrap()
+        );
+        assert_eq!(
+            row.last_tick,
+            want.iter().map(|e| e.last_tick).max().unwrap()
+        );
+        assert_eq!(
+            row.latest_end,
+            want.iter().map(|e| e.latest_end).max().unwrap()
+        );
+        let ranges: Vec<_> = want.iter().filter_map(|e| e.range).collect();
+        let range = (!ranges.is_empty()).then(|| {
+            (
+                ranges.iter().map(|r| r.0).min().unwrap(),
+                ranges.iter().map(|r| r.1).max().unwrap(),
+            )
+        });
+        assert_eq!(row.range, range, "page {k}");
+    }
+    assert!(head.page_range(&list, 4).is_none(), "past the last page");
+    // item 105 is in the entry of items 100..110, the ninth by offset: the third page holds it
+    let holding: Vec<_> = (0..rows.len())
+        .filter(|k| rows[*k].holds_items(ItemNum::new(105), ItemNum::new(106)))
+        .collect();
+    assert_eq!(holding, [2]);
+    // a bit flipped in a page: that page is refused, the others read
+    let (at, n, _) = head.page_range(&list, 1).unwrap();
+    let mut bad = bytes[at..at + n].to_vec();
+    bad[40] ^= 1;
+    assert_eq!(
+        head.page_entries(&list, 1, &bad).err(),
+        Some(IndexError::BadEntries)
+    );
+    assert_eq!(
+        head.page_entries(&list, 0, &bad).err(),
+        Some(IndexError::BadEntries),
+        "another page's bytes"
+    );
+    let (at0, n0, _) = head.page_range(&list, 0).unwrap();
+    assert!(head.page_entries(&list, 0, &bytes[at0..at0 + n0]).is_ok());
+}
+
+/// A page row that doesn't match its entries is refused by its rows' CRC; with that CRC and the head and block CRCs
+/// made good again, by a whole read and that page's read alike. One track's read reads no row.
+#[test]
+fn a_forged_page_row_is_refused_every_way() {
+    let (_, good) = paged();
+    let head = IndexBlock::read_head(&good).unwrap();
+    let list = head.track(TrackId::new(4)).unwrap();
+    let (row_at, rows_len) = head.rows_range(&list);
+    let rows_crc_at = DIR_AT + TRACK_LEN + 24;
+    // each field of the row: CRC, flags, items, ticks, latest end, range
+    for field in [0usize, 4, 8, 16, 24, 32, 40, 48, 56] {
+        let mut bytes = good.clone();
+        bytes[row_at + field] ^= 1;
+        seal(&mut bytes);
+        let block = Block::read(&bytes).expect("a good block");
+        assert_eq!(
+            IndexBlock::read(&block).err(),
+            Some(IndexError::BadEntries),
+            "rows CRC, field {field}"
+        );
+        let rows = &bytes[row_at..row_at + rows_len];
+        assert!(head.page_rows(&list, rows).is_err(), "field {field}");
+        let rows_crc = crate::CRC.checksum(rows);
+        bytes[rows_crc_at..rows_crc_at + 4].copy_from_slice(&rows_crc.to_le_bytes());
+        restamp_head(&mut bytes);
+        seal(&mut bytes);
+        let block = Block::read(&bytes).expect("a good block");
+        assert_eq!(
+            IndexBlock::read(&block).err(),
+            Some(IndexError::BadEntries),
+            "field {field}"
+        );
+        let ix = IndexBlock::read_head(&bytes).unwrap();
+        let (from, n) = ix.track_range(&list);
+        assert!(
+            ix.track_entries(&list, &bytes[from..from + n]).is_ok(),
+            "field {field}"
+        );
+        let (at, n, _) = ix.page_range(&list, 0).unwrap();
+        assert!(
+            ix.page_entries(&list, 0, &bytes[at..at + n]).is_err(),
+            "field {field}"
+        );
+    }
+}
+
+/// The entries per page are a final index's own, 1 to the cap, and a checkpoint's are 0: a head that says otherwise,
+/// or whose lists' first pages don't run back to back, is refused.
+#[test]
+fn pages_of_a_head_are_checked() {
+    let (_, good) = paged();
+    let head_len = IndexBlock::head_len(&good).unwrap();
+    let forged = |at: usize, v: u32| {
+        let mut bytes = good[..head_len].to_vec();
+        bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
+        restamp_head(&mut bytes);
+        IndexBlock::read_head(&bytes).err()
+    };
+    assert!(forged(60, 0).is_some(), "a final index of no pages");
+    assert!(
+        forged(60, INDEX_PAGE_ENTRIES_MAX + 1).is_some(),
+        "over the cap"
+    );
+    assert!(forged(60, 2).is_some(), "another page count than the rows");
+    assert!(forged(60, 4).is_some(), "another page count than the rows");
+    assert!(
+        forged(DIR_AT + TRACK_LEN + 20, 0).is_some(),
+        "a list's first page"
+    );
+    assert!(
+        forged(DIR_AT + 20, 1).is_some(),
+        "the first list's first page"
+    );
+    let checkpoint = IndexHead {
+        kind: IndexKind::Checkpoint,
+        self_offset: 0,
+        prev: None,
+        page_entries: 3,
+    };
+    let bytes = write(&checkpoint, &[entry(1, 0)]);
+    let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
+    assert_eq!(ix.entries_per_page(), 0, "a checkpoint has no pages");
+    let mut bytes = bytes;
+    bytes[56] |= FLAG_PAGED as u8;
+    restamp_head(&mut bytes);
+    assert!(
+        IndexBlock::read_head(&bytes).is_err(),
+        "a checkpoint of pages"
+    );
+    let mut buf = vec![0u8; 4096];
+    for page_entries in [0, INDEX_PAGE_ENTRIES_MAX + 1] {
+        let head = IndexHead {
+            kind: IndexKind::Final,
+            self_offset: 0,
+            prev: None,
+            page_entries,
+        };
+        assert!(matches!(
+            write_index(&mut buf, id(5), &head, &[entry(1, 0)]),
+            Err(IndexError::Invalid(_))
+        ));
+    }
+}
+
+/// The final index of `bytes` as a writer before pages wrote it: no entries per page, a directory of 24-byte tracks,
+/// no page rows; its CRCs good.
+fn unpaged(bytes: &[u8]) -> Vec<u8> {
+    let ix = IndexBlock::read(&Block::read(bytes).unwrap()).unwrap();
+    let tracks = ix.tracks().count();
+    let entries_at = UNPAGED_DIR_AT + tracks * UNPAGED_TRACK_LEN;
+    let mut out = bytes[..UNPAGED_DIR_AT].to_vec();
+    for t in 0..tracks {
+        let at = DIR_AT + t * TRACK_LEN;
+        out.extend_from_slice(&bytes[at..at + 20]);
+        out.extend([0; 4]);
+    }
+    let (from, _) = ix.track_range(&ix.tracks().next().unwrap());
+    out.extend_from_slice(&bytes[from..]);
+    let n = out.len() as u32;
+    out[8..12].copy_from_slice(&n.to_le_bytes());
+    out[32..36].copy_from_slice(&(entries_at as u32).to_le_bytes());
+    out[56..58].copy_from_slice(&FLAG_FINAL.to_le_bytes());
+    restamp_head(&mut out);
+    seal(&mut out);
+    out
+}
+
+/// A final index written before pages reads as it did: its directory and each track's entries, from the whole
+/// block or its head; it has no pages.
+#[test]
+fn a_final_index_without_pages_reads() {
+    let (entries, bytes) = paged();
+    let old = unpaged(&bytes);
+    assert_eq!(old.len(), bytes.len() - 2 * 8 - 5 * PAGE_LEN - 4);
+    let ix = IndexBlock::read(&Block::read(&old).unwrap()).unwrap();
+    assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
+    assert_eq!(ix.entries_per_page(), 0);
+    let head_len = IndexBlock::head_len(&old[..HEAD_LEN_PREFIX]).unwrap();
+    assert_eq!(head_len, UNPAGED_DIR_AT + 2 * UNPAGED_TRACK_LEN);
+    let head = IndexBlock::read_head(&old[..head_len]).unwrap();
+    let list = head.track(TrackId::new(4)).unwrap();
+    assert_eq!((list.first, list.count, head.page_count(&list)), (1, 10, 0));
+    let (from, n) = head.track_range(&list);
+    let got: Vec<_> = head
+        .track_entries(&list, &old[from..from + n])
+        .unwrap()
+        .collect();
+    assert_eq!(got, entries[1..]);
+    assert_eq!(head.pages(&list).count(), 0);
+    assert!(head.page_range(&list, 0).is_none());
 }

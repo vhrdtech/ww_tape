@@ -508,12 +508,13 @@ fn a_tile_number_outside_the_fields_falls_back_to_the_head() {
     }
     assert_eq!(at, bytes.len());
     let (session, seq) = last.unwrap();
-    let mut buf = vec![0u8; index_len(entries.len(), 0)];
     let head = IndexHead {
         kind: IndexKind::Checkpoint,
         self_offset: at as u64,
         prev: None,
+        page_entries: ww_tape::index::DEFAULT_PAGE_ENTRIES.get(),
     };
+    let mut buf = vec![0u8; index_len(&head, &entries)];
     let n = write_index(&mut buf, BlockId::new(session, seq + 1), &head, &entries).unwrap();
     bytes.extend_from_slice(&buf[..n]);
     let r = TapeReader::open(&bytes[..]).unwrap();

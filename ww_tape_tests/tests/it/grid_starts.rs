@@ -372,7 +372,6 @@ fn forge_mark(bytes: &mut [u8], at: usize, on: bool) {
         let n = ww_tape::block_len(&bytes[i..]).unwrap();
         let b = &mut bytes[i..i + n];
         let entries_at = u32::from_le_bytes(b[32..36].try_into().unwrap()) as usize;
-        let tracks = u32::from_le_bytes(b[36..40].try_into().unwrap()) as usize;
         let entry_len = u16::from_le_bytes(b[58..60].try_into().unwrap()) as usize;
         let count = u32::from_le_bytes(b[12..16].try_into().unwrap()) as usize;
         for k in 0..count {
@@ -381,16 +380,31 @@ fn forge_mark(bytes: &mut [u8], at: usize, on: bool) {
                 b[e + 15] = if on { b[e + 15] | 8 } else { b[e + 15] & !8 };
             }
         }
-        for t in 0..tracks {
-            let d = 60 + t * 24;
-            let first = u32::from_le_bytes(b[d + 8..d + 12].try_into().unwrap()) as usize;
-            let n = u32::from_le_bytes(b[d + 12..d + 16].try_into().unwrap()) as usize;
-            let from = entries_at + first * entry_len;
-            let crc = crate::range_hash::crc32c(&[&b[from..from + n * entry_len]]);
+        // each list's entries CRC, its page rows and their CRC, then the head CRC up to the directory's end
+        let ix = ww_tape::IndexBlock::read_head(b).unwrap();
+        let lists: Vec<_> = ix
+            .tracks()
+            .map(|l| (ix.track_range(&l), ix.rows_range(&l)))
+            .collect();
+        let page_len = ix.entries_per_page() * entry_len;
+        for (t, ((from, len), (rows_at, rows_len))) in lists.into_iter().enumerate() {
+            let d = ww_tape::HEADER_LEN
+                + ww_tape::index::INDEX_FIXED_LEN
+                + t * ww_tape::index::TRACK_LEN;
+            let crc = crate::range_hash::crc32c(&[&b[from..from + len]]);
             b[d + 16..d + 20].copy_from_slice(&crc.to_le_bytes());
+            for (j, page) in (from..from + len).step_by(page_len).enumerate() {
+                let end = (page + page_len).min(from + len);
+                let row = ww_tape::PageRow::of_entries(&b[page..end], entry_len).encode();
+                let at = rows_at + j * ww_tape::index::PAGE_LEN;
+                b[at..at + ww_tape::index::PAGE_LEN].copy_from_slice(&row);
+            }
+            let crc = crate::range_hash::crc32c(&[&b[rows_at..rows_at + rows_len]]);
+            b[d + 24..d + 28].copy_from_slice(&crc.to_le_bytes());
         }
+        let head_end = ww_tape::IndexBlock::head_len(b).unwrap();
         let mut head = b[..28].to_vec();
-        head.extend_from_slice(&b[32..entries_at]);
+        head.extend_from_slice(&b[32..head_end]);
         b[28..32].copy_from_slice(&crate::range_hash::crc32c(&[&head]).to_le_bytes());
         let crc = crate::range_hash::crc32c(&[&b[..n - 4]]);
         b[n - 4..].copy_from_slice(&crc.to_le_bytes());

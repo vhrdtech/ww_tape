@@ -57,8 +57,8 @@
 <rect x="518.3" y="78.0" width="8.4" height="30.0" rx="1" class="tint-teal"/>
 <rect x="527.7" y="78.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
 <rect x="529.5" y="78.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="531.0" y="78.0" width="106.5" height="30.0" rx="1" class="tint-green"/>
-<rect x="638.5" y="78.0" width="23.1" height="30.0" rx="1" class="tint-green"/>
+<rect x="531.0" y="78.0" width="109.8" height="30.0" rx="1" class="tint-green"/>
+<rect x="641.8" y="78.0" width="19.9" height="30.0" rx="1" class="tint-green"/>
 <rect x="662.7" y="78.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
 <rect x="261.0" y="72.0" width="2.0" height="42.0" rx="0" class="tint-accent"/>
 <path d="M261.0 68.0 V114.0" class="accent-line"/>
@@ -120,8 +120,8 @@
 <rect x="518.3" y="170.0" width="8.4" height="30.0" rx="1" class="tint-teal"/>
 <rect x="527.7" y="170.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
 <rect x="529.5" y="170.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="531.0" y="170.0" width="106.5" height="30.0" rx="1" class="tint-green"/>
-<rect x="638.5" y="170.0" width="23.1" height="30.0" rx="1" class="tint-green"/>
+<rect x="531.0" y="170.0" width="109.8" height="30.0" rx="1" class="tint-green"/>
+<rect x="641.8" y="170.0" width="19.9" height="30.0" rx="1" class="tint-green"/>
 <rect x="662.7" y="170.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
 <rect x="24.0" y="164.0" width="45.7" height="42.0" rx="0" class="tint-accent"/>
 <path d="M24.0 160.0 V206.0" class="accent-line"/>
@@ -183,8 +183,8 @@
 <rect x="518.3" y="262.0" width="8.4" height="30.0" rx="1" class="tint-teal"/>
 <rect x="527.7" y="262.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
 <rect x="529.5" y="262.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="531.0" y="262.0" width="106.5" height="30.0" rx="1" class="faint"/>
-<rect x="638.5" y="262.0" width="23.1" height="30.0" rx="1" class="faint"/>
+<rect x="531.0" y="262.0" width="109.8" height="30.0" rx="1" class="faint"/>
+<rect x="641.8" y="262.0" width="19.9" height="30.0" rx="1" class="faint"/>
 <rect x="662.7" y="262.0" width="1.0" height="30.0" rx="1" class="faint"/>
 <rect x="618.3" y="256.0" width="45.7" height="42.0" rx="0" class="tint-accent"/>
 <path d="M618.3 252.0 V298.0" class="accent-line"/>

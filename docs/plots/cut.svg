@@ -1,19 +1,19 @@
-<svg class="ww-svg" viewBox="0 0 688 330" width="688" height="330" role="img" aria-label="A cut: piece 0 ends with its final index, its close padded by 882 bytes to the 4 KiB end, and its tail; piece 1 starts with its head and 2 blocks of puts that carry the definitions, before its first data" xmlns="http://www.w3.org/2000/svg">
+<svg class="ww-svg" viewBox="0 0 688 330" width="688" height="330" role="img" aria-label="A cut: piece 0 ends with its final index, its close padded by 590 bytes to the 4 KiB end, and its tail; piece 1 starts with its head and 2 blocks of puts that carry the definitions, before its first data" xmlns="http://www.w3.org/2000/svg">
 <text x="24.0" y="20.0" text-anchor="start" class="strong">a cut: the end of piece 0 and the start of piece 1</text>
 <text x="24.0" y="46.0" text-anchor="start" class="small">piece 0, its last 12.7 KiB</text>
 <rect x="24.5" y="76.0" width="34.7" height="30.0" rx="1" class="tint-teal"/>
 <rect x="60.2" y="76.0" width="7.2" height="30.0" rx="1" class="tint-teal"/>
 <rect x="68.4" y="76.0" width="5.6" height="30.0" rx="1" class="tint-teal"/>
-<rect x="75.1" y="76.0" width="493.5" height="30.0" rx="1" class="tint-green"/>
-<text x="321.8" y="95.5" text-anchor="middle" class="small">final index</text>
-<rect x="569.6" y="76.0" width="85.8" height="30.0" rx="1" class="tint-green"/>
-<text x="612.5" y="95.5" text-anchor="middle" class="small">close</text>
+<rect x="75.1" y="76.0" width="508.0" height="30.0" rx="1" class="tint-green"/>
+<text x="329.0" y="95.5" text-anchor="middle" class="small">final index</text>
+<rect x="584.0" y="76.0" width="71.4" height="30.0" rx="1" class="tint-green"/>
+<text x="619.7" y="95.5" text-anchor="middle" class="small">close</text>
 <rect x="656.4" y="76.0" width="7.1" height="30.0" rx="1" class="tint-green"/>
-<rect x="612.4" y="76.0" width="43.5" height="30.0" rx="0" class="faint hatch"/>
-<line x1="590.7" y1="74.0" x2="590.7" y2="66.0" class="thin"/>
-<text x="590.7" y="63.0" text-anchor="middle" class="soft small">close</text>
-<line x1="634.1" y1="74.0" x2="634.1" y2="66.0" class="thin"/>
-<text x="634.1" y="63.0" text-anchor="middle" class="soft small">padding, 882 bytes</text>
+<rect x="626.8" y="76.0" width="29.1" height="30.0" rx="0" class="faint hatch"/>
+<line x1="605.1" y1="74.0" x2="605.1" y2="66.0" class="thin"/>
+<text x="605.1" y="63.0" text-anchor="middle" class="soft small">close</text>
+<line x1="641.3" y1="74.0" x2="641.3" y2="66.0" class="thin"/>
+<text x="641.3" y="63.0" text-anchor="middle" class="soft small">padding, 590 bytes</text>
 <line x1="660.0" y1="74.0" x2="660.0" y2="66.0" class="thin"/>
 <text x="660.0" y="63.0" text-anchor="end" class="soft small">tail</text>
 <text x="664.0" y="122.0" text-anchor="end" class="soft small">ends on 60.0 KiB (15 × 4 KiB)</text>
@@ -27,7 +27,7 @@
 <text x="572.1" y="235.5" text-anchor="middle" class="small">frames</text>
 <line x1="252.0" y1="214.0" x2="252.0" y2="206.0" class="thin"/>
 <text x="252.0" y="203.0" text-anchor="middle" class="soft small">head and 2 blocks of puts</text>
-<path d="M45.6 214.0 C45.6 166.0 590.7 166.0 590.7 108.0" class="accent-line"/>
+<path d="M45.6 214.0 C45.6 166.0 605.1 166.0 605.1 108.0" class="accent-line"/>
 <text x="24.0" y="122.0" text-anchor="start" class="accent small">piece 1's head names piece 0 by its content hash; its close names piece 1's id</text>
 <rect x="24.0" y="280.0" width="16.0" height="12.0" rx="2" class="tint-green"/>
 <text x="46.0" y="290.5" text-anchor="start" class="small">head, final index, close, tail</text>

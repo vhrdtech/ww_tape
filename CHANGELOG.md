@@ -6,7 +6,13 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- A final index pages each track's entries; readers older than this one refuse it, earlier final indexes still read (FMT-18).
+
 ### Features
+
+- `TapeReader::track_pages` and `page_entries`: a track's index entries a page at a time, each page checked alone (FMT-18).
 
 - `GridFollow` and `EntrySpan`: the rule `series_timeline` follows a grid through index entries by, for other readers (FMT-16).
 

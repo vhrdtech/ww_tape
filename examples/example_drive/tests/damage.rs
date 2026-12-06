@@ -220,7 +220,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
     let crash = crashed.crash;
     let card = crashed.on_card(&earlier)?;
     assert_eq!(card.bytes.len() as u64, earlier.len());
-    assert_eq!((card.bytes.len(), crash.byte), (115_523_584, 72_444_889));
+    assert_eq!((card.bytes.len(), crash.byte), (115_539_968, 72_453_081));
     let read = card.read(&earlier)?;
     assert_eq!(read.raw_pieces, 3, "two closed pieces and the torn one");
     let torn_start = crash.byte - crash.offset;
@@ -229,7 +229,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
         "the data ends at the torn block"
     );
     assert_eq!(read.raw_stop.map(|s| s.0), Some(read.raw_end));
-    assert_eq!(read.raw_end, 72_443_626, "where today's data ends");
+    assert_eq!(read.raw_end, 72_451_818, "where today's data ends");
     let len = card.bytes.len() as u64;
     says(
         "raw_media.md",

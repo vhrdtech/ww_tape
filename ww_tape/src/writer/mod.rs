@@ -47,7 +47,9 @@ use alloc::vec::Vec;
 use core::time::Duration;
 
 use crate::clock::ClockRef;
-use crate::index::{IndexPolicy, Indexer, RECORDS_TRACK_ID, STATE_TRACK_ID, TrackIdent};
+use crate::index::{
+    INDEX_PAGE_ENTRIES_MAX, IndexPolicy, Indexer, RECORDS_TRACK_ID, STATE_TRACK_ID, TrackIdent,
+};
 use crate::open::{RecordRef, write_blocks_of};
 use crate::piece::{
     Close, CloseReason, ContentHash, Integrity, OwnerId, PIECE_ALIGN, PieceHead, PieceId,
@@ -2089,10 +2091,16 @@ impl<S: TapeSink> TapeWriter<S> {
         Ok(())
     }
 
-    /// When checkpoint index blocks are placed (by default every 4 MiB).
+    /// When checkpoint index blocks are placed (by default every 4 MiB), and how the final index is paged.
     /// A policy whose [IndexPolicy::state_entries_max] has no room for a piece head's [HEAD_ENTRIES] is refused:
-    /// every new piece of a chain would fail.
+    /// every new piece of a chain would fail. So is one whose [IndexPolicy::page_entries] is outside 1 to
+    /// [INDEX_PAGE_ENTRIES_MAX] ([IndexError::Invalid]).
     pub fn set_index_policy(&mut self, policy: IndexPolicy) -> Result<(), WriteError<S::Error>> {
+        if !(1..=INDEX_PAGE_ENTRIES_MAX).contains(&policy.page_entries.get()) {
+            return Err(WriteError::Index(IndexError::Invalid(
+                "entries per page outside 1 to INDEX_PAGE_ENTRIES_MAX",
+            )));
+        }
         if crate::cap_usize(policy.state_entries_max.get()) < HEAD_ENTRIES {
             return Err(WriteError::Index(IndexError::StateEntries {
                 max: crate::cap_usize(policy.state_entries_max.get()),
@@ -4482,7 +4490,8 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut at = self.end_after(summary_len)?;
         let mut finals = Vec::with_capacity(parts.len());
         for part in parts {
-            let b = Indexer::final_block(&part, at, prev, self.structural_id())
+            let b = (self.indexer)
+                .final_block(&part, at, prev, self.structural_id())
                 .map_err(WriteError::Index)?;
             prev = Some(at);
             at = at.saturating_add(wide(b.len()));

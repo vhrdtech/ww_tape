@@ -650,6 +650,10 @@ fn page_caps() -> Vec<(&'static str, u64)> {
             "CHECKPOINT_ENTRIES_MAX",
             ww_tape::index::CHECKPOINT_ENTRIES_MAX as u64,
         ),
+        (
+            "INDEX_PAGE_ENTRIES_MAX",
+            ww_tape::index::INDEX_PAGE_ENTRIES_MAX.into(),
+        ),
         ("NODE_SHIFT_MAX", ww_tape::summary::NODE_SHIFT_MAX.into()),
         ("LEVEL_MAX", ww_tape::summary::LEVEL_MAX.into()),
         ("SCALE_LEN_MAX", ww_tape::series::SCALE_LEN_MAX as u64),

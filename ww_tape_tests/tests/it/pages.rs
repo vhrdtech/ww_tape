@@ -1,0 +1,151 @@
+//! A track's index entries a page at a time ([TapeReader::track_pages], [TapeReader::page_entries]): a closed piece
+//! reads the page rows of its final index alone and one page's entries, checked by its row; a scanned piece pages the
+//! entries it holds.
+
+use ww_tape::index::IndexPolicy;
+use ww_tape::{ItemNum, MemSink, SyncPolicy, TapeReader, TapeWriter, TrackId};
+
+use crate::definitions::base_defs;
+use crate::pieces::{chunk, chunk_id, column};
+
+/// Chunks 0 to 9 of track 1 and 0 to 3 of track 0, a final index of pages of 3 entries; the bytes, closed or not.
+fn write(close: bool) -> Vec<u8> {
+    let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
+    let tape = w.sink().tape();
+    w.set_index_policy(IndexPolicy {
+        page_entries: exact_units::Count::new(3),
+        ..IndexPolicy::default()
+    })
+    .unwrap();
+    for k in 0..10 {
+        let (h, c) = chunk(1, k);
+        w.write_chunk(base_defs(), &h, &column(&c)).unwrap();
+        if k < 4 {
+            let (h, c) = chunk(0, k);
+            w.write_chunk(base_defs(), &h, &column(&c)).unwrap();
+        }
+    }
+    if close {
+        w.close().unwrap();
+    } else {
+        drop(w);
+    }
+    tape.to_vec().unwrap()
+}
+
+/// The pages of a closed piece hold the track's entries, 3 a page, each row their bounds; a lookup by items reads only
+/// the page that holds them.
+#[test]
+fn a_closed_piece_reads_a_track_a_page_at_a_time() {
+    let bytes = write(true);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let track = chunk_id(1);
+    let pages = r.track_pages(0, track).unwrap();
+    assert_eq!(
+        pages.iter().map(|p| p.count).collect::<Vec<_>>(),
+        [3, 3, 3, 1]
+    );
+    let entries = r.track_entries(0, track).unwrap();
+    let mut all = vec![];
+    for (k, page) in pages.iter().enumerate() {
+        let got = r.page_entries(0, page).unwrap();
+        assert_eq!(got, entries[k * 3..k * 3 + page.count]);
+        assert_eq!(page.row.first_item, got[0].first_item);
+        assert_eq!(page.row.end_item, got.last().unwrap().end_item());
+        assert_eq!(page.row.first_tick, got[0].first_tick);
+        assert_eq!(page.row.last_tick, got.last().unwrap().last_tick);
+        all.extend(got);
+    }
+    assert_eq!(all, entries);
+    // item 375 is in chunk 7, items 350..400
+    let (from, to) = (ItemNum::new(375), ItemNum::new(376));
+    let holding: Vec<_> = pages
+        .iter()
+        .filter(|p| p.row.holds_items(from, to))
+        .collect();
+    assert_eq!(holding.len(), 1);
+    let got = r.page_entries(0, holding[0]).unwrap();
+    assert!(
+        got.iter()
+            .any(|e| e.first_item <= from && to <= e.end_item())
+    );
+    assert_eq!(r.track_pages(0, TrackId::new(999)).unwrap(), vec![]);
+    assert_eq!(r.track_pages(0, chunk_id(0)).unwrap().len(), 2);
+}
+
+/// A flipped bit in one page's entries refuses that page alone: the other pages read, and so do the rows.
+#[test]
+fn a_damaged_page_is_refused_alone() {
+    let good = write(true);
+    let r = TapeReader::open(&good[..]).unwrap();
+    let track = chunk_id(1);
+    let entries = r.track_entries(0, track).unwrap();
+    let start = r.pieces()[0].start;
+    let ix = r.pieces()[0].close.as_ref().unwrap().0.final_index.unwrap();
+    // the second page's first entry's offset field, found by its value in the index block
+    let needle = entries[3].offset.to_le_bytes();
+    let at = (start + ix) as usize;
+    let hit = at + good[at..].windows(8).position(|w| w == needle).unwrap();
+    let mut bytes = good.clone();
+    bytes[hit] ^= 1;
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let pages = r.track_pages(0, track).unwrap();
+    assert_eq!(pages.len(), 4, "the rows read without the entries");
+    for (k, page) in pages.iter().enumerate() {
+        let got = r.page_entries(0, page);
+        if k == 1 {
+            assert!(got.is_err(), "the damaged page");
+        } else {
+            assert_eq!(got.unwrap(), entries[k * 3..k * 3 + page.count]);
+        }
+    }
+    assert!(r.track_entries(0, track).is_err(), "the whole list");
+}
+
+/// A piece without a close pages the entries its scan holds, as many a page as a final index of the default policy.
+#[test]
+fn a_scanned_piece_pages_its_entries() {
+    let bytes = write(false);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    assert!(r.pieces()[0].close.is_none());
+    let track = chunk_id(1);
+    let pages = r.track_pages(0, track).unwrap();
+    let per = ww_tape::index::DEFAULT_PAGE_ENTRIES.get() as usize;
+    assert_eq!(pages.len(), 10usize.div_ceil(per));
+    let mut all = vec![];
+    for page in &pages {
+        all.extend(r.page_entries(0, page).unwrap());
+    }
+    assert_eq!(all, r.track_entries(0, track).unwrap());
+    // a page of another piece's place or track doesn't read
+    let closed = write(true);
+    let c = TapeReader::open(&closed[..]).unwrap();
+    let other = c.track_pages(0, track).unwrap();
+    assert!(r.page_entries(0, &other[0]).is_err());
+    assert!(c.page_entries(0, &pages[0]).is_err());
+}
+
+/// A piece whose final index was written before pages (`data/before-head-copies/`): each track's list reads whole
+/// once and pages as a scanned piece's, each page read again alone and checked by the row made of it.
+#[test]
+fn an_index_written_before_pages_pages_its_lists() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/it/data/before-head-copies/head-copies.wwt");
+    let bytes = std::fs::read(path).unwrap();
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    assert!(r.pieces()[0].close.is_some());
+    let mut ids: Vec<_> = r.entries(0).unwrap().iter().map(|e| e.track_id).collect();
+    ids.dedup();
+    assert_ne!(ids, vec![]);
+    let per = ww_tape::index::DEFAULT_PAGE_ENTRIES.get() as usize;
+    for id in ids {
+        let pages = r.track_pages(0, id).unwrap();
+        let want = r.track_entries(0, id).unwrap();
+        assert_eq!(pages.len(), want.len().div_ceil(per), "{id:?}");
+        let mut all = vec![];
+        for page in &pages {
+            all.extend(r.page_entries(0, page).unwrap());
+        }
+        assert_eq!(all, want, "{id:?}");
+    }
+}

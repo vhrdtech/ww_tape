@@ -132,6 +132,7 @@
 //! | [REMOVED_PIECES_MAX] | 65536 | the removed pieces one close names |
 //! | [INDEX_LEN_MAX](index::INDEX_LEN_MAX) | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 //! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8191 | entries a writer puts in a checkpoint index block |
+//! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's track list |
 //! | [NODE_SHIFT_MAX](summary::NODE_SHIFT_MAX) | 62 | a summary node's items, as a power of 2 |
 //! | [LEVEL_MAX](summary::LEVEL_MAX) | 15 | a summary tree's level |
 //! | [SCALE_LEN_MAX](series::SCALE_LEN_MAX) | 64 | the scale bytes of a series chunk or summary |
@@ -264,7 +265,7 @@ pub use series::{SeriesStretch, SeriesTimeline};
 
 pub mod index;
 pub use index::{
-    IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, StateEntry,
+    IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, PageRow, StateEntry,
 };
 pub mod piece;
 #[cfg(feature = "alloc")]
@@ -278,8 +279,8 @@ pub use piece::{
 pub mod reader;
 #[cfg(feature = "alloc")]
 pub use reader::{
-    ByteSource, GridTile, OpenOptions, PayloadCheck, PieceInfo, RangeHash, ReadError, TapeReader,
-    Verification,
+    ByteSource, GridTile, IndexPage, OpenOptions, PayloadCheck, PieceInfo, RangeHash, ReadError,
+    TapeReader, Verification,
 };
 
 #[cfg(feature = "alloc")]

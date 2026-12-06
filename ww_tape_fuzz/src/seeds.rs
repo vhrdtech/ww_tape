@@ -764,12 +764,13 @@ fn media_fixes() -> Vec<Seed> {
         entries.extend(IndexEntry::of_block(at as u64, &block));
         at += len;
     }
-    let mut ix = vec![0u8; index_len(entries.len(), 0)];
     let head = IndexHead {
         kind: IndexKind::Checkpoint,
         self_offset: b.len() as u64,
         prev: None,
+        page_entries: ww_tape::index::DEFAULT_PAGE_ENTRIES.get(),
     };
+    let mut ix = vec![0u8; index_len(&head, &entries)];
     let n = write_index(&mut ix, BlockId::new(SESSION, 20), &head, &entries).expect("an index");
     b.extend_from_slice(&ix[..n]);
     b.extend_from_slice(&[0; 512]);
