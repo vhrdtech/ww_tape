@@ -24,6 +24,7 @@ benchmarks, golden files and book pages.
 
 ### Fixes
 
+- A seal copies a checked block of a kind it doesn't know as it is, no longer refusing it (FMT-21).
 - A series chunk appended after a close is marked a grid start only where due, so the piece verifies (FMT-16).
 
 ## [0.21.0] - 2026-12-05

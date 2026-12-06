@@ -7,7 +7,8 @@
 //! - the piece head names [Integrity::Full]; after a piece sealed before it ([Sealed]) it names that piece's content
 //!   hash and the id derived from it ([PieceId::after]);
 //! - a chunk marked [FLAG_PAYLOAD_UNCHECKED](crate::FLAG_PAYLOAD_UNCHECKED) gets its segment CRCs and its block CRC,
-//!   the mark cleared; every other block of data is written as it was;
+//!   the mark cleared; every other block of data is written as it was, a block of a kind this build doesn't know
+//!   among them when its CRC was checked (the mark clear);
 //! - each checkpoint and each end of the piece (the final index, the close record, the tail) is the writer's own,
 //!   with the unit hashes, track hashes and content hash the writer computed over the blocks before it; an append
 //!   head names the close before it again.
@@ -116,9 +117,12 @@ impl<B: ByteSource> Src<'_, B> {
         buf.resize(len, 0);
         self.read(at, buf)?;
         let block = Block::read(buf).map_err(|_bad| damaged())?;
-        // no writer of this format writes such a block; marked FLAG_PAYLOAD_UNCHECKED it reads unchecked, and its
-        // CRCs can't be filled without knowing where they go
-        if block.version != crate::VERSION || matches!(block.kind, BlockKind::Other(_)) {
+        // no writer of this format writes a block of another version; a kind this build doesn't know marked
+        // FLAG_PAYLOAD_UNCHECKED reads unchecked, and its CRCs can't be filled without knowing where they go
+        let unchecked = block.flags & crate::FLAG_PAYLOAD_UNCHECKED != 0;
+        if block.version != crate::VERSION
+            || (matches!(block.kind, BlockKind::Other(_)) && unchecked)
+        {
             return Err(damaged());
         }
         Ok(block.kind)
@@ -346,3 +350,7 @@ impl<S: TapeSink> TapeWriter<S> {
         })
     }
 }
+
+#[cfg(test)]
+#[path = "seal_tests.rs"]
+mod tests;

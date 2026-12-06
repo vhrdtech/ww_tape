@@ -262,6 +262,16 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `index/tests.rs`, `reserved.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Index entries](docs/format.md#index-entries).
 
+### 🚧 FMT-21 unknown-kinds-skipped
+
+- A block of a kind this build doesn't know reads by its length and is listed as `BlockKind::Other`. Resume, close
+  and verify keep it.
+- A seal copies such a block as it is when its CRC was checked. One marked `FLAG_PAYLOAD_UNCHECKED` is refused: its
+  CRCs can't be filled.
+- Missing: a summary block of an unknown tree and an index block of an unknown kind still read as damage.
+- Lives in: `ww_tape::writer` (`seal.rs`).
+- Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`.
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate
