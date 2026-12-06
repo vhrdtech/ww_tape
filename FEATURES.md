@@ -258,6 +258,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - An index head states how long its fixed part, an entry, a directory track, a page row and a stretch row are.
 - A reader reads each row by its first bytes and skips the rest, so a later field at a row's end is an addition.
 - A head stating a length shorter than this build's is refused. A CRC covers the bytes as stored.
+- An entry flag at byte 15 must be understood: an unknown one refuses the entry. A flag a reader may ignore goes past the entry's length.
 - The writer writes this build's lengths; `write_index_as` writes longer ones, to test a reader with.
 - Lives in: `ww_tape::index` (`RowLens`, `rows.rs`).
 - Tested: `index/tests.rs`, `reserved.rs`; fuzz targets `tape-index`, `tape-index-hostile`.

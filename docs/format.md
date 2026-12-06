@@ -1399,6 +1399,10 @@ The entry flags at byte 15 are:
 | 5 | keyed: a keyed state record |
 | 6 | deleted: that record is a deletion |
 
+Every flag at byte 15 must be understood: a reader refuses an entry with a bit there it doesn't know. A later flag
+that a reader may ignore goes into a field past the entry's current length instead. A reader that doesn't know the
+field skips it with the rest of the longer entry.
+
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
 <figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 808 of the index block: the

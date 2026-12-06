@@ -75,7 +75,8 @@
 //!
 //! The head states how long its fixed part, an entry and each kind of row are. A writer writes the lengths above; a
 //! later one may write longer rows, with fields of its own after these, and a reader reads each row by its first
-//! bytes and skips the rest. A head stating a shorter length than above is refused ([IndexError::BadHead]). A CRC
+//! bytes and skips the rest. Every entry flag at byte 15 must be understood: an unknown one refuses the entry. A
+//! later flag a reader may ignore goes into a field past the entry's current length. A head stating a shorter length than above is refused ([IndexError::BadHead]). A CRC
 //! covers the bytes as stored, the ones a reader skips too.
 //!
 //! A checkpoint has no directory: its entries start where the directory would. An index of a kind this build doesn't
@@ -173,7 +174,8 @@ const ENTRY_TILE: u8 = 16;
 const ENTRY_KEYED: u8 = 32;
 /// Entry flag: the keyed state record is a deletion ([IndexEntry::deleted]).
 const ENTRY_DELETED: u8 = 64;
-/// Entry flag bits this build knows; an entry with another set is refused ([IndexError::Invalid]).
+/// Entry flag bits this build knows; an entry with another set is refused ([IndexError::Invalid]). Every flag of
+/// byte 15 must be understood; a flag a reader may ignore goes into a field past the entry's length.
 const ENTRY_FLAGS_KNOWN: u8 = ENTRY_REPEAT
     | ENTRY_RANGE
     | ENTRY_UNHASHED
