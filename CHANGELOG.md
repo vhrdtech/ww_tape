@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.22.1] - 2026-12-07
+
 ### Features
 
 - `IndexPage::read_entries` reads a page from the bytes alone, without a reader; `page_entries` builds on it (FMT-18).
