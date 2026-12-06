@@ -635,7 +635,7 @@ pub fn index(data: &[u8]) -> Vec<u8> {
                     reseal_index(&mut b);
                 }
                 3 if kind == IndexKind::Final => {
-                    // an earlier writer's final index, without pages
+                    // an earlier writer's final index, without pages, which a reader refuses
                     b = unpaged(&b);
                     reseal_index(&mut b);
                 }

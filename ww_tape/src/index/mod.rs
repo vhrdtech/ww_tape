@@ -59,10 +59,8 @@
 //! len-4 u32 CRC over bytes 0..len-4, as in every block
 //! ```
 //!
-//! An index without bit 1, a checkpoint or a final index written before pages, ends its fixed part at byte 60: its
-//! directory starts there, 24 bytes a track (id, first entry, count, CRC of its entries, 4 reserved bytes), and its
-//! entries follow it.
-//! A reader takes it as it is; [crate::TapeReader::track_pages] cuts such a list into pages as it reads it.
+//! A checkpoint has no bit 1: its fixed part ends at byte 60, it has no directory and its entries start there. A
+//! final index without bit 1, written before pages, is refused ([IndexError::BadHead]).
 //!
 //! Record blocks of data have no track id, item numbers or ticks (their records may be on many tracks and clocks);
 //! their entry says where they are and how many records they hold, under track id 0. A block of state records (a
@@ -114,14 +112,12 @@ const ENTRY_RANGE_AT: usize = 72;
 const ENTRY_UNIT_AT: usize = 88;
 /// Where an entry's unit hash ends and its reserved bytes start: zero as written, not read.
 const ENTRY_RESERVED_AT: usize = 120;
-/// Bytes of one track in a paged final index's directory.
+/// Bytes of one track in a final index's directory.
 pub const TRACK_LEN: usize = 32;
-/// Bytes of one track in the directory of a final index without pages, written before them.
-const UNPAGED_TRACK_LEN: usize = 24;
-/// Bytes of the fixed part of a paged final index's head (32..64).
+/// Bytes of the fixed part of a final index's head (32..64).
 pub const INDEX_FIXED_LEN: usize = 32;
-/// Bytes of the fixed part of a head without pages (32..60): a checkpoint's, or a final index's written before pages.
-const UNPAGED_FIXED_LEN: usize = 28;
+/// Bytes of the fixed part of a checkpoint's head (32..60).
+const CHECKPOINT_FIXED_LEN: usize = 28;
 /// Bytes of one page row of a final index ([PageRow]).
 pub const PAGE_LEN: usize = 64;
 /// Most entries in one page of a final index ([IndexPolicy::page_entries]): a reader refuses an index whose head says
@@ -132,7 +128,7 @@ pub const DEFAULT_PAGE_ENTRIES: exact_units::Count<exact_units::units::Entry, u3
     exact_units::Count::new(64);
 /// Bytes at the start of an index block that say how long its head is ([IndexBlock::head_len]): the header and the
 /// fixed part up to the entry length.
-pub const HEAD_LEN_PREFIX: usize = HEADER_LEN + UNPAGED_FIXED_LEN;
+pub const HEAD_LEN_PREFIX: usize = HEADER_LEN + CHECKPOINT_FIXED_LEN;
 /// Longest index block a writer makes (1 MiB) and a reader scanning back from the end of a file looks for.
 pub const INDEX_LEN_MAX: usize = 1 << 20;
 /// Most entries in a checkpoint index block.
@@ -179,10 +175,10 @@ const FLAG_FINAL: u16 = 1;
 const FLAG_PAGED: u16 = 2;
 /// Bytes of the header before the head CRC (0..28).
 const PRE_CRC_LEN: usize = 28;
-/// Where a paged final index's directory starts: after the header and the fixed part.
+/// Where a final index's directory starts: after the header and the fixed part.
 const DIR_AT: usize = HEADER_LEN + INDEX_FIXED_LEN;
-/// Where the directory of an index without pages starts, and a checkpoint's entries.
-const UNPAGED_DIR_AT: usize = HEADER_LEN + UNPAGED_FIXED_LEN;
+/// Where a checkpoint's entries start.
+const CHECKPOINT_ENTRIES_AT: usize = HEADER_LEN + CHECKPOINT_FIXED_LEN;
 /// Shortest block an entry may name: a header and a CRC.
 const BLOCK_LEN_MIN: usize = HEADER_LEN + CRC_LEN;
 
@@ -757,16 +753,6 @@ impl TrackList {
         }
     }
 
-    /// A track of the directory of a final index without pages: its bytes 20..24 reserved, not read; no page, no
-    /// rows.
-    fn decode_unpaged(b: &[u8; UNPAGED_TRACK_LEN]) -> Self {
-        let mut wide = [0u8; TRACK_LEN];
-        for (d, s) in wide.iter_mut().zip(b.iter().take(20)) {
-            *d = *s;
-        }
-        Self::decode(&wide)
-    }
-
     fn encode(&self) -> [u8; TRACK_LEN] {
         let mut out = [0u8; TRACK_LEN];
         let fields = self
@@ -917,12 +903,12 @@ impl PageRow {
     }
 }
 
-/// Where the directory of an index whose flags are `flags` starts, and the bytes of each of its tracks.
-fn dir_layout(flags: u16) -> (usize, usize) {
+/// Where the directory of an index whose flags are `flags` starts: a checkpoint has none, its entries start there.
+fn dir_at(flags: u16) -> usize {
     if flags & FLAG_PAGED != 0 {
-        (DIR_AT, TRACK_LEN)
+        DIR_AT
     } else {
-        (UNPAGED_DIR_AT, UNPAGED_TRACK_LEN)
+        CHECKPOINT_ENTRIES_AT
     }
 }
 
@@ -1031,7 +1017,7 @@ pub fn track_count(entries: &[IndexEntry]) -> usize {
 /// Bytes of a checkpoint index block with `entries`; saturating at `usize::MAX`, a length over [MAX_BLOCK_LEN] no
 /// writer takes.
 pub(crate) const fn checkpoint_len(entries: usize) -> usize {
-    (UNPAGED_DIR_AT + CRC_LEN).saturating_add(entries.saturating_mul(ENTRY_LEN))
+    (CHECKPOINT_ENTRIES_AT + CRC_LEN).saturating_add(entries.saturating_mul(ENTRY_LEN))
 }
 
 /// Bytes of a final index block with `entries`, `tracks` directory tracks and `pages` page rows; saturating at
@@ -1149,8 +1135,8 @@ pub fn write_index(
         IndexKind::Checkpoint => (
             0,
             checkpoint_len(entries.len()),
-            UNPAGED_DIR_AT,
-            UNPAGED_FIXED_LEN,
+            CHECKPOINT_ENTRIES_AT,
+            CHECKPOINT_FIXED_LEN,
         ),
         IndexKind::Final => {
             let pages = page_count(entries, page_entries);
@@ -1262,8 +1248,6 @@ pub struct IndexBlock<'b> {
     entries: usize,
     /// The directory, ascending track id, the lists back to back over the entries
     dir: &'b [[u8; TRACK_LEN]],
-    /// The directory of a final index without pages, in place of `dir`
-    unpaged_dir: &'b [[u8; UNPAGED_TRACK_LEN]],
     /// The page rows, each list's back to back in directory order; none when only the head was read
     pages: &'b [[u8; PAGE_LEN]],
     /// Where the page rows start: the directory's end
@@ -1340,10 +1324,13 @@ impl<'b> IndexBlock<'b> {
         let (Ok(at), Ok(tracks)) = (at.within(max), tracks.within(max)) else {
             return Err(IndexError::BadHeadCrc);
         };
-        let (dir_at, track_len) = dir_layout(flags);
+        // a final index is paged: one written before pages is refused
+        if flags & (FLAG_FINAL | FLAG_PAGED) == FLAG_FINAL {
+            return Err(IndexError::BadHead);
+        }
         tracks
-            .checked_mul(track_len)
-            .and_then(|d| d.checked_add(dir_at))
+            .checked_mul(TRACK_LEN)
+            .and_then(|d| d.checked_add(dir_at(flags)))
             .filter(|end| *end <= at)
             .ok_or(IndexError::BadHeadCrc)
     }
@@ -1404,13 +1391,7 @@ impl<'b> IndexBlock<'b> {
             return Err(bad);
         }
         let page_rows = rows_len.ok_or(bad)? / PAGE_LEN;
-        let (dir_at, _) = dir_layout(flags);
-        let dir_bytes = bytes.get(dir_at..dir_end).ok_or(bad)?;
-        let (dir, unpaged_dir) = if paged {
-            (dir_bytes.as_chunks().0, &[][..])
-        } else {
-            (&[][..], dir_bytes.as_chunks().0)
-        };
+        let dir = bytes.get(dir_at(flags)..dir_end).ok_or(bad)?.as_chunks().0;
         let pages = bytes
             .get(dir_end..entries_at)
             .map_or(&[][..], |rows| rows.as_chunks().0);
@@ -1421,7 +1402,6 @@ impl<'b> IndexBlock<'b> {
             entry_len,
             entries,
             dir,
-            unpaged_dir,
             pages,
             rows_at: dir_end,
             page_rows,
@@ -1531,21 +1511,11 @@ impl<'b> IndexBlock<'b> {
 
     /// The directory of a final index, ascending track id.
     pub fn tracks(&self) -> impl Iterator<Item = TrackList> + 'b {
-        self.dir
-            .iter()
-            .map(TrackList::decode)
-            .chain(self.unpaged_dir.iter().map(TrackList::decode_unpaged))
+        self.dir.iter().map(TrackList::decode)
     }
 
     /// The directory entry of `track_id`, by binary search.
     pub fn track(&self, track_id: TrackId) -> Option<TrackList> {
-        if self.dir.is_empty() {
-            let i = self
-                .unpaged_dir
-                .binary_search_by(|t| TrackList::decode_unpaged(t).track_id.cmp(&track_id))
-                .ok()?;
-            return self.unpaged_dir.get(i).map(TrackList::decode_unpaged);
-        }
         let i = self
             .dir
             .binary_search_by(|t| TrackList::decode(t).track_id.cmp(&track_id))

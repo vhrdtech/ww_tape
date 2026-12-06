@@ -231,7 +231,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   own CRC, outside the head's.
 - `TapeReader::track_pages` reads only the head and one track's rows; `TapeReader::page_entries` reads one page,
   checked by its row. Pages hold file order, so a lookup picks pages by their rows.
-- A final index written before pages still reads: its lists are paged as they are read. Verify checks every row.
+- A final index written before pages is refused: its piece reads by a scan, and verify doesn't hold. Verify checks every row.
 - Lives in: `ww_tape::index` (`PageRow`, `IndexPage`), `ww_tape::reader` (`pages.rs`).
 - Tested: `pages.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Pages of a track](docs/format.md#pages-of-a-track).
@@ -418,7 +418,8 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Every tape states the wire line of its definitions in its producer record (`Producer::wire`, `ww_tape::WIRE`).
 - A reader refuses a piece of a newer major line with `ReadError::WireLine` before it hands over a definition.
 - `Definitions::take_items` refuses such a producer before it decodes the definitions after it.
-- An older line reads, and so does a producer stating none: a tape of line 1, such as one of release 0.20.0.
+- An older line reads, and so does a producer stating none: a tape of line 1. One of release
+  0.20.0 reads by a scan: its final index, written before pages, is refused (FMT-18).
 - Lives in: `ww_tape::describe` (`Producer::check_line`), `ww_tape::reader` (`definitions_at`), `ww_tape::open`.
 - Tested: `tests.rs` (`a_tape_of_a_newer_wire_line_is_refused`); `wire_line.rs` (`a_tape_of_release_0_20_0_reads`).
 - Docs: [Definitions on track 0](docs/format.md#definitions-on-track-0).

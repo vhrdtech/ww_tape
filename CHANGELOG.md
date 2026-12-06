@@ -8,7 +8,8 @@ benchmarks, golden files and book pages.
 
 ### Breaking
 
-- A final index pages each track's entries; readers older than this one refuse it, earlier final indexes still read (FMT-18).
+- A final index pages each track's entries; readers older than this one refuse it (FMT-18).
+- Final indexes written before paged indexes no longer read or verify; a scan (`Medium::Raw`) still reads their pieces (FMT-18).
 
 ### Features
 

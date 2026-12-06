@@ -194,16 +194,31 @@ fn a_unit_needs_no_wire_version() {
 }
 
 /// A piece written by ww_tape 0.20.0 (`data/v0.20.0/flag-and-current.wwt`, on wire line 1): a `u8` flag and an `i16`
-/// current with summaries of 64 samples. A reader on line 2 reads and verifies it, takes every definition, and reads
+/// current with summaries of 64 samples. Its final index, written before pages, is refused and doesn't verify. A scan
+/// on line 2 reads it, takes every definition, and reads
 /// the current's summaries; its producer states no line.
 #[test]
 fn a_tape_of_release_0_20_0_reads() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/it/data/v0.20.0/flag-and-current.wwt");
     let bytes = std::fs::read(path).unwrap();
-    let r = TapeReader::open(&bytes[..]).unwrap();
+    let by_tail = TapeReader::open(&bytes[..]).unwrap();
+    assert_eq!(by_tail.pieces().len(), 1);
+    // its final index, written before pages, is refused
+    assert!(
+        !by_tail.verify(0).unwrap().holds,
+        "the piece doesn't verify"
+    );
+    assert!(matches!(
+        by_tail.entries(0),
+        Err(ww_tape::ReadError::Index(ww_tape::IndexError::BadHead))
+    ));
+    let scan = ww_tape::OpenOptions {
+        medium: ww_tape::Medium::Raw,
+        ..ww_tape::OpenOptions::default()
+    };
+    let r = TapeReader::open_with(&bytes[..], scan).unwrap();
     assert_eq!(r.pieces().len(), 1);
-    assert!(r.verify(0).unwrap().holds, "the piece verifies");
     let at = r.definitions_at(0, u64::MAX).unwrap();
     let producer = at.items.get(&Slot::Producer).expect("a producer");
     let Ok(Describe::Producer(p)) = Describe::from_ww_bytes(&producer.item) else {

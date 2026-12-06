@@ -1409,9 +1409,8 @@ have their own CRC in its directory entry, so a reader of one track reads its ro
 | 48 | u64 | smallest value | the smallest low of the entries' range relation, else 0 |
 | 56 | u64 | largest value | the largest high of that relation, else 0 |
 
-Without bit 1, an index block has no pages. Every checkpoint is such a block, and so is a final block written before
-pages. Its fixed part ends at byte 60, where its directory starts. A track there takes 24 bytes: id, first entry, count,
-the CRC of its entries and 4 reserved bytes. A reader cuts such a track's entries into pages as it reads them.
+A checkpoint has no bit 1 and no pages: its fixed part ends at byte 60, where its entries start. A final block without
+bit 1, written before pages, is refused: its piece reads by a scan (`Medium::Raw`), and verify doesn't hold.
 
 The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each

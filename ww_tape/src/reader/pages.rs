@@ -3,11 +3,9 @@
 
 use alloc::vec::Vec;
 
-use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
+use super::{ByteSource, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
-use crate::index::{
-    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, PageRow, TrackList,
-};
+use crate::index::{DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, PageRow};
 use crate::{MAX_BLOCK_LEN, TrackId};
 
 /// A page of one track's index entries in a piece: what its row says of them, and where they are.
@@ -33,8 +31,7 @@ enum Place {
 
 impl<S: ByteSource> TapeReader<S> {
     /// The pages of track `track_id` in piece `i`: those of each final index block, its oldest block first, or of
-    /// [DEFAULT_PAGE_ENTRIES] entries each for a piece whose entries a scan or its checkpoints gave, or whose final
-    /// index was written before pages (its list read whole once).
+    /// [DEFAULT_PAGE_ENTRIES] entries each for a piece whose entries a scan or its checkpoints gave.
     ///
     /// A closed piece reads only the heads of its final index blocks and the track's page rows in each. A range
     /// lookup keeps the pages whose rows hold it ([PageRow::holds_items], [PageRow::reaches_ticks]) and reads them
@@ -67,11 +64,7 @@ impl<S: ByteSource> TapeReader<S> {
                 return Err(ReadError::Index(IndexError::BadHead));
             }
             let mut pages = Vec::new();
-            if let Some(list) = ix.track(track_id)
-                && ix.entries_per_page() == 0
-            {
-                pages = self.unpaged(p, off, &ix, &list)?;
-            } else if let Some(list) = ix.track(track_id) {
+            if let Some(list) = ix.track(track_id) {
                 let (from, n) = ix.rows_range(&list);
                 if n > MAX_BLOCK_LEN {
                     return Err(ReadError::Index(IndexError::BadHead));
@@ -98,44 +91,6 @@ impl<S: ByteSource> TapeReader<S> {
             at = ix.prev().filter(|p| *p < off);
         }
         Ok(blocks.into_iter().rev().flatten().collect())
-    }
-
-    /// The pages of `list` of the final index `ix` at `off` of piece `p`, written before pages: its entries read,
-    /// checked by the list's CRC, and cut into pages of [DEFAULT_PAGE_ENTRIES], each row made of the bytes read.
-    fn unpaged(
-        &self,
-        p: &PieceInfo,
-        off: u64,
-        ix: &IndexBlock<'_>,
-        list: &TrackList,
-    ) -> R<Vec<IndexPage>, S> {
-        let (from, n) = ix.track_range(list);
-        if n > MAX_BLOCK_LEN {
-            return Err(ReadError::Index(IndexError::BadHead));
-        }
-        let at = off.saturating_add(wide(from));
-        let bytes = self.read(in_piece(p, at, n)?, n)?;
-        ix.track_entries(list, &bytes)
-            .map_err(ReadError::Index)?
-            .for_each(drop);
-        let entry_len = ix.entry_len();
-        let per = u32_len(DEFAULT_PAGE_ENTRIES.get()).max(1);
-        let page_len = per.saturating_mul(entry_len);
-        let mut first = at;
-        let mut pages = Vec::new();
-        for page in bytes.chunks(page_len.max(1)) {
-            pages.push(IndexPage {
-                track_id: list.track_id,
-                row: PageRow::of_entries(page, entry_len),
-                count: page.len().checked_div(entry_len).unwrap_or(0),
-                place: Place::Final {
-                    at: first,
-                    entry_len,
-                },
-            });
-            first = first.saturating_add(wide(page.len()));
-        }
-        Ok(pages)
     }
 
     /// The entries of `page` of piece `i` ([Self::track_pages]), in file order. A page of a final index is read

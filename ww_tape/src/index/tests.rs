@@ -722,7 +722,7 @@ fn tile_numbers_round_trip() {
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = UNPAGED_DIR_AT;
+    let at = CHECKPOINT_ENTRIES_AT;
     let first = &bytes[at..at + ENTRY_LEN];
     assert_eq!(first[ENTRY_FLAGS_AT] & ENTRY_TILE, 0);
     assert_eq!(first[ENTRY_RANGE_AT..ENTRY_UNIT_AT], [0; 16]);
@@ -759,7 +759,7 @@ fn grid_starts_round_trip() {
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = UNPAGED_DIR_AT;
+    let at = CHECKPOINT_ENTRIES_AT;
     for k in 0..3 {
         assert_eq!(
             bytes[at + k * ENTRY_LEN + ENTRY_FLAGS_AT] & ENTRY_BREAK,
@@ -778,7 +778,7 @@ fn entries_cut_to(entries: &[IndexEntry], len: usize) -> Vec<u8> {
         page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, entries);
-    let at = UNPAGED_DIR_AT;
+    let at = CHECKPOINT_ENTRIES_AT;
     let mut out = bytes[..at].to_vec();
     for e in bytes[at..bytes.len() - CRC_LEN].chunks(ENTRY_LEN) {
         out.extend_from_slice(&e[..len]);
@@ -1145,13 +1145,13 @@ fn pages_of_a_head_are_checked() {
     }
 }
 
-/// The final index of `bytes` as a writer before pages wrote it: no entries per page, a directory of 24-byte tracks,
-/// no page rows; its CRCs good.
+/// The final index of `bytes` as a writer before pages wrote it: no entries per page, a directory of 24-byte tracks
+/// from byte 60, no page rows; its CRCs good.
 fn unpaged(bytes: &[u8]) -> Vec<u8> {
     let ix = IndexBlock::read(&Block::read(bytes).unwrap()).unwrap();
     let tracks = ix.tracks().count();
-    let entries_at = UNPAGED_DIR_AT + tracks * UNPAGED_TRACK_LEN;
-    let mut out = bytes[..UNPAGED_DIR_AT].to_vec();
+    let entries_at = CHECKPOINT_ENTRIES_AT + tracks * 24;
+    let mut out = bytes[..CHECKPOINT_ENTRIES_AT].to_vec();
     for t in 0..tracks {
         let at = DIR_AT + t * TRACK_LEN;
         out.extend_from_slice(&bytes[at..at + 20]);
@@ -1168,27 +1168,21 @@ fn unpaged(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A final index written before pages reads as it did: its directory and each track's entries, from the whole
-/// block or its head; it has no pages.
+/// A final index written before pages is refused, from the whole block or its head: its block reads, its index
+/// doesn't.
 #[test]
-fn a_final_index_without_pages_reads() {
-    let (entries, bytes) = paged();
+fn a_final_index_without_pages_is_refused() {
+    let (_, bytes) = paged();
     let old = unpaged(&bytes);
     assert_eq!(old.len(), bytes.len() - 2 * 8 - 5 * PAGE_LEN - 4);
-    let ix = IndexBlock::read(&Block::read(&old).unwrap()).unwrap();
-    assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    assert_eq!(ix.entries_per_page(), 0);
-    let head_len = IndexBlock::head_len(&old[..HEAD_LEN_PREFIX]).unwrap();
-    assert_eq!(head_len, UNPAGED_DIR_AT + 2 * UNPAGED_TRACK_LEN);
-    let head = IndexBlock::read_head(&old[..head_len]).unwrap();
-    let list = head.track(TrackId::new(4)).unwrap();
-    assert_eq!((list.first, list.count, head.page_count(&list)), (1, 10, 0));
-    let (from, n) = head.track_range(&list);
-    let got: Vec<_> = head
-        .track_entries(&list, &old[from..from + n])
-        .unwrap()
-        .collect();
-    assert_eq!(got, entries[1..]);
-    assert_eq!(head.pages(&list).count(), 0);
-    assert!(head.page_range(&list, 0).is_none());
+    let block = Block::read(&old).unwrap();
+    assert_eq!(IndexBlock::read(&block).unwrap_err(), IndexError::BadHead);
+    assert_eq!(
+        IndexBlock::head_len(&old[..HEAD_LEN_PREFIX]).unwrap_err(),
+        IndexError::BadHead
+    );
+    assert_eq!(
+        IndexBlock::read_head(&old).unwrap_err(),
+        IndexError::BadHead
+    );
 }

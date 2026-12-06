@@ -304,16 +304,24 @@ fn a_full_piece_skips_the_copy_and_refuses_nothing() {
 }
 
 /// A piece written by the writer before TRACK-6 (`data/before-head-copies/`, the recipe `piece(1024,
-/// Layout::UNALIGNED, 100, true)` at main 3be9dcb, its track definitions in the TRACK-4 shape): it reads and verifies
-/// as before, its layout and producer put once; the same recipe now adds their copies.
+/// Layout::UNALIGNED, 100, true)` at main 3be9dcb, its track definitions in the TRACK-4 shape): its final index,
+/// written before pages, is refused and doesn't verify; a scan reads it, its layout and producer put once; the same
+/// recipe now adds their copies.
 #[test]
 fn a_piece_written_before_head_copies_reads() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/it/data/before-head-copies/head-copies.wwt");
     let bytes = std::fs::read(path).unwrap();
-    let r = TapeReader::open(&bytes[..]).unwrap();
+    let by_tail = TapeReader::open(&bytes[..]).unwrap();
+    assert_eq!(by_tail.pieces().len(), 1);
+    // its final index, written before pages, is refused
+    assert!(!by_tail.verify(0).unwrap().holds);
+    let scan = ww_tape::OpenOptions {
+        medium: Medium::Raw,
+        ..ww_tape::OpenOptions::default()
+    };
+    let r = TapeReader::open_with(&bytes[..], scan).unwrap();
     assert_eq!(r.pieces().len(), 1);
-    assert!(r.verify(0).unwrap().holds);
     let at = r.definitions_at(0, u64::MAX).unwrap();
     for slot in [
         Slot::Layout,
