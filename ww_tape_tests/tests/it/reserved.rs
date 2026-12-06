@@ -82,6 +82,71 @@ fn hash_of<S: ww_tape::reader::ByteSource>(r: &TapeReader<S>, t: u64) -> ww_tape
     .unwrap()
 }
 
+/// A summary block of a tree this build doesn't know (byte 44), its CRC good: a block like any. A scan of the piece
+/// reads past it, the index lists it with its tree byte and no track, [Summary::read] reports the tree, and a resume
+/// keeps it, its close verifying.
+#[test]
+fn a_summary_of_an_unknown_tree_reads_as_a_block() {
+    let mut w = crate::resume::begin_at(0, ww_tape::Integrity::Full);
+    let defs = base_defs();
+    for k in 0..4 {
+        let (h, b) = chunk(k % 2, k / 2);
+        w.write_chunk(defs, &h, &column(&b)).unwrap();
+    }
+    let id = w.next_id();
+    let mut bytes = w.sink().tape().to_vec().unwrap();
+    drop(w);
+    let mut unknown = raw_block(BlockKind::Summary.to_u8(), id, 80);
+    unknown[32..112].fill(0);
+    unknown[44] = 9;
+    reseal(&mut unknown);
+    let at = bytes.len() as u64;
+    bytes.extend(&unknown);
+    bytes.extend(records(id.next(), 99));
+    assert_eq!(
+        ww_tape_summary::Summary::read(&unknown).err(),
+        Some(ww_tape_summary::SummaryError::UnknownTree(9))
+    );
+    let b = ww_tape::Block::read(&unknown).unwrap();
+    assert!(b.summary_head().is_none());
+    assert!(ww_tape_summary::Summary::of_block(&b).is_none());
+    let listed = |r: &TapeReader<&[u8]>| {
+        let e = r.entries(0).unwrap();
+        let e = e.iter().find(|e| e.offset == at).copied().unwrap();
+        (e.kind, e.tree, e.number)
+    };
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    assert_eq!(
+        r.pieces()[0].end,
+        bytes.len() as u64,
+        "the whole piece reads"
+    );
+    assert_eq!(listed(&r), (BlockKind::Summary, 9, 0));
+    let mem = MemPieces::new();
+    let mut sink = mem.create(&0).unwrap();
+    ww_tape::sink::TapeSink::write_all(&mut sink, &bytes).unwrap();
+    ww_tape::sink::TapeSink::close(&mut sink).unwrap();
+    drop(sink);
+    let sink = mem.reopen(&0).unwrap().unwrap();
+    let (mut w, _) = TapeWriter::resume_on(sink, crate::resume::options(0)).unwrap();
+    assert!(
+        matches!(
+            w.write_block(defs, &unknown),
+            Err(ww_tape::WriteError::Input(
+                ww_tape::InputError::Unknown { .. }
+            ))
+        ),
+        "a writer takes no summary it can't check"
+    );
+    let (h, b) = chunk(0, 9);
+    w.write_chunk(defs, &h, &column(&b)).unwrap();
+    w.close().unwrap();
+    let closed = mem.get(&0).unwrap().unwrap().to_vec().unwrap();
+    let r = TapeReader::open(&closed[..]).unwrap();
+    assert!(r.verify(0).unwrap().holds);
+    assert_eq!(listed(&r), (BlockKind::Summary, 9, 0));
+}
+
 /// Blocks of the reserved kinds 11 and 12 (a relation's postings and dictionary) in a piece are blocks like any:
 /// they read, the index lists them, the blocks after them read, and they change no track's range hash.
 #[test]

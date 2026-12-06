@@ -533,7 +533,7 @@ describe a series' element when byte 47 is 13, and are 0 otherwise
 | 31 | u8 | parts | of that element, 1 or 2 |
 | 32 | u64 | track id | `TrackDef::id` |
 | 40 | u32 | track number | `TrackDef::number` |
-| 44 | u8 | tree | 1 events, 2 series, 3 bits (`Tree`) |
+| 44 | u8 | tree | 1 events, 2 series, 3 bits (`Tree`); another is a later tree, read as a block |
 | 45 | u8 | level | 0 and up |
 | 46 | u8 | node shift | a node holds 2^shift items |
 | 47 | u8 | element | of a series' summaries (the summary element, or `widened`): an `Element` code, or 13 for the element bytes 28..32 describe; 12 (`Bool`) for bits; 0 for events |
@@ -2298,6 +2298,10 @@ The reader lists that piece with its version (`PieceInfo::version`) and refuses 
 kind it doesn't know by its length, as it skips definitions of a variant it doesn't know. New kinds and new flags are
 added within a version the same way. Header bits 1 and 3 belong to the contract, and every other flag only marks
 ([Header flags](#header-flags)).
+
+A summary block of a tree the reader doesn't know (byte 44) reads by its CRC too. The index lists it with that byte and
+no track, and `Summary::read` says `UnknownTree`. A seal copies a block of a kind it doesn't know as it is, unless bit
+3 marks it unchecked.
 
 ### 10.4 Mapped reads {#mapped-reads}
 

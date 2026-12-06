@@ -55,7 +55,7 @@ pub enum InputError {
     /// [WriterOptions](super::WriterOptions).
     Producer { described: String, given: String },
     /// A caller's block the writer doesn't take: a kind it makes itself or doesn't know (the reserved kind 2), a
-    /// block of another format version, or a body of a codec it doesn't know.
+    /// block of another format version, a body of a codec it doesn't know, or a summary of a tree it doesn't know.
     Unknown { version: u8, kind: BlockKind },
     /// A block or chunk that would bring the tracks with data in the piece past `max`
     /// ([TRACKS_PER_PIECE_MAX](crate::TRACKS_PER_PIECE_MAX)), so its close would not fit a block. Nothing is

@@ -2428,7 +2428,9 @@ impl<S: TapeSink> TapeWriter<S> {
                 | BlockKind::Summary
                 | BlockKind::TileSummary
         );
-        if !ours || !b.body_known() {
+        // a summary of a tree this build doesn't know reads, with no head to check it by
+        let unknown_tree = b.kind.is_summary() && b.summary_head().is_none();
+        if !ours || !b.body_known() || unknown_tree {
             return Err(WriteError::Input(InputError::Unknown {
                 version: b.version,
                 kind: b.kind,

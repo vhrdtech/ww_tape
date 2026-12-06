@@ -540,7 +540,7 @@ fn a_bits_head_has_its_fields_and_no_scale() {
         refused(50, 0),
         SummaryError::Invalid("a series has no channels")
     );
-    assert_eq!(refused(44, 4), SummaryError::Invalid("unknown tree"));
+    assert_eq!(refused(44, 4), SummaryError::UnknownTree(4));
     for (shift, node) in [
         (4, 5),
         (7, 5),

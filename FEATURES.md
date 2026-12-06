@@ -268,9 +268,13 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   and verify keep it.
 - A seal copies such a block as it is when its CRC was checked. One marked `FLAG_PAYLOAD_UNCHECKED` is refused: its
   CRCs can't be filled.
-- Missing: a summary block of an unknown tree and an index block of an unknown kind still read as damage.
-- Lives in: `ww_tape::writer` (`seal.rs`).
-- Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`.
+- A summary block of a tree this build doesn't know reads by its CRC. The index lists it with its tree byte and no
+  track, `Block::summary_tree` names the tree and `Summary::read` says `SummaryError::UnknownTree`. A scan and a
+  resume go on past it; a writer refuses such a block from a caller.
+- Missing: an index block of an unknown kind still reads as damage.
+- Lives in: `ww_tape::writer` (`seal.rs`), `ww_tape::summary` (`SummaryHead::read`), `ww_tape::Block`.
+- Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`, `ww_tape_summary` `tests.rs`, `head_tests.rs`.
+- Docs: [Versions and unknown blocks](docs/format.md#versions-and-unknown-blocks).
 
 ## Tracks, clocks and definitions (`TRACK`)
 

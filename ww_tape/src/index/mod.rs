@@ -231,7 +231,7 @@ pub struct IndexEntry {
     pub kind: BlockKind,
     /// A summary block's level, a grid chunk's overview level ([ChunkHead::level]), else 0.
     pub level: u8,
-    /// A summary block's tree (1 events, 2 series, 3 bits), else 0.
+    /// A summary block's tree (1 events, 2 series, 3 bits, another a tree this build doesn't know), else 0.
     pub tree: u8,
     /// The track's identity hash ([TrackDef::id](crate::TrackDef::id)); [RECORDS_TRACK_ID] for record blocks of data,
     /// [STATE_TRACK_ID] for a state record.
@@ -447,6 +447,9 @@ impl IndexEntry {
                     e.first_tick = h.first_tick;
                     e.last_tick = h.last_tick;
                     e.latest_end = h.latest_end;
+                } else if let Some(tree) = block.summary_tree() {
+                    // a tree this build doesn't know: listed with its byte and no track, for a later reader
+                    e.tree = tree;
                 }
             }
             BlockKind::Records | BlockKind::CodedRecords | BlockKind::KeyedPuts => {

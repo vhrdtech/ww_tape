@@ -1357,9 +1357,7 @@ impl<'b> Block<'b> {
                     return Err(BlockError::BadCrc);
                 }
                 block.check_records()?;
-                if block.is_summary() {
-                    SummaryHead::read(block.bytes).map_err(BlockError::Summary)?;
-                }
+                block.check_summary()?;
                 Ok(block)
             }
         }
@@ -1396,9 +1394,7 @@ impl<'b> Block<'b> {
             Checked::Unchecked
         } else {
             block.check_records()?;
-            if block.is_summary() {
-                SummaryHead::read(block.bytes).map_err(BlockError::Summary)?;
-            }
+            block.check_summary()?;
             Checked::Unverified
         };
         Ok(block)
@@ -1571,12 +1567,34 @@ impl<'b> Block<'b> {
         self.body_known() && self.kind.is_summary()
     }
 
-    /// The head of a summary block whose body this reader knows: what an index lists, without the nodes.
+    /// Check a summary block's head and body length ([SummaryHead::read]). A tree this build doesn't know is a later
+    /// writer's: the block reads, by its CRC, with no head ([Self::summary_head] is None).
+    fn check_summary(&self) -> Result<(), BlockError> {
+        if !self.is_summary() {
+            return Ok(());
+        }
+        match SummaryHead::read(self.bytes) {
+            Ok(_) | Err(crate::summary::SummaryError::UnknownTree(_)) => Ok(()),
+            Err(e) => Err(BlockError::Summary(e)),
+        }
+    }
+
+    /// The head of a summary block whose body this reader knows: what an index lists, without the nodes. None for a
+    /// tree this build doesn't know ([Self::summary_tree] names it).
     pub fn summary_head(&self) -> Option<SummaryHead> {
         if !self.is_summary() {
             return None;
         }
         SummaryHead::read(self.bytes).ok().map(|(head, _, _)| head)
+    }
+
+    /// Byte 44 of a summary block whose body this reader knows: the tree, 1 events, 2 series, 3 bits, another a
+    /// later writer's; None for another block.
+    pub fn summary_tree(&self) -> Option<u8> {
+        if !self.is_summary() {
+            return None;
+        }
+        self.covered.get(44).copied()
     }
 
     fn has_records(&self) -> bool {

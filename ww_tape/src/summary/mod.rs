@@ -46,7 +46,7 @@
 //!  31  u8  its parts, 1 or 2
 //!  32 u64  track id (TrackDef::id)
 //!  40 u32  track number (TrackDef::number)
-//!  44  u8  tree: 1 events, 2 series, 3 bits (Tree)
+//!  44  u8  tree: 1 events, 2 series, 3 bits (Tree); another is a later tree (SummaryError::UnknownTree)
 //!  45  u8  level, 0 and up
 //!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series and bits: base_shift + 4 · level)
 //!  47  u8  element of a series' summaries: an Element code, or 13 for the element bytes 28..32 describe
@@ -390,6 +390,7 @@ impl SummaryHead {
     /// `block` is exactly the block's bytes. The header is checked here ([MAGIC], this
     /// [VERSION], kind [BlockKind::Summary] or [BlockKind::TileSummary], a length field equal to the bytes handed over: else
     /// [SummaryError::NotSummary]), the CRC is not: the caller checks it, as [Block::read](crate::Block::read) does.
+    /// A tree this build doesn't know is [SummaryError::UnknownTree], read before the rest of the head.
     pub fn read(block: &[u8]) -> Result<(Self, &[u8], usize), SummaryError> {
         let short = SummaryError::Invalid("shorter than the head");
         let header = block.first_chunk::<HEADER_LEN>().ok_or(short)?;
@@ -411,6 +412,11 @@ impl SummaryHead {
                 bytes: block.len(),
             }));
         }
+        // a later tree may lay out its head another way: only the tree byte is read before it is known
+        let tree = le_u8(block, 44)
+            .filter(|_| block.len() >= 44 + 1 + CRC_LEN)
+            .ok_or(short)?;
+        let tree = Tree::from_u8(tree).ok_or(SummaryError::UnknownTree(tree))?;
         let (head_scale_body, _crc) = block
             .split_last_chunk::<CRC_LEN>()
             .filter(|(b, _)| b.len() >= SCALE_AT)
@@ -419,8 +425,6 @@ impl SummaryHead {
         if le_u16(b, 54).ok_or(short)? != 0 {
             return Err(SummaryError::Invalid("reserved bytes not zero"));
         }
-        let tree = Tree::from_u8(le_u8(b, 44).ok_or(short)?)
-            .ok_or(SummaryError::Invalid("unknown tree"))?;
         let element = le_u8(b, 47).ok_or(short)?;
         let described = bytes::array::<4>(b, 28).ok_or(short)?;
         if element != Element::DESCRIBED_CODE && described != [0; 4] {
@@ -609,6 +613,9 @@ pub enum SummaryError {
     Bound(BoundError),
     /// The bytes are not a summary block of this format: their header says so.
     NotSummary(NotSummary),
+    /// Byte 44 names a tree this build doesn't know: a later writer's. The block is a block like any; only its nodes
+    /// don't read.
+    UnknownTree(u8),
 }
 
 /// What the header of bytes handed to [SummaryHead::read] holds instead of a summary block of this format.
@@ -650,6 +657,7 @@ impl core::fmt::Display for SummaryError {
             Self::ScaleBytes(e) => write!(f, "scale bytes: {e}"),
             Self::Bound(e) => write!(f, "{e}"),
             Self::NotSummary(e) => write!(f, "not a summary block: {e}"),
+            Self::UnknownTree(t) => write!(f, "a summary of tree {t}, unknown to this reader"),
         }
     }
 }

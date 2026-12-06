@@ -863,8 +863,7 @@ fn heads_read_back_and_bad_heads_are_refused() {
         x[n - 4..].copy_from_slice(&crc.to_le_bytes());
     };
     for (at, v) in [
-        (44usize, 9u8),
-        (46, 12),
+        (46usize, 12u8),
         (47, 1),
         (48, 0xff),
         (52, 1),
@@ -882,6 +881,13 @@ fn heads_read_back_and_bad_heads_are_refused() {
             "byte {at}"
         );
     }
+    // a tree this build doesn't know is a later writer's: the block reads, its summary doesn't
+    let mut x = b.clone();
+    x[44] = 9;
+    restamp(&mut x);
+    let read = Block::read(&x).expect("a block by its CRC");
+    assert_eq!((read.summary_tree(), read.summary_head()), (Some(9), None));
+    assert_eq!(Summary::read(&x).err(), Some(SummaryError::UnknownTree(9)));
 }
 
 /// An event tree whose items end at the top of the item numbers: the last node's end, `(n + 1) << shift`, is past
