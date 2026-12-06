@@ -1,6 +1,7 @@
 //! A million hostile blocks per decoder group (pieces of blocks for the positional reader) from a fixed-seed xorshift
-//! stream: no panic and no allocation over the cap, but the known failures. Each stream runs as [SHARDS] tests, each
-//! the cases of one slice of it, so no single test holds seconds of CPU on a loaded machine.
+//! stream: no panic and no allocation over the cap, but the known failures. Each stream runs as 10 tests ([ten]) or,
+//! where a case costs more, 40 ([forty]), each the cases of one slice of it, so no single test holds seconds of CPU on
+//! a loaded machine.
 
 use crate::Times;
 use crate::known::is_known;
@@ -28,8 +29,6 @@ const GRID_PIECES: usize = 100_000;
 const RUNS_PIECES: usize = 200;
 /// Bytes of each input: enough for every draw of a builder.
 const INPUT_LEN: usize = 96;
-/// Tests per stream: shard `k` runs the cases `k * cases / SHARDS .. (k + 1) * cases / SHARDS` of the one stream.
-const SHARDS: usize = 10;
 
 /// xorshift64, from a fixed seed.
 struct XorShift(u64);
@@ -52,10 +51,11 @@ impl XorShift {
     }
 }
 
-/// Run `target` on shard `shard` of [SHARDS] of the `cases` inputs of the stream seeded by `seed`: the inputs
-/// before it are drawn and skipped, so every shard sees the cases it would see in one run of the whole stream.
-fn stream(name: &str, target: fn(&[u8]), seed: u64, cases: usize, shard: usize) {
-    let slice = shard * cases / SHARDS..(shard + 1) * cases / SHARDS;
+/// Run `target` on shard `shard` of `shards` of the `cases` inputs of the stream seeded by `seed`: the cases
+/// `shard * cases / shards .. (shard + 1) * cases / shards`. The inputs before them are drawn and skipped, so every
+/// shard sees the cases it would see in one run of the whole stream.
+fn stream(name: &str, target: fn(&[u8]), seed: u64, cases: usize, (shard, shards): (usize, usize)) {
+    let slice = shard * cases / shards..(shard + 1) * cases / shards;
     let mut rng = XorShift(seed);
     let mut input = [0u8; INPUT_LEN];
     let mut times = Times::default();
@@ -99,23 +99,23 @@ fn stream(name: &str, target: fn(&[u8]), seed: u64, cases: usize, shard: usize) 
 }
 
 macro_rules! streams {
-    ($($test:ident: $name:literal => $target:path, $seed:literal, $cases:expr;)*) => {$(
+    ($($test:ident: $name:literal => $target:path, $seed:literal, $cases:expr, $shards:ident;)*) => {$(
         mod $test {
             use super::*;
 
             fn shard(k: usize) {
-                stream($name, $target, $seed, $cases, k);
+                stream($name, $target, $seed, $cases, (k, SHARDS));
             }
 
-            shards!(shard_0 0, shard_1 1, shard_2 2, shard_3 3, shard_4 4, shard_5 5, shard_6 6, shard_7 7, shard_8 8, shard_9 9);
+            $shards!();
         }
     )*};
 }
 
-/// One test per shard, `shard_<k>`; as many as [SHARDS].
+/// One test per shard, `shard_<k>`, and their count, `SHARDS`.
 macro_rules! shards {
     ($($test:ident $k:literal),*) => {
-        const _: () = assert!([$($k),*].len() == SHARDS, "a test per shard");
+        const SHARDS: usize = [$($k),*].len();
         $(
             #[test]
             fn $test() {
@@ -125,20 +125,34 @@ macro_rules! shards {
     };
 }
 
+/// 10 shards of a stream.
+macro_rules! ten {
+    () => {
+        shards!(shard_0 0, shard_1 1, shard_2 2, shard_3 3, shard_4 4, shard_5 5, shard_6 6, shard_7 7, shard_8 8, shard_9 9);
+    };
+}
+
+/// 40 shards of a stream whose cases cost more: 10 would hold seconds of CPU each.
+macro_rules! forty {
+    () => {
+        shards!(shard_0 0, shard_1 1, shard_2 2, shard_3 3, shard_4 4, shard_5 5, shard_6 6, shard_7 7, shard_8 8, shard_9 9, shard_10 10, shard_11 11, shard_12 12, shard_13 13, shard_14 14, shard_15 15, shard_16 16, shard_17 17, shard_18 18, shard_19 19, shard_20 20, shard_21 21, shard_22 22, shard_23 23, shard_24 24, shard_25 25, shard_26 26, shard_27 27, shard_28 28, shard_29 29, shard_30 30, shard_31 31, shard_32 32, shard_33 33, shard_34 34, shard_35 35, shard_36 36, shard_37 37, shard_38 38, shard_39 39);
+    };
+}
+
 streams! {
-    records_hostile_stream: "tape-records-hostile" => targets::records_hostile, 0x9e37_79b9_7f4a_7c15, CASES;
-    chunk_hostile_stream: "tape-chunk-hostile" => targets::chunk_hostile, 0xbf58_476d_1ce4_e5b9, CASES;
-    times_hostile_stream: "tape-times-hostile" => targets::times_hostile, 0x94d0_49bb_1331_11eb, CASES;
-    payloads_hostile_stream: "tape-payloads-hostile" => targets::payloads_hostile, 0x2545_f491_4f6c_dd1d, CASES;
-    samples_hostile_stream: "tape-samples-hostile" => targets::samples_hostile, 0x6a09_e667_f3bc_c908, CASES;
-    series_hostile_stream: "tape-series-hostile" => targets::series_hostile, 0xbb67_ae85_84ca_a73b, CASES;
-    summary_hostile_stream: "tape-summary-hostile" => targets::summary_hostile, 0x3c6e_f372_fe94_f82b, CASES;
-    index_hostile_stream: "tape-index-hostile" => targets::index_hostile, 0xa54f_f53a_5f1d_36f1, CASES;
-    reader_hostile_stream: "tape-reader-hostile" => targets::reader_hostile, 0x510e_527f_ade6_82d1, PIECES;
-    state_hostile_stream: "tape-state-hostile" => targets::state_hostile, 0x9b05_688c_2b3e_6c1f, STATE_PIECES;
-    flags_hostile_stream: "tape-flags-hostile" => targets::flags_hostile, 0x1f83_d9ab_fb41_bd6b, CASES;
-    grid_hostile_stream: "tape-grid-hostile" => targets::grid_hostile, 0x5be0_cd19_137e_2179, GRID_PIECES;
-    keyed_hostile_stream: "tape-keyed-hostile" => targets::keyed_hostile, 0xcbbb_9d5d_c105_9ed8, KEYED_PIECES;
-    runs_hostile_stream: "tape-runs-hostile" => targets::runs_hostile, 0x2f1e_8a3b_c4d5_6e7f, RUNS_PIECES;
-    bytes_hostile_stream: "tape-bytes-hostile" => targets::bytes_hostile, 0x7137_449e_d5a7_9f3c, BYTES_PIECES;
+    records_hostile_stream: "tape-records-hostile" => targets::records_hostile, 0x9e37_79b9_7f4a_7c15, CASES, ten;
+    chunk_hostile_stream: "tape-chunk-hostile" => targets::chunk_hostile, 0xbf58_476d_1ce4_e5b9, CASES, ten;
+    times_hostile_stream: "tape-times-hostile" => targets::times_hostile, 0x94d0_49bb_1331_11eb, CASES, ten;
+    payloads_hostile_stream: "tape-payloads-hostile" => targets::payloads_hostile, 0x2545_f491_4f6c_dd1d, CASES, ten;
+    samples_hostile_stream: "tape-samples-hostile" => targets::samples_hostile, 0x6a09_e667_f3bc_c908, CASES, ten;
+    series_hostile_stream: "tape-series-hostile" => targets::series_hostile, 0xbb67_ae85_84ca_a73b, CASES, forty;
+    summary_hostile_stream: "tape-summary-hostile" => targets::summary_hostile, 0x3c6e_f372_fe94_f82b, CASES, ten;
+    index_hostile_stream: "tape-index-hostile" => targets::index_hostile, 0xa54f_f53a_5f1d_36f1, CASES, ten;
+    reader_hostile_stream: "tape-reader-hostile" => targets::reader_hostile, 0x510e_527f_ade6_82d1, PIECES, ten;
+    state_hostile_stream: "tape-state-hostile" => targets::state_hostile, 0x9b05_688c_2b3e_6c1f, STATE_PIECES, ten;
+    flags_hostile_stream: "tape-flags-hostile" => targets::flags_hostile, 0x1f83_d9ab_fb41_bd6b, CASES, forty;
+    grid_hostile_stream: "tape-grid-hostile" => targets::grid_hostile, 0x5be0_cd19_137e_2179, GRID_PIECES, ten;
+    keyed_hostile_stream: "tape-keyed-hostile" => targets::keyed_hostile, 0xcbbb_9d5d_c105_9ed8, KEYED_PIECES, ten;
+    runs_hostile_stream: "tape-runs-hostile" => targets::runs_hostile, 0x2f1e_8a3b_c4d5_6e7f, RUNS_PIECES, ten;
+    bytes_hostile_stream: "tape-bytes-hostile" => targets::bytes_hostile, 0x7137_449e_d5a7_9f3c, BYTES_PIECES, ten;
 }
