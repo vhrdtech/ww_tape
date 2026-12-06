@@ -3136,6 +3136,8 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `STATE_KEY_LEN_MAX` | 1024 | a keyed state record's key bytes |
 | `STATE_READ_MAX` | 1 GiB | the bytes of blocks one state lookup reads |
 | `LAYOUT_READ_MAX` | 256 MiB | the bytes of definitions blocks a reader reads to find a piece's layout |
+| `INDEX_STARTS_MAX` | 16 | the piece starts of index blocks found by their magic, not of this tape, a reader checks |
+| `AROUND_CHECKS_MAX` | 4 | the blocks a reader reads whole looking for one that runs across a piece start |
 
 Walks over many blocks and the writer have caps of their own. A walk stops at its cap, and a writer refuses input that
 would pass one:

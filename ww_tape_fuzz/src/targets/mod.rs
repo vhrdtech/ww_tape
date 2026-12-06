@@ -35,6 +35,7 @@ pub use keyed::{keyed, keyed_hostile};
 pub use payloads::payloads;
 pub use reader::reader;
 pub(crate) use reclose::build as reclosed;
+pub(crate) use reclose::carrying;
 pub use reclose::reclose;
 pub(crate) use reclose::summarized;
 pub use resume::resume;

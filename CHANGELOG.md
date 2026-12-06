@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- Recovery skips an index block inside an item, such as a carried tape's, and keeps the piece whole (READ-10).
+
 ## [0.22.0] - 2026-12-06
 
 ### Breaking

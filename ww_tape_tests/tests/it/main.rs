@@ -33,6 +33,7 @@ mod definitions;
 mod definitions_twice;
 mod doc_links;
 mod durable;
+mod embedded;
 mod files;
 mod follow;
 mod grid_starts;

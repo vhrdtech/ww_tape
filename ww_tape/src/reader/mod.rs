@@ -288,6 +288,13 @@ impl PayloadCheck {
     }
 }
 
+/// Most piece starts that index blocks found by their magic name, and that turn out not to be this tape's, a reader
+/// checks before it scans the stretch instead ([TapeReader::open]).
+pub const INDEX_STARTS_MAX: usize = 16;
+
+/// Most blocks a reader reads whole looking for a block around a place: one that starts before it and runs past it.
+pub const AROUND_CHECKS_MAX: u32 = 4;
+
 /// Default of [OpenOptions::scan_back_max]: 256 MiB, room for a few checkpoint intervals of the largest chunks.
 pub const DEFAULT_SCAN_BACK_MAX: Bytes<u64> = Bytes::new(256 << 20);
 
@@ -769,15 +776,22 @@ impl<S: ByteSource> TapeReader<S> {
         }
         let mut hi = len;
         let mut rev: Vec<PieceInfo> = Vec::new();
+        // closed pieces a recovery found by their tails on the way to a start of this tape's, oldest first
+        let mut known: Vec<PieceInfo> = Vec::new();
         while hi > front {
-            if let Some(p) = r.by_tail(hi)?
+            let tailed = match known.last() {
+                Some(p) if p.end == hi => known.pop(),
+                _ => r.by_tail(hi)?,
+            };
+            if let Some(p) = tailed
                 && p.start < hi
             {
                 hi = p.start;
                 rev.push(p);
                 continue;
             }
-            let mut found = r.recover(hi, options)?;
+            let (closed, mut found) = r.recover(hi, options)?;
+            known = closed;
             // the recovery reached back into closed pieces (an unclosed piece without a checkpoint of its own
             // found the one before by its final index): those are found by their tails, the rest is unclosed
             if let Some(k) = found.iter().rposition(|p| p.tail.is_some())
@@ -992,25 +1006,115 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(())
     }
 
-    /// The pieces of the unclosed stretch ending at `hi`: from the newest index block in reach, else scanned from
-    /// the start.
-    fn recover(&self, hi: u64, options: OpenOptions) -> R<Vec<PieceInfo>, S> {
+    /// The pieces of the unclosed stretch ending at `hi`: from the newest index block in reach that is a block of this
+    /// tape ([Self::own_start]), else scanned from the start. Also the closed pieces found by their tails before
+    /// them, oldest first, on the way to a start of this tape's.
+    ///
+    /// An index block found by its magic may be bytes of an item (a tape carried whole in a block of this one): its
+    /// piece start must be one of this tape's. At most [INDEX_STARTS_MAX] starts that aren't are checked.
+    fn recover(&self, hi: u64, options: OpenOptions) -> R<(Vec<PieceInfo>, Vec<PieceInfo>), S> {
         let lo = hi
             .saturating_sub(options.scan_back_max.get())
             .max(self.front);
         let mut below = hi;
+        let mut foreign: Vec<u64> = Vec::new();
         while let Some((at, ob, end)) = self.newest_index(hi, lo, below)? {
+            below = at;
             let block = ob.block();
             let Ok(ix) = IndexBlock::read(&block) else {
-                below = at;
                 continue;
             };
-            return match at.checked_sub(ix.self_offset()) {
-                Some(start) if start >= self.front => self.by_checkpoint(hi, start, at, end, &ix),
-                _ => self.scan_all(hi),
+            // a piece that started before the front is scanned from it
+            let Some(start) = at
+                .checked_sub(ix.self_offset())
+                .filter(|s| *s >= self.front)
+            else {
+                break;
             };
+            if foreign.contains(&start) {
+                continue;
+            }
+            if let Some(closed) = self.own_start(start)? {
+                return Ok((closed, self.by_checkpoint(hi, start, at, end, &ix)?));
+            }
+            if foreign.len() >= INDEX_STARTS_MAX {
+                break;
+            }
+            foreign.push(start);
         }
-        self.scan_all(hi)
+        Ok((Vec::new(), self.scan_all(hi)?))
+    }
+
+    /// Whether `start`, the start of a piece as an index block's offset says, is a start of this tape's: the front, the
+    /// end of a closed piece found by its tail whose start is one in turn, or a place no good block runs across (a
+    /// piece appended after junk, a torn piece or damage). Gives the closed pieces found on the way, oldest first.
+    ///
+    /// A start inside a good block is not one: the bytes of an item there (a tape carried whole) hold a piece head,
+    /// index blocks and tails of their own. A start inside a block that isn't good is: its bytes may be a torn write
+    /// and a piece after it, which nothing tells from an item.
+    fn own_start(&self, start: u64) -> R<Option<Vec<PieceInfo>>, S> {
+        let mut closed = Vec::new();
+        let mut s = start;
+        while s > self.front {
+            match self.by_tail(s)? {
+                Some(p) if p.start < s => {
+                    s = p.start;
+                    closed.push(p);
+                }
+                _ => break,
+            }
+        }
+        if s > self.front && self.around(s)? {
+            return Ok(None);
+        }
+        closed.reverse();
+        Ok(Some(closed))
+    }
+
+    /// Whether a good block that starts before `x` runs past it: `x` lies inside it. Looked for backwards [WINDOW]
+    /// bytes at a time, as far as a block reaches ([MAX_BLOCK_LEN]). At most [AROUND_CHECKS_MAX] blocks whose header
+    /// says they run past `x` are read whole; past that `x` counts as inside one, so the stretch is scanned instead.
+    fn around(&self, x: u64) -> R<bool, S> {
+        // a header starting just before a window's end reaches into the next window's bytes
+        const HEADER_REST: usize = HEADER_LEN - 1;
+        let lo = x
+            .saturating_sub(wide(MAX_BLOCK_LEN))
+            .saturating_add(1)
+            .max(self.front);
+        let mut checks = 0;
+        let mut end = x;
+        while end > lo {
+            let from = end.saturating_sub(wide(WINDOW)).max(lo);
+            let to = end.saturating_add(wide(HEADER_REST)).min(self.len);
+            let win = self.read(
+                from,
+                read_len(to.saturating_sub(from), WINDOW + HEADER_REST),
+            )?;
+            let starts = read_len(end.saturating_sub(from), WINDOW);
+            for i in (0..starts).rev() {
+                let Some(header) = win.get(i..).filter(|w| w.starts_with(&MAGIC)) else {
+                    continue;
+                };
+                let Ok(len) = block_len(header) else {
+                    continue;
+                };
+                let Some(at) = from.checked_add(wide(i)) else {
+                    continue;
+                };
+                if at.saturating_add(wide(len)) <= x {
+                    continue;
+                }
+                if checks == AROUND_CHECKS_MAX {
+                    return Ok(true);
+                }
+                checks = checks.saturating_add(1);
+                if self.good_block(at, self.len)?.is_ok() {
+                    return Ok(true);
+                }
+            }
+            end = from;
+        }
+        Ok(false)
     }
 
     /// Every piece from [Self::front] to `hi`, found by a scan.

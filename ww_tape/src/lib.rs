@@ -153,6 +153,8 @@
 //! | [STATE_KEY_LEN_MAX] | 1024 | a keyed state record's key bytes |
 //! | [STATE_READ_MAX](reader::STATE_READ_MAX) | 1 GiB | the bytes of blocks one state lookup reads |
 //! | [LAYOUT_READ_MAX](reader::LAYOUT_READ_MAX) | 256 MiB | the bytes of definitions blocks a reader reads to find a piece's layout |
+//! | [INDEX_STARTS_MAX](reader::INDEX_STARTS_MAX) | 16 | the piece starts of index blocks found by their magic, not of this tape, a reader checks |
+//! | [AROUND_CHECKS_MAX](reader::AROUND_CHECKS_MAX) | 4 | the blocks a reader reads whole looking for one that runs across a piece start |
 //! | [VERIFY_LISTS_MAX](reader::VERIFY_LISTS_MAX) | 466432 | the track lists of a final index one verify takes, one entry held each |
 //! | [VERIFY_STRETCHES_MAX](reader::VERIFY_STRETCHES_MAX) | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 //! | [DEFERRED_BYTES_MAX](writer::DEFERRED_BYTES_MAX) | 1 MiB | the deferred blocks a writer keeps |

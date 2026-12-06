@@ -78,6 +78,12 @@ Everything before that offset reads as it would in a closed file. That covers th
 [[CAN]] frames and the [[summaries]] written so far. The piece has no [[content hash]] to check, because the [[close
 record]] that would hold it was never written. Its missing tail is how a reader tells that the file was not closed.
 
+The search in step 1 matches the bytes that start an index block. Those bytes can also lie inside an [[item]]: a
+[[record]] that carries a whole closed [[tape]] holds that tape's final index. So the reader takes an index block as a
+checkpoint only when the piece start it points to is a start of this tape. Such a start is the start of the bytes, the
+end of a closed piece, or a place no good block runs across. An index block inside a carried tape points into the
+carrying block, and the reader looks further back for the piece's own checkpoint.
+
 ## Resuming the file
 
 When the recorder starts again, it calls [`writer::resume`] with the path and the options it wrote the file with. The

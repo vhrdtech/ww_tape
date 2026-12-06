@@ -777,6 +777,19 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - Tested: `chunk::tests::a_prefix_reads_the_time_columns_alone`, `a_torn_or_corrupt_prefix_is_refused`; fuzz target
   `tape-chunk` reads a prefix of every input.
 
+### ✅ READ-10 carried-tapes-recover
+
+- An unclosed piece whose items carry whole tapes recovers from its own newest checkpoint.
+- An index block found by its magic counts only when the piece start it names is a start of this tape.
+- Such a start is the front, the end of a closed piece found by its tail, or a place no good block runs across.
+- A carried tape's final index, close and tail are an item's bytes.
+- No piece appears inside the carrying block, and the piece keeps its head and definitions.
+- A carrying block cut off by a crash isn't good, so the piece is kept up to it.
+- A resume then refuses where the bytes it would cut off hold block starts.
+- Lives in: `ww_tape::reader` (`TapeReader::open`, `INDEX_STARTS_MAX`, `AROUND_CHECKS_MAX`).
+- Tested: `embedded.rs`; seeds `fix-2ca1992a3309-carried-tape*` of `tape-reader` and `tape-index`.
+- Docs: [How a reader finds the end](docs/crashes.md#how-a-reader-finds-the-end).
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

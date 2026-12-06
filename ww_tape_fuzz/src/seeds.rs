@@ -902,6 +902,22 @@ fn torn_carry_seeds() -> Vec<Seed> {
     out
 }
 
+/// fix of 2ca1992a3309: an unclosed piece whose block carries a whole closed tape, the carried final index the newest
+/// index block in the bytes; whole, and cut inside the carried tape.
+fn carried_tape_seeds() -> Vec<Seed> {
+    let (whole, start, len) = crate::targets::carrying();
+    let mut out = vec![];
+    for target in ["tape-reader", "tape-index"] {
+        out.push(seed(target, "fix-2ca1992a3309-carried-tape", whole.clone()));
+        out.push(seed(
+            target,
+            "fix-2ca1992a3309-carried-tape-torn",
+            whole[..start + len / 2].to_vec(),
+        ));
+    }
+    out
+}
+
 fn chain_seeds() -> Vec<Seed> {
     let (whole, last) = crate::targets::chain_template(
         crate::targets::ChainTemplateMode {
@@ -1043,6 +1059,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(seal_seeds());
     out.extend(chain_seeds());
     out.extend(torn_carry_seeds());
+    out.extend(carried_tape_seeds());
     out.extend(golden_blocks("tape-chunk", "v1-chunks", GOLDEN_CHUNKS));
     out.extend(golden_blocks("tape-index", "v1-index", GOLDEN_INDEX));
     out.push(seed(

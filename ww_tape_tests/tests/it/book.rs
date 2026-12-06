@@ -688,6 +688,11 @@ fn page_caps() -> Vec<(&'static str, u64)> {
         ("STATE_KEY_LEN_MAX", ww_tape::STATE_KEY_LEN_MAX as u64),
         ("STATE_READ_MAX", ww_tape::reader::STATE_READ_MAX.get()),
         ("LAYOUT_READ_MAX", ww_tape::reader::LAYOUT_READ_MAX.get()),
+        ("INDEX_STARTS_MAX", ww_tape::reader::INDEX_STARTS_MAX as u64),
+        (
+            "AROUND_CHECKS_MAX",
+            ww_tape::reader::AROUND_CHECKS_MAX as u64,
+        ),
     ]
 }
 

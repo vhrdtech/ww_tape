@@ -91,26 +91,7 @@ fn reopen(
 /// The piece the input says, closed after each append: its bytes and its closes, oldest first.
 pub(crate) fn build(aligned: bool, appends: &[u8]) -> (Vec<u8>, Vec<Made>) {
     let first = defs(None);
-    let o = options(aligned);
-    let mut w = TapeWriter::create_on(MemSink::new(), o.sync);
-    w.set_layout(o.layout).expect("a new piece takes a layout");
-    w.set_producer(&o.producer);
-    w.set_index_policy(o.index)
-        .expect("a policy with room for a piece head");
-    w.set_near_policy(o.near);
-    let owner = OwnerId([2; 32]);
-    let head = PieceHead {
-        ident: PieceIdent {
-            id: PieceId::first(&owner),
-            owner,
-            seq: 0,
-        },
-        prev: None,
-        prev_session: SessionTag::NONE,
-        integrity: ww_tape::Integrity::Full,
-        unlisted_keys_unknown: false,
-    };
-    w.begin_piece(&head, &[]).expect("a head writes");
+    let mut w = begin(aligned, 2);
     append(&mut w, &first, 0, 3);
     let (mut bytes, first) = close(w);
     let mut made = vec![first];
@@ -126,6 +107,67 @@ pub(crate) fn build(aligned: bool, appends: &[u8]) -> (Vec<u8>, Vec<Made>) {
         made.push(m);
     }
     (bytes, made)
+}
+
+/// A new piece of owner `[owner; 32]`, written with `options(aligned)`, its head written.
+fn begin(aligned: bool, owner: u8) -> TapeWriter<MemSink> {
+    let o = options(aligned);
+    let mut w = TapeWriter::create_on(MemSink::new(), o.sync);
+    w.set_layout(o.layout).expect("a new piece takes a layout");
+    w.set_producer(&o.producer);
+    w.set_index_policy(o.index)
+        .expect("a policy with room for a piece head");
+    w.set_near_policy(o.near);
+    let owner = OwnerId([owner; 32]);
+    let head = PieceHead {
+        ident: PieceIdent {
+            id: PieceId::first(&owner),
+            owner,
+            seq: 0,
+        },
+        prev: None,
+        prev_session: SessionTag::NONE,
+        integrity: ww_tape::Integrity::Full,
+        unlisted_keys_unknown: false,
+    };
+    w.begin_piece(&head, &[]).expect("a head writes");
+    w
+}
+
+/// An unclosed piece with checkpoints whose records block carries a whole closed tape verbatim in its item, then a
+/// records block, and no checkpoint after the carried one: the carried tape's final index is the newest index block
+/// in the bytes. The bytes, and where the carried tape starts in them and its length.
+pub(crate) fn carrying() -> (Vec<u8>, usize, usize) {
+    let defs = defs(None);
+    let mut w = begin(false, 9);
+    append(&mut w, &defs, 0, 30);
+    let (inner, _) = close(w);
+    let mut w = begin(false, 2);
+    append(&mut w, &defs, 0, 40);
+    w.set_index_policy(ww_tape::index::IndexPolicy {
+        bytes: exact_units::Bytes::new(1 << 20),
+        ..options(false).index
+    })
+    .expect("a policy with room for a piece head");
+    let (_, clock, track) = defs;
+    let mut buf = vec![0u8; inner.len() + 256];
+    let mut b =
+        ww_tape::BlockWriter::new(&mut buf, ww_tape::BlockKind::Records, w.next_id(), &[clock])
+            .expect("a block fits");
+    b.push(track, ww_tape::ClockTime::new(clock, 40), &[&inner])
+        .expect("a record fits");
+    let len = b.finish();
+    let at = w.sink().size().expect("the length");
+    w.write_block(&defs.0, &buf[..len])
+        .expect("a records block writes");
+    append(&mut w, &defs, 41, 1);
+    let bytes = w.sink().tape().to_vec().expect("the bytes");
+    let start = bytes
+        .windows(inner.len())
+        .position(|b| b == &inner[..])
+        .expect("the carried tape");
+    assert!(start as u64 > at, "inside the carrying block");
+    (bytes, start, inner.len())
 }
 
 /// Where the record that `bytes` cut at `cut` stops inside of starts: the end of the last whole block before `len`.
