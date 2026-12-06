@@ -1126,7 +1126,8 @@ impl<S: TapeSink> TapeWriter<S> {
     }
 
     /// Take the state of a closed piece at its close in force, before the close record: the piece head's tracks,
-    /// the close's rows, the session and seq of the close record's id, the chunk count and the newest relation values.
+    /// the close's rows, the session and seq of the close record's id, the chunk count, the newest relation values
+    /// and the newest series chunks.
     /// The record of what lies near starts empty: what the writer puts after the close it puts again.
     fn take_base(&mut self, b: &Base) {
         let (head, tracks) = &b.head;
@@ -1149,6 +1150,7 @@ impl<S: TapeSink> TapeWriter<S> {
             .iter()
             .fold(0u64, |n, r| n.saturating_add(u64::from(r.chunks)));
         self.relations.take_newest(&b.newest);
+        self.grids = b.grids.clone();
     }
 
     fn replay_good(&mut self, at: u64, block: &[u8]) -> Result<(), WriteError<S::Error>> {
@@ -1332,6 +1334,8 @@ pub(crate) struct Base {
     /// Whether the index lists a counted block before the close (taken as so when the index doesn't read).
     counted: bool,
     newest: super::relations::Newest,
+    /// The newest series chunks up to the close, for the grid start marks of the chunks after it
+    grids: super::grids::Grids,
 }
 
 /// What [read_layout] finds: the piece's blocks, where a scan was cut, and its state at its close in force.
@@ -1408,6 +1412,8 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
                 listed.as_deref(),
                 &rows,
             )?;
+            let grids =
+                crate::piece::writer::grids_of_piece(&SinkSource(sink), 0, listed.as_deref())?;
             Some(Base {
                 close_at,
                 tail_at: closed_end.saturating_sub(wide(TAIL_LEN)),
@@ -1419,6 +1425,7 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
                 head,
                 id,
                 newest,
+                grids,
             })
         }
         None => None,

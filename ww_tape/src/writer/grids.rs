@@ -3,8 +3,8 @@
 //!
 //! The rule runs within a piece, as verify checks it. The newest chunks of the pieces before only decide the mark of
 //! a track and tile's first chunk in the piece, which no reader goes on from: a cut marks nothing by itself. A resume
-//! takes the newest chunks from the chunks it keeps; a track whose kept chunk doesn't read has none, and its next
-//! chunk is marked. Only chunks of level 0 count: an overview chunk has no mark.
+//! takes the newest chunks from the chunks it keeps, those before a close it goes on after from the index and the head
+//! of each track and tile's newest; a track whose kept chunk doesn't read has none, and its next chunk is marked. Only chunks of level 0 count: an overview chunk has no mark.
 
 use alloc::collections::BTreeMap;
 
@@ -68,6 +68,12 @@ impl Grids {
 
     /// Take the chunk of `head`, deferred: it is placed before any later block of its track.
     pub(crate) fn deferred(&mut self, head: &ChunkHead) {
+        _ = self.take(head);
+    }
+
+    /// Take the chunk of `head`, the newest of its track and tile in the piece up to its close in force, which a
+    /// resume goes on from after that close.
+    pub(crate) fn kept(&mut self, head: &ChunkHead) {
         _ = self.take(head);
     }
 

@@ -14,8 +14,11 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `TapeReader::track_pages` and `page_entries`: a track's index entries a page at a time, each page checked alone (FMT-18).
-
 - `GridFollow` and `EntrySpan`: the rule `series_timeline` follows a grid through index entries by, for other readers (FMT-16).
+
+### Fixes
+
+- A series chunk appended after a close goes on from the newest chunk before the close, so it carries the grid start mark only where due and the piece verifies (FMT-16).
 
 ## [0.21.0] - 2026-12-05
 

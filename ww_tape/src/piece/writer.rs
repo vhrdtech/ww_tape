@@ -1582,6 +1582,43 @@ pub(crate) fn newest_of_piece<B: ByteSource>(
     Ok(newest)
 }
 
+/// The grids of a piece at `start` in `src` up to its close in force, from its index entries `entries`: each series
+/// track and tile's newest chunk of level 0 in sample order, as a writer placing the counted chunks by offset found
+/// it, its head read; one head per track and tile. Without entries, or where that head doesn't read, the track and
+/// tile have none: its next chunk is marked.
+pub(crate) fn grids_of_piece<B: ByteSource>(
+    src: &B,
+    start: u64,
+    entries: Option<&[IndexEntry]>,
+) -> Result<Grids, WriteError<B::Error>> {
+    let mut grids = Grids::default();
+    let Some(entries) = entries else {
+        return Ok(grids);
+    };
+    let mut series: Vec<&IndexEntry> = entries
+        .iter()
+        .filter(|e| e.kind == crate::BlockKind::Series && e.level == 0 && !e.repeat)
+        .collect();
+    series.sort_by_key(|e| e.offset);
+    // as [Newest::then](crate::series::marks::Newest::then) takes them
+    let mut newest: BTreeMap<(crate::TrackId, Option<u128>), &IndexEntry> = BTreeMap::new();
+    for e in series {
+        let key = (e.track_id, e.tile);
+        if newest
+            .get(&key)
+            .is_none_or(|n| e.first_item >= n.end_item())
+        {
+            newest.insert(key, e);
+        }
+    }
+    for e in newest.values() {
+        if let Some(head) = listed_head(src, start, e)? {
+            grids.kept(&head);
+        }
+    }
+    Ok(grids)
+}
+
 /// Reads the chunk block that entry `e` of the piece at `start` in `src` lists into `buf`; false when its length
 /// or offset can't be a block's.
 fn read_listed<B: ByteSource>(

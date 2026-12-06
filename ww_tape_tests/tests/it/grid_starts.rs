@@ -645,6 +645,42 @@ fn a_resume_in_the_piece_keeps_the_marks() {
     }
 }
 
+/// Nine chunks at three scales, the piece closed after each chunk and the rest appended after the close: verify
+/// holds and the marks are the grid starts, as in one piece written at once. The chunks after the close go on from
+/// the newest before it in sample order, written last or not.
+#[test]
+fn an_append_after_a_close_keeps_the_marks() {
+    let (defs, track, id) = defs();
+    let mut planned = plan(3, 24, 8, &[1]);
+    // a chunk written after the one that follows it in sample order
+    planned.swap(4, 5);
+    let want: Vec<bool> = {
+        let bytes = one_piece(&planned, &[]);
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        assert!(r.verify(0).unwrap().holds);
+        entries(&r, id).iter().map(|e| e.grid_start).collect()
+    };
+    let mut cache = BTreeMap::new();
+    for close_after in 1..planned.len() {
+        let mut w = crate::resume::begin(0);
+        for (p, _) in &planned[..close_after] {
+            let col = column(&mut cache, p.count);
+            w.write_chunk(&defs, &p.head(track, id), &[col]).unwrap();
+        }
+        let first = crate::reclose::close(w);
+        let (mut w, _) = crate::reclose::reopen(&first, 0);
+        for (p, _) in &planned[close_after..] {
+            let col = column(&mut cache, p.count);
+            w.write_chunk(&defs, &p.head(track, id), &[col]).unwrap();
+        }
+        let bytes = crate::reclose::close(w);
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        assert!(r.verify(0).unwrap().holds, "close after {close_after}");
+        let marks: Vec<bool> = entries(&r, id).iter().map(|e| e.grid_start).collect();
+        assert_eq!(marks, want, "close after {close_after}");
+    }
+}
+
 /// `mem` with the head of the last series chunk of its newest closed piece damaged, in a store of its own.
 fn last_head_damaged(mem: &MemPieces, id: TrackId) -> MemPieces {
     let after = MemPieces::new();
