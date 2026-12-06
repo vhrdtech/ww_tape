@@ -1060,7 +1060,11 @@ impl From<BoundError> for IndexError {
 
 /// Whether `entries`, by offset, name blocks one after the other that don't overlap: each block once, but a block
 /// of state records once per record (state entries of one offset and length).
-pub(crate) fn in_file_order<'a>(entries: impl IntoIterator<Item = &'a IndexEntry>) -> bool {
+///
+/// A reader that merges the entries of several pages
+/// ([IndexPage::read_entries](crate::reader::IndexPage::read_entries)) sorts them by offset and checks them with
+/// this, as [TapeReader::entries](crate::TapeReader::entries) checks a piece's.
+pub fn in_file_order<'a>(entries: impl IntoIterator<Item = &'a IndexEntry>) -> bool {
     let mut prev: Option<&IndexEntry> = None;
     for e in entries {
         let fits = prev.is_none_or(|p| {

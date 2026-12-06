@@ -206,6 +206,40 @@ fn pages_hold_the_lists(r: &TapeReader<&[u8]>, i: usize) {
     }
 }
 
+/// The pages of piece `i` are each track's pages, by track; each page reads the same from the bytes alone as through
+/// the reader, and a final page's span lies within the piece.
+fn piece_pages_agree(r: &TapeReader<&[u8]>, i: usize, p: &PieceInfo, data: &[u8]) {
+    let Ok(pages) = r.piece_pages(i) else {
+        return;
+    };
+    let mut ids: Vec<TrackId> = pages.iter().map(|p| p.track_id).collect();
+    ids.dedup();
+    for id in ids.iter().take(8) {
+        if let Ok(track) = r.track_pages(i, *id) {
+            let of: Vec<_> = pages
+                .iter()
+                .filter(|p| p.track_id == *id)
+                .copied()
+                .collect();
+            assert_eq!(of, track, "the piece's pages of track {id} are the track's");
+        }
+    }
+    for page in pages.iter().take(64) {
+        let alone = page.read_entries(data, p).ok();
+        assert_eq!(
+            alone,
+            r.page_entries(i, page).ok(),
+            "a page reads the same alone"
+        );
+        if let Some((at, n)) = page.span() {
+            assert!(
+                at.checked_add(n).is_some_and(|end| p.start + end <= p.end),
+                "a page's span lies within its piece"
+            );
+        }
+    }
+}
+
 /// The entries of piece `i` point within the bytes, a chunk's head reads alone, and a series' timeline holds items.
 fn piece_entries(r: &TapeReader<&[u8]>, i: usize, p: &PieceInfo, data: &[u8]) {
     if let Ok(entries) = r.entries(i) {
@@ -273,6 +307,7 @@ pub(crate) fn read(data: &[u8], options: OpenOptions) {
         let _ = r.track_entries(i, TrackId::new(0));
         relations_in_order(&r, i);
         pages_hold_the_lists(&r, i);
+        piece_pages_agree(&r, i, p, data);
     }
     let _ = r.chain();
     // the hash of a track's chunks, from the index or, where it doesn't read, from the chunks; never more chunks

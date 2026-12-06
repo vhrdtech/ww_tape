@@ -6,6 +6,13 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `IndexPage::read_entries` reads a page from the bytes alone, without a reader; `page_entries` builds on it (FMT-18).
+- `TapeReader::piece_pages` lists every track's pages of a piece, reading each final block's head and rows once (FMT-18).
+- `IndexPage::span` names where a final page's entries lie, so a reader can report a damaged page (FMT-18).
+- `index::in_file_order` is public, for readers that merge the entries of several pages (FMT-18).
+
 ### Fixes
 
 - Recovery skips an index block inside an item, such as a carried tape's, and keeps the piece whole (READ-10).

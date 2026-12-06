@@ -1446,6 +1446,9 @@ The row reads every entry alike, whatever its kind. Entries keep file order, so 
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
 against its row (`TapeReader::track_pages`, `TapeReader::page_entries`).
 
+A reader can also list the pages of every track at once (`TapeReader::piece_pages`). It can read a page later from the
+bytes alone (`IndexPage::read_entries`). A page that fails its row names its bytes as damage (`IndexPage::span`).
+
 #### 7.1.2 Stretches of a series track {#stretches-of-a-series-track}
 
 An entry doesn't carry a chunk's grid or scale ([Grid starts](#grid-starts)). A final block states them for each track

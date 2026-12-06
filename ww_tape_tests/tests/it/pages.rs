@@ -158,3 +158,127 @@ fn an_index_written_before_pages_is_skipped_and_a_scan_pages_its_lists() {
         assert_eq!(by_tail.track_pages(0, id).unwrap(), pages, "{id:?}");
     }
 }
+
+/// A page read from the bytes alone ([IndexPage::read_entries]), long after the reader that listed it is gone, holds
+/// what the reader reads, closed or scanned.
+#[test]
+fn a_page_reads_without_its_reader() {
+    for close in [true, false] {
+        let bytes = write(close);
+        let (piece, pages, want) = {
+            let r = TapeReader::open(&bytes[..]).unwrap();
+            let pages = r.piece_pages(0).unwrap();
+            let want: Vec<_> = pages
+                .iter()
+                .map(|p| r.page_entries(0, p).unwrap())
+                .collect();
+            (r.pieces()[0].clone(), pages, want)
+        };
+        // a source behind a trait object reads as well
+        let slice: &[u8] = &bytes;
+        let dyn_src: &dyn ww_tape::ByteSource<Error = ww_tape::reader::OutOfRange> = &slice;
+        for (page, want) in pages.iter().zip(&want) {
+            assert_eq!(&page.read_entries(&bytes[..], &piece).unwrap(), want);
+            assert_eq!(&page.read_entries(dyn_src, &piece).unwrap(), want);
+        }
+        // the piece of another tape refuses it
+        let other = TapeReader::open(&write(!close)[..]).unwrap().pieces()[0].clone();
+        assert!(pages[0].read_entries(&bytes[..], &other).is_err());
+    }
+}
+
+/// A page whose row or count a caller changed reads no entry: the row's CRC and bounds are those of the bytes.
+#[test]
+fn a_hostile_row_is_refused() {
+    let bytes = write(true);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let piece = &r.pieces()[0];
+    let page = r.track_pages(0, chunk_id(1)).unwrap()[1];
+    assert!(page.read_entries(&bytes[..], piece).is_ok());
+    let mut hostile = vec![];
+    let mut p = page;
+    p.row.first_item = ItemNum::new(p.row.first_item.get() + 1);
+    hostile.push(p);
+    let mut p = page;
+    p.row.crc ^= 1;
+    hostile.push(p);
+    let mut p = page;
+    p.count += 1;
+    hostile.push(p);
+    let mut p = page;
+    p.count = usize::MAX;
+    hostile.push(p);
+    let mut p = page;
+    p.track_id = chunk_id(0);
+    hostile.push(p);
+    for p in hostile {
+        assert!(p.read_entries(&bytes[..], piece).is_err(), "{p:?}");
+        assert!(r.page_entries(0, &p).is_err(), "{p:?}");
+    }
+    // bytes cut short of the page
+    let (at, n) = page.span().unwrap();
+    let short = &bytes[..(piece.start + at + n - 1) as usize];
+    assert!(page.read_entries(short, piece).is_err());
+}
+
+/// A final page's span is where its entries are: the pages of a list abut, and a flipped bit inside one span fails
+/// that page alone. A page the piece holds has none.
+#[test]
+fn a_span_names_a_damaged_page() {
+    let good = write(true);
+    let r = TapeReader::open(&good[..]).unwrap();
+    let start = r.pieces()[0].start;
+    let pages = r.track_pages(0, chunk_id(1)).unwrap();
+    let spans: Vec<_> = pages.iter().map(|p| p.span().unwrap()).collect();
+    for w in spans.windows(2) {
+        assert_eq!(w[0].0 + w[0].1, w[1].0, "a list's pages abut");
+    }
+    for (page, (_, n)) in pages.iter().zip(&spans) {
+        assert_eq!(*n % page.count as u64, 0);
+    }
+    let (at, n) = spans[2];
+    let mut bytes = good.clone();
+    bytes[(start + at + n / 2) as usize] ^= 1;
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let pages = r.track_pages(0, chunk_id(1)).unwrap();
+    let damaged: Vec<_> = pages
+        .iter()
+        .filter(|p| r.page_entries(0, p).is_err())
+        .map(|p| p.span().unwrap())
+        .collect();
+    assert_eq!(damaged, [(at, n)]);
+    let scanned = write(false);
+    let s = TapeReader::open(&scanned[..]).unwrap();
+    assert!(s.piece_pages(0).unwrap().iter().all(|p| p.span().is_none()));
+}
+
+/// A piece's pages are every track's, each track's as [TapeReader::track_pages] gives them, by ascending track id;
+/// their entries merged in file order are the piece's.
+#[test]
+fn a_piece_pages_every_track() {
+    for close in [true, false] {
+        let bytes = write(close);
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        let pages = r.piece_pages(0).unwrap();
+        let mut ids: Vec<_> = r.entries(0).unwrap().iter().map(|e| e.track_id).collect();
+        ids.sort();
+        ids.dedup();
+        let per_track: Vec<_> = ids
+            .iter()
+            .flat_map(|id| r.track_pages(0, *id).unwrap())
+            .collect();
+        assert_eq!(pages, per_track, "closed {close}");
+        let mut merged: Vec<_> = pages
+            .iter()
+            .flat_map(|p| p.read_entries(&bytes[..], &r.pieces()[0]).unwrap())
+            .collect();
+        merged.sort_by_key(|e| e.offset);
+        assert!(ww_tape::index::in_file_order(&merged));
+        assert_eq!(merged, r.entries(0).unwrap(), "closed {close}");
+        // a chunk's entry merged twice overlaps itself
+        let chunk = *merged.iter().find(|e| e.track_id == chunk_id(1)).unwrap();
+        merged.push(chunk);
+        merged.sort_by_key(|e| e.offset);
+        assert!(!ww_tape::index::in_file_order(&merged));
+    }
+}

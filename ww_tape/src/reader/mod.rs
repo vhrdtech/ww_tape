@@ -605,6 +605,21 @@ impl PieceInfo {
         self.refused_link.and(self.head_error)
     }
 
+    /// Whether a lookup reads the piece: one of this reader's version ([ReadError::Version] else) and an integrity
+    /// level it handles ([Self::refused]).
+    fn readable<E>(&self) -> Result<(), ReadError<E>> {
+        if let Some(found) = self.version {
+            return Err(ReadError::Version {
+                offset: self.start,
+                found,
+            });
+        }
+        match self.refused() {
+            Some(e) => Err(ReadError::Index(e)),
+            None => Ok(()),
+        }
+    }
+
     /// What [check_chain] needs of the piece: from its head, or from its close when the head is lost; None for one
     /// without either. Its end is the close's, or the tail's when no close record was refused
     /// ([Self::close_error]): a refused close leaves the piece open.
@@ -890,16 +905,8 @@ impl<S: ByteSource> TapeReader<S> {
     /// Piece `i`, one of this reader's version and an integrity level it handles.
     fn piece(&self, i: usize) -> R<&PieceInfo, S> {
         let p = self.pieces.get(i).ok_or(ReadError::NoPiece(i))?;
-        if let Some(found) = p.version {
-            return Err(ReadError::Version {
-                offset: p.start,
-                found,
-            });
-        }
-        match p.refused() {
-            Some(e) => Err(ReadError::Index(e)),
-            None => Ok(p),
-        }
+        p.readable()?;
+        Ok(p)
     }
 
     /// `n` bytes at `offset`: at most [READ_LEN_MAX], within the source.

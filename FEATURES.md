@@ -231,6 +231,10 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   own CRC, outside the head's.
 - `TapeReader::track_pages` reads only the head and one track's rows; `TapeReader::page_entries` reads one page,
   checked by its row. Pages hold file order, so a lookup picks pages by their rows.
+- `TapeReader::piece_pages` lists every track's pages, reading each final block's head and rows once.
+- `IndexPage::read_entries` reads a page from the bytes and its `PieceInfo` alone, without a reader.
+- `IndexPage::span` says where a final page's entries lie, so a reader can name a damaged page.
+- `index::in_file_order` checks the entries of several pages merged, as `TapeReader::entries` does.
 - A final index written before pages is skipped: its close names it by kind 0. Its piece reads from its checkpoints
   or a scan, and verify checks hashes and rows without it (FMT-21). Verify checks every row.
 - Lives in: `ww_tape::index` (`PageRow`, `IndexPage`), `ww_tape::reader` (`pages.rs`).
