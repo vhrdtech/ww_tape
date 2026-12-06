@@ -12,7 +12,9 @@
 //! Each block walked and each entry costs a bounded number of steps; the entries of one block are compared as sorted
 //! lists. The final index is read as it is walked: its track lists, each in file order, merged into one stream in
 //! file order ([Lists]), so verify holds one entry per track list and the entries of one block, whatever the piece's
-//! size.
+//! size. The stretches the final index states are held whole and checked against the series chunks walked
+//! ([StretchCheck](super::stretches::StretchCheck)), at most
+//! [VERIFY_STRETCHES_MAX](super::stretches::VERIFY_STRETCHES_MAX) of them.
 
 use crate::TrackId;
 use crate::TrackNum;
@@ -27,6 +29,7 @@ use crate::piece::{OwnerId, TrackHash, TrackRange, TrackStart, UnitHash};
 use crate::times::RelationColumn;
 use crate::{Block, BlockKind, Chunk, Describe, FLAG_REPEAT, RecordTrack, Slot, TrackFacts};
 
+use super::stretches::StretchCheck;
 use super::wide;
 
 /// A track by its id and owner.
@@ -49,7 +52,8 @@ pub(crate) struct Verified {
     pub(crate) holds: bool,
     /// Steps the replay took: blocks walked, entries met and compared
     pub(crate) steps: u64,
-    /// Most entries held at once: one per track list, and the entries of one block
+    /// Most entries held at once: one per track list, and the entries of one block; and the stretch rows and runs of
+    /// samples held
     pub(crate) held: usize,
 }
 
@@ -233,12 +237,21 @@ pub(super) struct Replay<L> {
     /// The piece is below [Integrity::Full](crate::Integrity::Full): its entries are unhashed, its tracks not hashed,
     /// each close row's hash absent (zero, incomplete)
     unhashed: bool,
+    /// The stretches the final index states, checked against the chunks walked
+    stretches: StretchCheck,
 }
 
 impl<L: Listed> Replay<L> {
-    /// A replay of a piece whose head rows are `starts`, whose final index lists `listed` (in file order) and whose
-    /// close starts at `end`; `unhashed` for a piece below [Integrity::Full](crate::Integrity::Full).
-    pub(super) fn new(starts: &[TrackStart], listed: L, end: u64, unhashed: bool) -> Self {
+    /// A replay of a piece whose head rows are `starts`, whose final index lists `listed` (in file order) and states
+    /// `stretches`, and whose close starts at `end`; `unhashed` for a piece below
+    /// [Integrity::Full](crate::Integrity::Full).
+    pub(super) fn new(
+        starts: &[TrackStart],
+        listed: L,
+        stretches: StretchCheck,
+        end: u64,
+        unhashed: bool,
+    ) -> Self {
         let mut r = Self {
             at: 0,
             end,
@@ -259,6 +272,7 @@ impl<L: Listed> Replay<L> {
             grids: BTreeMap::new(),
             grid_mark: None,
             unhashed,
+            stretches,
         };
         for t in starts {
             let key = (t.track_id, t.owner);
@@ -322,6 +336,11 @@ impl<L: Listed> Replay<L> {
     /// Most entries of one block held at once.
     pub(super) fn group_max(&self) -> usize {
         self.group_max
+    }
+
+    /// Stretch rows and runs of samples held to check the stretches.
+    pub(super) fn stretches_held(&self) -> usize {
+        self.stretches.held()
     }
 
     /// The final index's entries.
@@ -449,6 +468,7 @@ impl<L: Listed> Replay<L> {
         self.prev.extend_from_slice(block);
         if counted && let Some((c, _)) = chunk {
             let head = c.head();
+            self.stretches.chunk(&head);
             if let Some(key) = self.key_of(head.track_number, Some(head.track_id)) {
                 self.fold(key, |h| h.then(&unit));
                 if head.kind == BlockKind::Events {
@@ -535,6 +555,7 @@ impl<L: Listed> Replay<L> {
 
     /// Entry `e` of a damaged block kept stands for it.
     fn damaged(&mut self, e: &IndexEntry) {
+        self.stretches.damaged(e);
         if !e.repeat {
             match e.kind {
                 BlockKind::Events | BlockKind::Series => {
@@ -605,9 +626,14 @@ impl<L: Listed> Replay<L> {
 
     /// Whether the piece's final index and its walk are the same set (every entry met, at a block walked or a damaged
     /// block in bytes no block explains, before the close), and each close row in `rows` states the hash its track's
-    /// listed blocks fold to, incomplete exactly where the head or a damaged block leaves units out.
+    /// listed blocks fold to, incomplete exactly where the head or a damaged block leaves units out; and the
+    /// stretches the index states hold ([StretchCheck]).
     pub(super) fn check(&self, rows: &[TrackRange]) -> bool {
-        if !self.same || !self.listed.good() || self.listed.peek().is_some() {
+        if !self.same
+            || !self.listed.good()
+            || self.listed.peek().is_some()
+            || !self.stretches.holds()
+        {
             return false;
         }
         let mut rowed = BTreeSet::new();
@@ -712,7 +738,13 @@ mod tests {
             blocks.push(b);
         }
         let entries = wide(listed.len());
-        let mut r = Replay::new(&[], InOrder(listed.into()), at + off, false);
+        let mut r = Replay::new(
+            &[],
+            InOrder(listed.into()),
+            StretchCheck::new(),
+            at + off,
+            false,
+        );
         for (k, b) in blocks.iter().enumerate() {
             match k % 2 {
                 0 => r.block(b, None),

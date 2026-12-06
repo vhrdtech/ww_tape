@@ -36,6 +36,11 @@ impl Newest {
         first < self.end || chunk.grid != self.grid
     }
 
+    /// Whether `chunk`, starting at `first`, goes on from this one: it starts at this one's end, on its grid.
+    pub(crate) fn followed_by(&self, chunk: &Self, first: ItemNum) -> bool {
+        first == self.end && chunk.grid == self.grid
+    }
+
     /// The newest after `chunk`, starting at `first`: `chunk` when it starts at or after this one's end, else this one.
     #[must_use]
     pub(crate) fn then(self, chunk: Self, first: ItemNum) -> Self {

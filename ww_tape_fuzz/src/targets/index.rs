@@ -6,7 +6,8 @@
 use ww_tape::ItemNum;
 use ww_tape::TrackId;
 use ww_tape::index::{
-    IndexBlock, IndexEntry, IndexHead, IndexKind, STATE_TRACK_ID, index_len, write_index,
+    IndexBlock, IndexEntry, IndexHead, IndexKind, STATE_TRACK_ID, StretchRow, TrackStretches,
+    index_len, write_index,
 };
 use ww_tape::piece::{CloseBlock, PieceHeadBlock};
 use ww_tape::{
@@ -61,8 +62,8 @@ fn keyed_valid(e: &IndexEntry) -> bool {
         && k.head.iter().skip(k.len as usize).all(|b| *b == 0)
 }
 
-/// Look at everything the block decoders give for `data`.
-pub(crate) fn decode(data: &[u8]) {
+/// The lists of the head in `data`: each one's entries, page rows and stretches, read from the bytes they name.
+fn head_lists(data: &[u8]) {
     if let Ok(len) = IndexBlock::head_len(data)
         && let Ok(head) = IndexBlock::read_head(&data[..len.min(data.len())])
     {
@@ -79,9 +80,36 @@ pub(crate) fn decode(data: &[u8]) {
             {
                 assert_eq!(it.count(), head.page_count(&t), "a row a page");
             }
+            let (from, n) = head.stretches_range(&t);
+            if let Some(bytes) = data.get(from..from.saturating_add(n))
+                && let Ok(Some(it)) = head.list_stretches(&t, bytes)
+            {
+                let rows: Vec<_> = it.collect();
+                assert!(
+                    rows.windows(2).all(|w| w[0].end_item <= w[1].first_item),
+                    "stretches ascend apart: {rows:?}"
+                );
+                assert_eq!(rows.len(), t.stretches as usize, "a row a stretch");
+            }
         }
     }
-    // the head with its rows: every page of every list
+}
+
+/// The first 64 bytes of `data` as a stretch row: one that reads writes back as its bytes.
+fn stretch_row(data: &[u8]) {
+    if let Some(row) = data.first_chunk::<{ ww_tape::index::STRETCH_LEN }>()
+        && let Ok(r) = StretchRow::decode(row)
+    {
+        assert_eq!(
+            r.encode().as_ref(),
+            Some(row),
+            "a row reads back as its bytes"
+        );
+    }
+}
+
+/// The head of `data` with its rows: every page of every list, read alone, holds what its row says.
+fn head_pages(data: &[u8]) {
     if let Ok(ix) = IndexBlock::read_head(data) {
         for t in ix.tracks() {
             for (k, row) in ix.pages(&t).enumerate() {
@@ -96,9 +124,24 @@ pub(crate) fn decode(data: &[u8]) {
             }
         }
     }
+}
+
+/// Look at everything the block decoders give for `data`.
+pub(crate) fn decode(data: &[u8]) {
+    head_lists(data);
+    stretch_row(data);
+    head_pages(data);
     if let Ok(b) = Block::read(data) {
         if let Ok(ix) = IndexBlock::read(&b) {
             assert_eq!(ix.entries().count(), ix.entry_count());
+            // a block that reads holds its stretches: each list's read
+            for t in ix.tracks() {
+                ix.stretches(&t)
+                    .expect("the block's rows read")
+                    .into_iter()
+                    .flatten()
+                    .for_each(drop);
+            }
             let _ = ix.track(TrackId::new(0));
         }
         if let Ok(f) = CloseBlock::read(&b) {
@@ -359,25 +402,35 @@ fn index_folds_as_the_walk(data: &[u8]) {
     }
 }
 
-pub fn index(data: &[u8]) {
-    decode(data);
-    read(data, OpenOptions::default());
-    index_folds_as_the_walk(data);
-    // as a raw medium with the gap rules of an SD card: walked forward, gaps read past
-    read(
-        data,
-        OpenOptions {
-            medium: Medium::Raw,
-            layout: Some(Layout::UNALIGNED.on_sd_card()),
-            ..OpenOptions::default()
-        },
-    );
-    // index blocks of entries made from the input: [final?][entries of 9 bytes: track u8, offset u64]
-    let Some((&flag, rest)) = data.split_first() else {
-        return;
-    };
-    let mut entries: Vec<IndexEntry> = rest
-        .as_chunks::<9>()
+/// Whether [write_index] takes `entries` of an index of `kind`: it refuses an entry whose end passes a u64, a range
+/// that decreases or sits on no chunk's entry, a level on an events chunk's or past GRID_OVERVIEW_LEVELS_MAX on a
+/// series chunk's, and in a final index a track whose blocks overlap (only a state record's entries share a block).
+fn entries_valid(entries: &[IndexEntry], kind: IndexKind) -> bool {
+    entries.iter().all(|e| {
+        e.offset.checked_add(u64::from(e.len)).is_some()
+            && e.range.is_none_or(|(lo, hi)| {
+                lo <= hi && matches!(e.kind, BlockKind::Events | BlockKind::Series)
+            })
+            && (e.tile.is_none() || (e.kind == BlockKind::Series && e.range.is_none()))
+            && match e.kind {
+                BlockKind::Events => e.level == 0,
+                BlockKind::Series => e.level <= ww_tape::grid::GRID_OVERVIEW_LEVELS_MAX,
+                _ => true,
+            }
+    }) && entries.iter().all(keyed_valid)
+        && (kind == IndexKind::Checkpoint
+            || entries.windows(2).all(|w| {
+                w[0].track_id != w[1].track_id
+                    || w[0].offset.saturating_add(u64::from(w[0].len)) <= w[1].offset
+                    || (w[0].offset == w[1].offset
+                        && w[0].len == w[1].len
+                        && w[0].track_id == ww_tape::index::STATE_TRACK_ID)
+            }))
+}
+
+/// Index entries made from `rest`, 9 bytes each: track u8, offset u64.
+fn entries_of(rest: &[u8]) -> Vec<IndexEntry> {
+    rest.as_chunks::<9>()
         .0
         .iter()
         .map(|c| {
@@ -421,7 +474,27 @@ pub fn index(data: &[u8]) {
             };
             if c[0] & 0x10 != 0 { keyed(e, c) } else { e }
         })
-        .collect();
+        .collect()
+}
+
+pub fn index(data: &[u8]) {
+    decode(data);
+    read(data, OpenOptions::default());
+    index_folds_as_the_walk(data);
+    // as a raw medium with the gap rules of an SD card: walked forward, gaps read past
+    read(
+        data,
+        OpenOptions {
+            medium: Medium::Raw,
+            layout: Some(Layout::UNALIGNED.on_sd_card()),
+            ..OpenOptions::default()
+        },
+    );
+    // index blocks of entries made from the input: [final?][entries of 9 bytes: track u8, offset u64]
+    let Some((&flag, rest)) = data.split_first() else {
+        return;
+    };
+    let mut entries = entries_of(rest);
     let kind = if flag & 1 == 1 {
         entries.sort_by_key(|e| (e.track_id, e.offset));
         entries.dedup_by_key(|e| (e.track_id, e.offset));
@@ -436,35 +509,32 @@ pub fn index(data: &[u8]) {
         // pages of 1 to 4 entries: a track over several
         page_entries: 1 + u32::from((flag >> 2) & 3),
     };
-    let mut buf = vec![0u8; index_len(&head, &entries)];
-    // write_index refuses an entry whose end passes a u64, a range that decreases or sits on no chunk's entry, a
-    // level on an events chunk's or past GRID_OVERVIEW_LEVELS_MAX on a series chunk's, and in a final index a track
-    // whose blocks overlap (only a state record's entries share a block)
-    let valid = entries.iter().all(|e| {
-        e.offset.checked_add(u64::from(e.len)).is_some()
-            && e.range.is_none_or(|(lo, hi)| {
-                lo <= hi && matches!(e.kind, BlockKind::Events | BlockKind::Series)
-            })
-            && (e.tile.is_none() || (e.kind == BlockKind::Series && e.range.is_none()))
-            && match e.kind {
-                BlockKind::Events => e.level == 0,
-                BlockKind::Series => e.level <= ww_tape::grid::GRID_OVERVIEW_LEVELS_MAX,
-                _ => true,
-            }
-    }) && entries.iter().all(keyed_valid)
-        && (kind == IndexKind::Checkpoint
-            || entries.windows(2).all(|w| {
-                w[0].track_id != w[1].track_id
-                    || w[0].offset.saturating_add(u64::from(w[0].len)) <= w[1].offset
-                    || (w[0].offset == w[1].offset
-                        && w[0].len == w[1].len
-                        && w[0].track_id == ww_tape::index::STATE_TRACK_ID)
-            }));
+    // with flag bit 4, a final index states the stretches of each track's series chunks of level 0, all on one grid
+    let stretched = match kind {
+        IndexKind::Final if flag & 0x10 != 0 => stretches_of(&entries),
+        _ => vec![],
+    };
+    let stretches: Vec<_> = stretched
+        .iter()
+        .map(|(track_id, rows)| TrackStretches {
+            track_id: *track_id,
+            rows,
+        })
+        .collect();
+    // a row of no samples, or of a grid past its first, doesn't read back
+    let rows_valid = stretched.iter().flat_map(|(_, rows)| rows).all(|r| {
+        r.encode()
+            .and_then(|b| StretchRow::decode(&b).ok())
+            .is_some_and(|d| d == *r)
+    });
+    let mut buf = vec![0u8; index_len(&head, &entries, &stretches)];
+    let valid = entries_valid(&entries, kind) && rows_valid;
     let n = match write_index(
         &mut buf,
         ww_tape::BlockId::new(ww_tape::SessionTag::writable(1), 1),
         &head,
         &entries,
+        &stretches,
     ) {
         Ok(n) if valid => n,
         Err(ww_tape::IndexError::Invalid(_)) if !valid => return,
@@ -509,5 +579,65 @@ pub fn index(data: &[u8]) {
             }
         }
         assert_eq!(paged, entries);
+        stretches_read_back(&ix, &only, &buf, &entries, &stretched);
     }
+}
+
+/// Each track's stretches in final index `ix` written from `entries` and `stretched` into `buf`, as given, read
+/// whole and from the head alone (`only`); none stated for a track of series chunks given none.
+fn stretches_read_back(
+    ix: &IndexBlock<'_>,
+    only: &IndexBlock<'_>,
+    buf: &[u8],
+    entries: &[IndexEntry],
+    stretched: &[(TrackId, Vec<StretchRow>)],
+) {
+    for t in ix.tracks() {
+        let given = stretched.iter().find(|(id, _)| *id == t.track_id);
+        let stated = ix
+            .stretches(&t)
+            .expect("good rows")
+            .map(Iterator::collect::<Vec<_>>);
+        let (from, n) = only.stretches_range(&t);
+        let read = only
+            .list_stretches(&t, &buf[from..from + n])
+            .expect("good rows")
+            .map(Iterator::collect::<Vec<_>>);
+        assert_eq!(stated, read);
+        match given {
+            Some((_, rows)) => assert_eq!(stated.as_ref(), Some(rows)),
+            None => assert_eq!(
+                stated.is_some(),
+                !entries
+                    .iter()
+                    .any(|e| e.track_id == t.track_id && stretched_entry(e))
+            ),
+        }
+    }
+}
+
+/// Whether `e` is a series chunk of level 0, whose samples a stretch holds.
+fn stretched_entry(e: &IndexEntry) -> bool {
+    e.kind == BlockKind::Series && e.level == 0
+}
+
+/// The stretches of each track of `entries` (sorted by track) with series chunks of level 0, all on one grid.
+fn stretches_of(entries: &[IndexEntry]) -> Vec<(TrackId, Vec<StretchRow>)> {
+    let grid = ww_tape::series::SeriesGrid::start(0, 0, exact_units::Magnitude::ONE);
+    let mut out = vec![];
+    for track in entries.chunk_by(|a, b| a.track_id == b.track_id) {
+        let mut chunks: Vec<_> = track.iter().filter(|e| stretched_entry(e)).collect();
+        chunks.sort_by_key(|e| e.first_item);
+        let mut rows = vec![];
+        for e in &chunks {
+            assert!(
+                StretchRow::merge(&mut rows, StretchRow::of_entry(e, grid)),
+                "one grid"
+            );
+        }
+        if let Some(e) = chunks.first() {
+            out.push((e.track_id, rows));
+        }
+    }
+    out
 }

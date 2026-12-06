@@ -236,6 +236,22 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `pages.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Pages of a track](docs/format.md#pages-of-a-track).
 
+### ✅ FMT-19 index-series-stretches
+
+- A final index states the stretches of each series track. A stretch is a run of samples of level-0 chunks on one
+  grid and scale, with its end ticks and its grid. The rows have their own CRC, outside the head's.
+- The writer keeps them as it places chunks, with no work per sample. A resume, a cut and an append after a close
+  keep them; a resumed piece's close writes the whole list again.
+- A track whose grids the writer doesn't know states none. A damaged chunk a resume keeps, two grids over the same
+  samples or a scale longer than `STRETCH_SCALE_LEN_MAX` bytes does that.
+- `TapeReader::series_stretches` reads them. `series_timeline` of a closed piece reads no chunk head.
+- Without stretches, or where a chunk's ticks don't fit its stretch, the timeline follows `GridFollow` and reads heads.
+- Verify checks every series chunk against its stretch, and that the stretches hold exactly the chunks' samples.
+- Lives in: `ww_tape::index` (`StretchRow`, `TrackStretches`, `stretches.rs`), `ww_tape::reader` (`stretches.rs`).
+- Tested: `stretches.rs`, `series.rs`, `grid_starts.rs`, `index/tests.rs`; fuzz targets `tape-index`,
+  `tape-index-hostile`.
+- Docs: [Stretches of a series track](docs/format.md#stretches-of-a-series-track).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

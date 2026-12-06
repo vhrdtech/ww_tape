@@ -65,9 +65,9 @@
 <rect x="528.6" y="92.0" width="7.4" height="30.0" rx="1" class="tint-teal"/>
 <rect x="537.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
 <rect x="538.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="540.1" y="92.0" width="106.4" height="30.0" rx="1" class="tint-green"/>
-<text x="593.3" y="111.5" text-anchor="middle" class="small">final index</text>
-<rect x="647.5" y="92.0" width="14.3" height="30.0" rx="1" class="tint-green"/>
+<rect x="540.1" y="92.0" width="107.7" height="30.0" rx="1" class="tint-green"/>
+<text x="594.0" y="111.5" text-anchor="middle" class="small">final index</text>
+<rect x="648.9" y="92.0" width="12.9" height="30.0" rx="1" class="tint-green"/>
 <rect x="662.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
 <path d="M114.7 90.0 C114.7 63.0 71.8 63.0 71.8 90.0" class="thin"/>
 <path d="M71.8 90.0 L68.8 82.8 L75.8 83.3 Z" class="thin head"/>
@@ -91,11 +91,11 @@
 <path d="M430.8 90.0 L427.9 82.8 L434.8 83.3 Z" class="thin head"/>
 <path d="M521.1 90.0 C521.1 64.2 481.7 64.2 481.7 90.0" class="thin"/>
 <path d="M481.7 90.0 L478.7 82.8 L485.7 83.3 Z" class="thin head"/>
-<path d="M663.1 124.0 C663.1 146.0 647.4 146.0 647.4 124.0" class="accent-line"/>
-<path d="M647.4 124.0 L650.5 131.2 L643.5 130.8 Z" class="accent-line head"/>
-<path d="M647.4 124.0 C647.4 164.0 593.3 164.0 593.3 124.0" class="accent-line"/>
-<path d="M593.3 124.0 L596.4 131.2 L589.4 130.8 Z" class="accent-line head"/>
-<path d="M647.4 124.0 C647.4 188.0 521.1 188.0 521.1 124.0" class="accent-line"/>
+<path d="M663.1 124.0 C663.1 146.0 648.8 146.0 648.8 124.0" class="accent-line"/>
+<path d="M648.8 124.0 L651.8 131.2 L644.8 130.8 Z" class="accent-line head"/>
+<path d="M648.8 124.0 C648.8 164.0 594.0 164.0 594.0 124.0" class="accent-line"/>
+<path d="M594.0 124.0 L597.1 131.2 L590.1 130.8 Z" class="accent-line head"/>
+<path d="M648.8 124.0 C648.8 188.0 521.1 188.0 521.1 124.0" class="accent-line"/>
 <path d="M521.1 124.0 L524.2 131.2 L517.2 130.8 Z" class="accent-line head"/>
 <text x="663.1" y="136.0" text-anchor="start" class="small">tail</text>
 <text x="24.0" y="210.0" text-anchor="start" class="accent small">arcs below, from the right: the tail, the piece's last 164 bytes, names the close;</text>

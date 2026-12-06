@@ -514,8 +514,15 @@ fn a_tile_number_outside_the_fields_falls_back_to_the_head() {
         prev: None,
         page_entries: ww_tape::index::DEFAULT_PAGE_ENTRIES.get(),
     };
-    let mut buf = vec![0u8; index_len(&head, &entries)];
-    let n = write_index(&mut buf, BlockId::new(session, seq + 1), &head, &entries).unwrap();
+    let mut buf = vec![0u8; index_len(&head, &entries, &[])];
+    let n = write_index(
+        &mut buf,
+        BlockId::new(session, seq + 1),
+        &head,
+        &entries,
+        &[],
+    )
+    .unwrap();
     bytes.extend_from_slice(&buf[..n]);
     let r = TapeReader::open(&bytes[..]).unwrap();
     let listed = r.track_entries(0, g.id).unwrap();

@@ -7,6 +7,6 @@
 | series chunks | 900 | 25373597 |
 | summary blocks | 735 | 825050 |
 | checkpoints | 6 | 391168 |
-| final index | 1 | 448132 |
-| close | 1 | 3693 |
+| final index | 1 | 448260 |
+| close | 1 | 3565 |
 | tail | 1 | 164 |

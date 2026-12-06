@@ -1327,8 +1327,9 @@ The header's count is the entry count:
 | 56 | u16 | flags | bit 0 final, bit 1 paged |
 | 58 | u16 | entry length | 128 |
 | 60 | u32 | entries per page p | paged only: 1 to 65536 |
-| 64 | n × 32 | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, reserved u32 |
+| 64 | n × 48 | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32, reserved u32 |
 | ... | rows × 64 | page rows | per track, a row for each p of its entries, [below](#pages-of-a-track) |
+| ... | stretches × 64 | stretch rows | per series track, a row for each run of samples on one grid and scale, [below](#stretches-of-a-series-track) |
 | ... | count × 128 | entries | one per block or state record, below |
 | len-4 | u32 | CRC | over bytes 0..len-4, as in every block |
 
@@ -1376,7 +1377,7 @@ The entry flags at byte 15 are:
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 704 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 832 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1415,6 +1416,41 @@ bit 1, written before pages, is refused: its piece reads by a scan (`Medium::Raw
 The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
 against its row (`TapeReader::track_pages`, `TapeReader::page_entries`).
+
+#### 7.1.2 Stretches of a series track {#stretches-of-a-series-track}
+
+An entry doesn't carry a chunk's grid or scale ([Grid starts](#grid-starts)). A final block states them for each track
+it lists: its **stretches**, in sample order. A stretch is a run of samples of the track's series chunks of level 0 on
+one grid at one scale. Chunks on one grid and scale whose samples touch or overlap make one stretch. A gap, a new grid, a
+new scale or lost samples start the next.
+
+The stretch rows follow all page rows, a track's after each other from its first stretch, the tracks in directory
+order. Bit 0 of a track's flags says the block states them. A track with no series chunk of level 0 states none and
+sets the bit. Each track's rows have their own CRC in its directory entry, as its page rows do.
+
+| Offset | Size | Field | Meaning |
+|---:|---|---|---|
+| 0 | u64 | first item | the stretch's first sample |
+| 8 | u64 | end item | one past its last sample |
+| 16 | i64 | first tick | the first tick of the chunk that starts it |
+| 24 | i64 | last tick | the last tick of the chunk that ends it |
+| 32 | u64 | grid index | the grid's first sample, at most the first item (`SeriesGrid`) |
+| 40 | i64 | grid tick | the tick of the grid's first sample |
+| 48 | u8 | scale length | at most `STRETCH_SCALE_LEN_MAX` (15) |
+| 49 | [15] | scale | the scale's shrink_wrap bytes, zero past its length |
+
+Rows go up in samples, apart, and two rows of one grid and scale never touch: the writer joins those. A reader
+refuses a block whose rows don't.
+
+A writer leaves bit 0 clear, and states no rows for the track, where it doesn't know one grid for each sample:
+
+- a resume kept a damaged chunk of the track, whose head it can't read;
+- two chunks give the same samples two grids or scales;
+- a scale takes more than `STRETCH_SCALE_LEN_MAX` bytes.
+
+The writer keeps the stretches as it places chunks, a grid per chunk of level 0 and the rows of each track. A cut
+starts them again, and a resume takes them from the chunks it keeps. A close after an append states them whole again.
+A track listed by several final blocks has the union of their rows (`TapeReader::series_stretches`).
 
 ### 7.2 State entries {#state-entries}
 
@@ -1711,7 +1747,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,758 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,886 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -2216,14 +2252,22 @@ the final index as it goes. A piece holds up when every check passes:
    `FLAG_RELATION_BREAK` (`ReadError::RelationOrder`).
 6. A series chunk of level 0 carries `FLAG_GRID_START` exactly where one is due ([Grid starts](#grid-starts),
    `ReadError::GridStart`).
+7. Where a track's stretches are stated, each of its series chunks of level 0 lies in a stretch of its grid and
+   scale. The chunks cover each stretch whole. The chunk that starts a stretch has its first tick, the one that ends it its
+   last tick ([Stretches of a series track](#stretches-of-a-series-track)).
 
 The fields of check 2 are the offset, length, kind, track, items and ticks, and a chunk's unit hash and range
 relation's range. The reader computes the unit hash from the chunk's bytes and the range from its relation column.
 `TapeReader::range_hash` takes these same values from the index unread, and verify is their strict check.
 
+#### 10.2.1 What verify holds {#what-verify-holds}
+
 Verify merges the final index's track lists in file order. It holds one entry per track list and the entries of one
 block, whatever the piece's size. A final index of more than `VERIFY_LISTS_MAX` (466,432) track lists fails. A writer
 gives a piece at most `TRACKS_PER_PIECE_MAX` track lists, a state list and a list of records of data.
+
+For check 7, verify holds each stretch row and the runs of samples the chunks cover so far. More than
+`VERIFY_STRETCHES_MAX` (1 Mi) of either fails.
 
 The check ends at the close in force. `Verification::unchecked` names the bytes after it that no close covers.
 
@@ -2544,8 +2588,12 @@ resent with the last one's id takes that chunk's place, its mark due against the
 
 ##### Reading the timeline
 
-`TapeReader::series_timeline` builds the timeline from the entries in sample order. A chunk goes on from the grid of
-its tile's chunk before it when three things hold:
+`TapeReader::series_timeline` builds the timeline from the entries in sample order. A chunk of a closed piece takes
+its grid and scale from the final index's [stretch](#stretches-of-a-series-track) that holds its samples. It does so
+when its first and last tick are its samples' on that grid. Such a piece reads no chunk head for its timeline.
+
+A piece read from its checkpoints or by a scan has no stretches. There a chunk goes on from the grid of its tile's
+chunk before it when three things hold:
 
 - its entry isn't marked;
 - it follows that chunk with no samples between, and comes after every chunk taken so far in the file;
@@ -2559,8 +2607,8 @@ The reader reads any other chunk's head:
 - one whose ticks don't fit.
 
 In an unclosed piece past its last checkpoint, a grid track's entries carry no tile number: the reader reads their
-heads for it. Over ten hours at 48 kHz in 1 MiB chunks, the timeline reads one head per grid or scale, per piece and
-per lost chunk.
+heads for it. Over ten hours at 48 kHz in 1 MiB chunks, the timeline of a closed piece reads no head.
+Read by a scan, it reads one head per grid or scale, per piece and per lost chunk.
 
 The ticks don't guard against a mark left out, since a new grid may keep a chunk's first and last tick. Take 48 kHz
 on a 1 ns clock, a period of 62500/3. A grid restarted at sample 4 on its own tick keeps them for a chunk of 8 samples,
@@ -3036,6 +3084,7 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `INDEX_LEN_MAX` | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 | `CHECKPOINT_ENTRIES_MAX` | 8191 | entries a writer puts in a checkpoint index block |
 | `INDEX_PAGE_ENTRIES_MAX` | 65536 | the entries of one page of a final index's track list |
+| `STRETCH_SCALE_LEN_MAX` | 15 | the scale bytes of a final index's stretch row |
 | `NODE_SHIFT_MAX` | 62 | a summary node's items, as a power of 2 |
 | `LEVEL_MAX` | 15 | a summary tree's level |
 | `SCALE_LEN_MAX` | 64 | the scale bytes of a series chunk or summary |
@@ -3070,6 +3119,7 @@ would pass one:
 | `RELAY_HELD_BYTES_MAX` | 128 MiB | what the groups of puts a relay holds at once cost: each record's bytes and overhead |
 | `RELAY_RECORD_OVERHEAD` | 512 | what a record of a group a relay holds costs besides its bytes |
 | `VERIFY_LISTS_MAX` | 466432 | the track lists of a final index one verify takes |
+| `VERIFY_STRETCHES_MAX` | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 | `TRACKS_PER_PIECE_MAX` | 466430 | the tracks with data in one piece, so its close fits a block |
 | `HEAD_TRACKS_MAX` | 699006 | the tracks a piece head carries over the chain, so the head fits a block |
 | `CLOSE_SUMMARY_MAX` | 1 MiB | the body of the summary block a close names |

@@ -10,20 +10,31 @@ use alloc::vec::Vec;
 
 use super::{
     CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy,
-    STATE_TRACK_ID, block_len, checkpoint_len, index_len, write_index,
+    STATE_TRACK_ID, STRETCH_LEN, StretchRow, TrackStretches, block_len, checkpoint_len, index_len,
+    is_stretched, write_index,
 };
 use crate::bytes::le_u8;
 use crate::chunk::len_u64;
 use crate::piece::{OwnerId, TrackHash, TrackRange, TrackStart, UnitHash};
-use crate::{Block, BlockKind, Chunk, HEADER_LEN, MAX_BLOCK_LEN, VERSION};
+use crate::series::{SeriesGrid, marks};
+use crate::{Block, BlockKind, Chunk, ChunkHead, HEADER_LEN, MAX_BLOCK_LEN, VERSION};
 
 /// Most entries in one final index block.
 const FINAL_ENTRIES_MAX: usize = (MAX_BLOCK_LEN >> 1) / ENTRY_LEN;
+/// Most bytes of the directory, page rows, stretch rows and entries of one final index block: a block's past its
+/// head and CRC.
+const FINAL_BYTES_MAX: usize = MAX_BLOCK_LEN - block_len(0, 0, 0, 0);
+/// Fewest entries a final block takes of a track it starts with: each with a page and a stretch of its own.
+const FINAL_ENTRIES_LEAST: usize = {
+    let dense = (FINAL_BYTES_MAX - super::TRACK_LEN) / (ENTRY_LEN + super::PAGE_LEN + STRETCH_LEN);
+    if dense < FINAL_ENTRIES_MAX {
+        dense
+    } else {
+        FINAL_ENTRIES_MAX
+    }
+};
 
-const _: () = assert!(
-    block_len(FINAL_ENTRIES_MAX, FINAL_ENTRIES_MAX, FINAL_ENTRIES_MAX) <= MAX_BLOCK_LEN,
-    "a final block of a track and a page per entry fits a block"
-);
+const _: () = assert!(FINAL_ENTRIES_LEAST > 0, "a final block takes an entry");
 
 /// A track in a piece: its id and owner.
 pub(crate) type TrackIdent = (TrackId, OwnerId);
@@ -78,6 +89,13 @@ pub(crate) struct Indexer {
     /// The piece is below [Integrity::Full](crate::Integrity::Full): its entries are marked unhashed, no unit goes
     /// into a track's hash, and each close row's hash is absent (zero, marked incomplete)
     unhashed: bool,
+    /// The grid of each series chunk of level 0 placed, by offset: its stretches in the final index
+    grids: BTreeMap<u64, SeriesGrid>,
+    /// The newest of those chunks of each track and tile in sample order ([marks])
+    newest: BTreeMap<marks::Key, marks::Newest>,
+    /// Stretches the chunks placed make at most: one per chunk that doesn't go on from the newest of its track and
+    /// tile, at its end on its grid
+    stretches_upper: usize,
 }
 
 impl Indexer {
@@ -308,7 +326,21 @@ impl Indexer {
     /// with what its entry carries beside its head (`extras`). Its CRC is not checked again: a chunk block's head is
     /// read by its head CRC.
     pub(crate) fn placed(&mut self, offset: u64, bytes: &[u8], extras: ChunkExtras) {
-        let mut entries = of_placed(offset, bytes, extras);
+        let (mut entries, head) = of_placed(offset, bytes, extras);
+        if let Some(head) = head
+            && let Some((key, chunk)) = marks::of(&head)
+            && let Some(grid) = head.grid
+        {
+            self.grids.insert(offset, grid);
+            let newest = self.newest.get(&key).copied();
+            if newest.is_none_or(|n| !n.followed_by(&chunk, head.first_item)) {
+                self.stretches_upper = self.stretches_upper.saturating_add(1);
+            }
+            self.newest.insert(
+                key,
+                newest.map_or(chunk, |n| n.then(chunk, head.first_item)),
+            );
+        }
         if self.unhashed {
             for e in &mut entries {
                 e.unhashed = true;
@@ -377,6 +409,7 @@ impl Indexer {
             .filter(|e| e.offset == offset && e.track_id == STATE_TRACK_ID)
             .count();
         self.states = self.states.saturating_sub(states);
+        self.grids.remove(&offset);
         self.all.retain(|e| e.offset != offset);
         self.pending.retain(|e| e.offset != offset);
         if matches!(gone.kind, BlockKind::Events | BlockKind::Series)
@@ -406,20 +439,22 @@ impl Indexer {
     }
 
     /// Bytes the final index of the entries so far takes at most: the entries, and each block's head, directory, page
-    /// rows and CRC. It is cut into blocks of at most [FINAL_ENTRIES_MAX] entries, a track starting a new one at
-    /// worst, and lists each track once per block, each list's last page part full; the tracks counted are those
-    /// with a range, the state records and the records blocks.
+    /// rows, stretch rows and CRC. It is cut into blocks of at least [FINAL_ENTRIES_LEAST] entries, a track starting a
+    /// new one at worst, and lists each track once per block, each list's last page part full and its stretches cut
+    /// once more; the tracks counted are those with a range, the state records and the records blocks.
     pub(crate) fn final_bytes_upper(&self) -> usize {
         let entries = self.all.len();
         let tracks = self.tracks.len().saturating_add(2);
-        let blocks = entries.div_ceil(FINAL_ENTRIES_MAX).saturating_add(tracks);
+        let blocks = entries.div_ceil(FINAL_ENTRIES_LEAST).saturating_add(tracks);
         let rows = tracks.saturating_add(blocks);
         let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
         let pages = entries.div_ceil(per_page).saturating_add(rows);
-        block_len(0, 0, 0)
+        let stretches = self.stretches_upper.saturating_add(rows);
+        block_len(0, 0, 0, 0)
             .saturating_mul(blocks)
             .saturating_add(rows.saturating_mul(super::TRACK_LEN))
             .saturating_add(pages.saturating_mul(super::PAGE_LEN))
+            .saturating_add(stretches.saturating_mul(STRETCH_LEN))
             .saturating_add(entries.saturating_mul(ENTRY_LEN))
     }
 
@@ -457,8 +492,8 @@ impl Indexer {
         };
         let n = self.pending.len().min(CHECKPOINT_ENTRIES_MAX);
         let listed = self.pending.get(..n).unwrap_or_default();
-        let mut buf = vec![0u8; index_len(&head, listed)];
-        write_index(&mut buf, id, &head, listed)?;
+        let mut buf = vec![0u8; index_len(&head, listed, &[])];
+        write_index(&mut buf, id, &head, listed, &[])?;
         self.pending.drain(..n);
         self.since = 0;
         self.chained = Some(offset);
@@ -495,7 +530,9 @@ impl Indexer {
     }
 
     /// Every entry since the last close (all of them before the first), sorted for the final index, cut into the
-    /// parts one final block each holds: whole tracks while they fit, a track longer than a block over several.
+    /// parts one final block each holds: whole tracks while they fit, a track longer than a block over several. A part
+    /// holds at most [FINAL_ENTRIES_MAX] entries and [FINAL_BYTES_MAX] bytes, counting each list's row and pages and
+    /// a stretch per series chunk of level 0.
     pub(crate) fn final_parts(&self) -> Vec<Vec<IndexEntry>> {
         let after = self.closed.map(|(at, _)| at);
         let mut all: Vec<IndexEntry> = self
@@ -505,22 +542,58 @@ impl Indexer {
             .copied()
             .collect();
         all.sort_by_key(IndexEntry::order);
+        let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
         let mut parts: Vec<Vec<IndexEntry>> = Vec::new();
+        let mut bytes = 0usize;
         for track in all.chunk_by(|a, b| a.track_id == b.track_id) {
-            for run in track.chunks(FINAL_ENTRIES_MAX) {
-                match parts.last_mut() {
-                    Some(p)
-                        if p.len()
-                            .checked_add(run.len())
-                            .is_some_and(|n| n <= FINAL_ENTRIES_MAX) =>
-                    {
-                        p.extend_from_slice(run);
+            let mut rest = track;
+            while !rest.is_empty() {
+                // the rest of the track joins the last part when it fits whole, else starts a part of its own
+                if let Some(p) = parts.last_mut() {
+                    let room = FINAL_ENTRIES_MAX.saturating_sub(p.len());
+                    let (n, len) = fit(rest, per_page, room, FINAL_BYTES_MAX.saturating_sub(bytes));
+                    if n == rest.len() {
+                        p.extend_from_slice(rest);
+                        bytes = bytes.saturating_add(len);
+                        break;
                     }
-                    _ => parts.push(run.to_vec()),
                 }
+                let (n, len) = fit(rest, per_page, FINAL_ENTRIES_MAX, FINAL_BYTES_MAX);
+                debug_assert!(n > 0, "a part of its own takes FINAL_ENTRIES_LEAST entries");
+                // at least one entry a part, so the cut ends
+                let (run, tail) = rest.split_at(n.clamp(1, rest.len()));
+                parts.push(run.to_vec());
+                bytes = len;
+                rest = tail;
             }
         }
         parts
+    }
+
+    /// The stretches of each series track of `part` (sorted by track id), of its chunks of level 0 there, by the
+    /// grids their heads carried; none for a track of a chunk whose grid this writer doesn't know (a damaged one a
+    /// resume keeps), of two grids or scales over the same samples, or of a scale a stretch row doesn't hold.
+    fn part_stretches(&self, part: &[IndexEntry]) -> Vec<(super::TrackId, Vec<StretchRow>)> {
+        let mut out = Vec::new();
+        for track in part.chunk_by(|a, b| a.track_id == b.track_id) {
+            let mut chunks: Vec<&IndexEntry> = track.iter().filter(|e| is_stretched(e)).collect();
+            let (Some(first), false) = (chunks.first(), chunks.is_empty()) else {
+                continue;
+            };
+            let track_id = first.track_id;
+            chunks.sort_by_key(|e| (e.first_item, e.offset));
+            let mut rows = Vec::new();
+            let known = chunks.iter().all(|e| {
+                self.grids.get(&e.offset).is_some_and(|grid| {
+                    let row = StretchRow::of_entry(e, *grid);
+                    row.encode().is_some() && StretchRow::merge(&mut rows, row)
+                })
+            });
+            if known {
+                out.push((track_id, rows));
+            }
+        }
+        out
     }
 
     /// The final index block of `part`, placed at `offset` as block `id`, after the one at `prev`.
@@ -537,8 +610,16 @@ impl Indexer {
             prev,
             page_entries: self.page_entries(),
         };
-        let mut buf = vec![0u8; index_len(&head, part)];
-        write_index(&mut buf, id, &head, part)?;
+        let stretched = self.part_stretches(part);
+        let stretches: Vec<TrackStretches<'_>> = stretched
+            .iter()
+            .map(|(track_id, rows)| TrackStretches {
+                track_id: *track_id,
+                rows,
+            })
+            .collect();
+        let mut buf = vec![0u8; index_len(&head, part, &stretches)];
+        write_index(&mut buf, id, &head, part, &stretches)?;
         Ok(buf)
     }
 
@@ -721,9 +802,35 @@ impl ChunkExtras {
     }
 }
 
-/// The entries of the block `bytes` (exactly one) a writer placed at `offset`: a chunk block's head is checked by its
-/// head CRC alone, without a pass over the payload; other blocks by their CRC.
-fn of_placed(offset: u64, bytes: &[u8], extras: ChunkExtras) -> Vec<IndexEntry> {
+/// How many of a track's entries `run`, from its first, fit a final block with `entries` entries and `bytes` bytes of
+/// room, as one list of pages of `per_page` entries, and the bytes they take: the list's row, its page rows, the
+/// entries, and a stretch row per series chunk of level 0.
+fn fit(run: &[IndexEntry], per_page: usize, entries: usize, bytes: usize) -> (usize, usize) {
+    let mut taken = (0usize, super::TRACK_LEN);
+    for e in run.iter().take(entries) {
+        let (n, len) = taken;
+        let page = if n.is_multiple_of(per_page) {
+            super::PAGE_LEN
+        } else {
+            0
+        };
+        let stretch = if is_stretched(e) { STRETCH_LEN } else { 0 };
+        let next = len.saturating_add(ENTRY_LEN.saturating_add(page).saturating_add(stretch));
+        if next > bytes {
+            break;
+        }
+        taken = (n.saturating_add(1), next);
+    }
+    taken
+}
+
+/// The entries of the block `bytes` (exactly one) a writer placed at `offset`, and its head when it is a chunk: a chunk
+/// block's head is checked by its head CRC alone, without a pass over the payload; other blocks by their CRC.
+fn of_placed(
+    offset: u64,
+    bytes: &[u8],
+    extras: ChunkExtras,
+) -> (Vec<IndexEntry>, Option<ChunkHead>) {
     let chunk = bytes.len() > HEADER_LEN
         && le_u8(bytes, 4) == Some(VERSION)
         && le_u8(bytes, 5).is_some_and(|k| {
@@ -731,9 +838,12 @@ fn of_placed(offset: u64, bytes: &[u8], extras: ChunkExtras) -> Vec<IndexEntry> 
         });
     if chunk {
         let Ok(c) = Chunk::read_head(bytes) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
-        return extras.entry(offset, bytes.len(), &c).into_iter().collect();
+        let entries = extras.entry(offset, bytes.len(), &c).into_iter().collect();
+        return (entries, Some(c.head()));
     }
-    Block::read(bytes).map_or_else(|_| Vec::new(), |b| extras.summary_entries(offset, &b))
+    let entries =
+        Block::read(bytes).map_or_else(|_| Vec::new(), |b| extras.summary_entries(offset, &b));
+    (entries, None)
 }

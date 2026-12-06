@@ -25,12 +25,12 @@ const CHUNK: u64 = 1 << 19;
 const GAP: i64 = 5_000_000;
 
 /// 48 kHz on a 1 ns clock.
-fn period() -> Ratio64 {
+pub(crate) fn period() -> Ratio64 {
     Ratio64::new(62_500, 3).unwrap()
 }
 
 /// The definitions of one i16 series track at 48 kHz, its number and id.
-fn defs() -> (Definitions, TrackNum, TrackId) {
+pub(crate) fn defs() -> (Definitions, TrackNum, TrackId) {
     let mut defs = Definitions::new();
     let clock = defs
         .define_clock(ClockSpec {
@@ -61,14 +61,14 @@ fn defs() -> (Definitions, TrackNum, TrackId) {
 
 /// One chunk to write: its first sample, its count and its grid.
 #[derive(Copy, Clone, Debug)]
-struct Planned {
-    first: u64,
-    count: u32,
-    grid: SeriesGrid,
+pub(crate) struct Planned {
+    pub(crate) first: u64,
+    pub(crate) count: u32,
+    pub(crate) grid: SeriesGrid,
 }
 
 impl Planned {
-    fn head(&self, track: TrackNum, id: TrackId) -> ChunkHead {
+    pub(crate) fn head(&self, track: TrackNum, id: TrackId) -> ChunkHead {
         let (first_tick, last_tick) = self
             .grid
             .chunk_ticks(period(), ItemNum::new(self.first), self.count)
@@ -93,7 +93,7 @@ impl Planned {
 
 /// Stretches `stretch` samples long, `n` of them, in chunks of at most `chunk`: the scale changes at each stretch,
 /// and a new grid starts after a gap at each stretch `gaps` names. Whether each chunk starts a grid or scale too.
-fn plan(n: u64, stretch: u64, chunk: u64, gaps: &[u64]) -> Vec<(Planned, bool)> {
+pub(crate) fn plan(n: u64, stretch: u64, chunk: u64, gaps: &[u64]) -> Vec<(Planned, bool)> {
     let mut out = vec![];
     let mut grid = SeriesGrid::start(0, 1_000, Magnitude::ONE);
     for s in 0..n {
@@ -120,7 +120,7 @@ fn plan(n: u64, stretch: u64, chunk: u64, gaps: &[u64]) -> Vec<(Planned, bool)> 
 }
 
 /// A samples column of `count` zeros in DELTA, made once per count.
-fn column(cache: &mut BTreeMap<u32, Vec<u8>>, count: u32) -> (ColumnSpec, &[u8]) {
+pub(crate) fn column(cache: &mut BTreeMap<u32, Vec<u8>>, count: u32) -> (ColumnSpec, &[u8]) {
     let bytes = cache.entry(count).or_insert_with(|| {
         let shape = SampleShape::new(i16::ELEMENT, 1);
         let zeros = vec![0i16; count as usize];
@@ -158,7 +158,7 @@ impl ByteSource for Noted<'_> {
 }
 
 /// The level 0 series entries of track `id` in piece 0 of `r`, in sample order.
-fn entries<S: ByteSource>(r: &TapeReader<S>, id: TrackId) -> Vec<IndexEntry> {
+pub(crate) fn entries<S: ByteSource>(r: &TapeReader<S>, id: TrackId) -> Vec<IndexEntry> {
     let mut e: Vec<_> = r
         .track_entries(0, id)
         .unwrap()
@@ -170,7 +170,7 @@ fn entries<S: ByteSource>(r: &TapeReader<S>, id: TrackId) -> Vec<IndexEntry> {
 }
 
 /// The timeline of track `id` in piece 0 of `r` from every chunk head.
-fn from_every_head<S: ByteSource>(r: &TapeReader<S>, id: TrackId) -> SeriesTimeline
+pub(crate) fn from_every_head<S: ByteSource>(r: &TapeReader<S>, id: TrackId) -> SeriesTimeline
 where
     S::Error: core::fmt::Debug,
 {
@@ -185,9 +185,9 @@ where
 }
 
 /// Ten hours of 48 kHz in 1 MiB chunks, the scale changing every hour and a new grid after a gap at hours 3 and 7,
-/// two chunks lost, in a chain cut every 1000 chunks: the timeline of each piece from its index reads the heads of
-/// the chunks where a grid or scale starts, where the piece starts and after the lost ones, and no other; it is the
-/// one from every head.
+/// two chunks lost, in a chain cut every 1000 chunks: the timeline of each piece from its final index's stretches
+/// reads no chunk head; from entries a walk gives, it reads the heads of the chunks where a grid or scale starts,
+/// where the piece starts and after the lost ones, and no other. Either is the one from every head.
 #[test]
 fn a_ten_hour_series_reads_a_head_per_grid_not_per_chunk() {
     let (defs, track, id) = defs();
@@ -266,23 +266,38 @@ fn a_ten_hour_series_reads_a_head_per_grid_not_per_chunk() {
         );
         assert!(starts_here.iter().all(|s| marked.contains(s)));
         let start = r.pieces()[0].start;
-        src.reads.borrow_mut().clear();
-        let (t, errors) = r.series_timeline(0, id, period()).unwrap();
-        assert!(errors.is_empty(), "{errors:?}");
         let at: BTreeMap<u64, u64> = es
             .iter()
             .map(|e| (start + e.offset, e.first_item.get()))
             .collect();
-        let mut read: Vec<u64> = src
-            .reads
-            .borrow()
-            .iter()
-            .filter(|(o, len)| *len == CHUNK_HEAD_PREFIX && at.contains_key(o))
-            .map(|(o, _)| at[o])
-            .collect();
-        read.sort_unstable();
+        // the first sample of each chunk whose head the timeline of `r` reads
+        let heads_read = |r: &TapeReader<&Noted<'_>>| {
+            src.reads.borrow_mut().clear();
+            let (t, errors) = r.series_timeline(0, id, period()).unwrap();
+            assert!(errors.is_empty(), "{errors:?}");
+            let mut read: Vec<u64> = src
+                .reads
+                .borrow()
+                .iter()
+                .filter(|(o, len)| *len == CHUNK_HEAD_PREFIX && at.contains_key(o))
+                .map(|(o, _)| at[o])
+                .collect();
+            read.sort_unstable();
+            assert_eq!(t, from_every_head(r, id));
+            read
+        };
+        // the final index states the stretches: no head read
+        assert!(r.series_stretches(0, id).unwrap().is_some());
+        assert_eq!(heads_read(&r), Vec::<u64>::new());
+        // a walk of the bytes states none: a head per grid or scale, piece start and lost chunk
+        let scan = ww_tape::OpenOptions {
+            medium: ww_tape::Medium::Raw,
+            ..ww_tape::OpenOptions::default()
+        };
+        let walked = TapeReader::open_with(&src, scan).unwrap();
+        assert_eq!(walked.series_stretches(0, id).unwrap(), None);
+        let read = heads_read(&walked);
         assert_eq!(read, want);
-        assert_eq!(t, from_every_head(&r, id));
         heads += read.len();
         chunks += es.len();
     }
@@ -295,7 +310,7 @@ fn a_ten_hour_series_reads_a_head_per_grid_not_per_chunk() {
 }
 
 /// Write `planned` but the chunks `skip` names into one piece; its bytes.
-fn one_piece(planned: &[(Planned, bool)], skip: &[usize]) -> Vec<u8> {
+pub(crate) fn one_piece(planned: &[(Planned, bool)], skip: &[usize]) -> Vec<u8> {
     let (defs, track, id) = defs();
     let mut w = crate::resume::begin(0);
     let mut cache = BTreeMap::new();
@@ -427,8 +442,9 @@ fn chunk_at(bytes: &[u8], first: u64) -> usize {
     panic!("no chunk at sample {first}")
 }
 
-/// A hostile file: a grid start left unmarked shows in its ticks and the timeline reads right; a scale start left
-/// unmarked, or a mark where nothing starts, reads with no panic and verify names the chunk.
+/// A hostile file: a grid start left unmarked, a scale start left unmarked or a mark where nothing starts: the
+/// timeline from the final index's stretches reads right; from a walk's entries a grid start left unmarked shows in
+/// its ticks and reads right, the others read with no panic; verify names the chunk.
 #[test]
 fn a_missing_or_extra_mark_is_caught() {
     let (_, _, id) = defs();
@@ -443,7 +459,17 @@ fn a_missing_or_extra_mark_is_caught() {
         forge_mark(&mut bad, at, on);
         let r = TapeReader::open(&bad[..]).unwrap();
         assert_eq!(entries(&r, id)[k].grid_start, on);
+        // the final index's stretches give each chunk its grid, whatever the marks say
         let (t, errors) = r.series_timeline(0, id, period()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(t, want, "chunk {k}");
+        // a walk's entries follow the marks
+        let scan = ww_tape::OpenOptions {
+            medium: ww_tape::Medium::Raw,
+            ..ww_tape::OpenOptions::default()
+        };
+        let walked = TapeReader::open_with(&bad[..], scan).unwrap();
+        let (t, errors) = walked.series_timeline(0, id, period()).unwrap();
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(t == want, timeline_right, "chunk {k}");
         match r.verify(0) {

@@ -279,8 +279,8 @@ fn forge_index(bytes: &mut [u8], edit: impl Fn(&mut ww_tape::index::IndexEntry))
             page_entries: u32::try_from(ix.entries_per_page()).unwrap(),
         };
         let id = ww_tape::BlockId::new(block.session, block.seq);
-        let mut buf = vec![0u8; index_len(&head, &entries)];
-        let n = write_index(&mut buf, id, &head, &entries).unwrap();
+        let mut buf = vec![0u8; index_len(&head, &entries, &[])];
+        let n = write_index(&mut buf, id, &head, &entries, &[]).unwrap();
         assert_eq!(n, len, "the forged index keeps its length");
         bytes[at..at + n].copy_from_slice(&buf[..n]);
     }

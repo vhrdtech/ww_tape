@@ -1,6 +1,7 @@
 //! Index, close, piece head and tail blocks: an index's entry offset, directory, self and previous offsets, entry
 //! length and entries (flags, range pair, unit hash, a keyed state record's key length, head and hash among them;
-//! entries longer than [ENTRY_LEN] or as long as [ENTRY_READ_LEN], well formed or not); a close's offsets and track
+//! entries longer than [ENTRY_LEN] or as long as [ENTRY_READ_LEN], well formed or not; a final index's page rows and
+//! stretch rows); a close's offsets and track
 //! ranges; a piece head's tracks and integrity level; a tail's piece length and close offset.
 
 use ww_tape::ItemNum;
@@ -12,8 +13,8 @@ use ww_tape::TrackId;
 use ww_tape::TrackNum;
 use ww_tape::index::{
     CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, ENTRY_READ_LEN, INDEX_LEN_MAX, INDEX_PAGE_ENTRIES_MAX,
-    IndexEntry, IndexHead, IndexKind, PAGE_LEN, PageRow, STATE_TRACK_ID, TRACK_LEN, index_len,
-    write_index,
+    IndexEntry, IndexHead, IndexKind, PAGE_LEN, PageRow, STATE_TRACK_ID, STRETCH_LEN, StretchRow,
+    TRACK_LEN, TrackStretches, index_len, write_index,
 };
 use ww_tape::piece::{
     Close, CloseReason, ContentHash, OwnerId, PieceHead, PieceId, PieceIdent, REMOVED_PIECES_MAX,
@@ -108,8 +109,9 @@ pub(crate) fn entry_fields(at: usize) -> [Field<'static>; 18] {
 }
 
 /// Compute an index block's CRCs again from what its head says: the page rows and CRC of each track whose entries
-/// changed, each track's rows CRC, the head CRC and the block CRC; a head whose offsets don't fit keeps its old CRCs
-/// there. A page row hit alone stays, under a good rows CRC, so a reader meets a row that doesn't match its entries.
+/// changed, each track's rows and stretches CRCs, the head CRC and the block CRC; a head whose offsets don't fit
+/// keeps its old CRCs there. A page row hit alone stays, under a good rows CRC, so a reader meets a row that doesn't
+/// match its entries; a stretch row hit stays under a good stretches CRC.
 pub(crate) fn reseal_index(b: &mut [u8]) {
     let entries_at = get(b, 32, 4) as usize;
     let tracks = get(b, 36, 4) as usize;
@@ -119,6 +121,8 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
     let page_entries = if paged { get(b, 60, 4) as usize } else { 0 };
     let dir_end = dir_at.saturating_add(tracks.saturating_mul(track_len));
     if dir_end <= entries_at && dir_end <= b.len() {
+        // the stretch rows follow every list's page rows
+        let stretches_at = page_rows_end(b, dir_at, track_len, tracks, page_entries);
         for t in 0..tracks {
             let at = dir_at + t * track_len;
             let first = get(b, at + 8, 4) as usize;
@@ -165,6 +169,19 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 let crc = crc32c(&[rows]);
                 b[at + 24..at + 28].copy_from_slice(&crc.to_le_bytes());
             }
+            let first_stretch = get(b, at + 32, 4) as usize;
+            let n = get(b, at + 36, 4) as usize;
+            let from = first_stretch
+                .checked_mul(STRETCH_LEN)
+                .and_then(|o| o.checked_add(stretches_at));
+            let to = n
+                .checked_mul(STRETCH_LEN)
+                .zip(from)
+                .and_then(|(n, f)| n.checked_add(f));
+            if let Some(rows) = from.zip(to).and_then(|(f, t)| span(b, f, t)) {
+                let crc = crc32c(&[rows]);
+                b[at + 40..at + 44].copy_from_slice(&crc.to_le_bytes());
+            }
         }
     }
     if let (Some(a), Some(c)) = (span(b, 0, 28), span(b, 32, dir_end)) {
@@ -172,6 +189,26 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
         b[28..32].copy_from_slice(&crc.to_le_bytes());
     }
     seal(b);
+}
+
+/// Where the page rows of a paged index's `tracks` lists end, each list's count read from its directory row, for a
+/// directory that fits in `b`; its end else.
+fn page_rows_end(
+    b: &[u8],
+    dir_at: usize,
+    track_len: usize,
+    tracks: usize,
+    page_entries: usize,
+) -> usize {
+    let dir_end = dir_at.saturating_add(tracks.saturating_mul(track_len));
+    if dir_end > b.len() {
+        return dir_end;
+    }
+    (0..tracks)
+        .map(|t| (get(b, dir_at + t * track_len + 12, 4) as usize).div_ceil(page_entries.max(1)))
+        .fold(0usize, usize::saturating_add)
+        .saturating_mul(PAGE_LEN)
+        .saturating_add(dir_end)
 }
 
 /// The page rows of a track's entries, `page_entries` a page; none for a checkpoint's 0.
@@ -290,10 +327,53 @@ pub(crate) fn index_block(
         // pages of 1 to 8 entries, a track over several, and at most 3 pages a track: rows stay within 1 KiB
         page_entries: (1 + u32::from(d.u8() % 8)).max(entries.len().div_ceil(3) as u32),
     };
-    let mut buf = vec![0u8; index_len(&head, entries)];
-    let n = write_index(&mut buf, id, &head, entries).expect("a valid index");
+    // a final index at times states its series tracks' stretches, each track on a grid of its own
+    let stretched = match kind {
+        IndexKind::Final if d.bool() => stretches_of(d, entries),
+        _ => Vec::new(),
+    };
+    let stretches: Vec<_> = stretched
+        .iter()
+        .map(|(track_id, rows)| TrackStretches {
+            track_id: *track_id,
+            rows,
+        })
+        .collect();
+    let mut buf = vec![0u8; index_len(&head, entries, &stretches)];
+    let n = write_index(&mut buf, id, &head, entries, &stretches).expect("a valid index");
     buf.truncate(n);
     buf
+}
+
+/// The stretches of each track of `entries` (sorted by track) with series chunks of level 0, each track's on a grid
+/// drawn from the input: first at sample 0, at a tick and a scale of 1 or 10^-3.
+fn stretches_of(d: &mut Draw<'_>, entries: &[IndexEntry]) -> Vec<(TrackId, Vec<StretchRow>)> {
+    let mut out = Vec::new();
+    for track in entries.chunk_by(|a, b| a.track_id == b.track_id) {
+        let mut chunks: Vec<_> = track
+            .iter()
+            .filter(|e| e.kind == BlockKind::Series && e.level == 0)
+            .collect();
+        chunks.sort_by_key(|e| e.first_item);
+        let scale = if d.bool() {
+            exact_units::Magnitude::ONE
+        } else {
+            exact_units::Magnitude::pow10(-3)
+        };
+        let grid = ww_tape::series::SeriesGrid::start(0, i64::from(d.u8()), scale);
+        let mut rows = Vec::new();
+        for e in &chunks {
+            let row = StretchRow::of_entry(e, grid);
+            assert!(
+                StretchRow::merge(&mut rows, row),
+                "chunks in sample order on one grid"
+            );
+        }
+        if let Some(e) = chunks.first() {
+            out.push((e.track_id, rows));
+        }
+    }
+    out
 }
 
 /// Hostile values over an index block's head, directory or entries.
@@ -316,9 +396,13 @@ pub(crate) fn hit_index(d: &mut Draw<'_>, b: &mut [u8]) {
                 Field::new(at, 8, &[]),
                 Field::new(at + 8, 4, &n),
                 Field::new(at + 12, 4, &n),
-                // the list's first page, and its reserved bytes, which a reader doesn't read
                 Field::new(at + 20, 4, &n),
-                Field::new(at + 28, 4, &[]),
+                // the list's flags (bit 0: stretches stated), first stretch and stretches
+                Field::new(at + 28, 4, &[0, 1, 2]),
+                Field::new(at + 32, 4, &n),
+                Field::new(at + 36, 4, &n),
+                // the list's reserved bytes, which a reader doesn't read
+                Field::new(at + 44, 4, &[]),
             ];
             hit_some(d, b, &fields);
         }
@@ -337,6 +421,26 @@ pub(crate) fn hit_index(d: &mut Draw<'_>, b: &mut [u8]) {
                 Field::new(at + 32, 8, &[]),
                 Field::new(at + 40, 8, &[]),
                 Field::new(at + 48, 8, &[]),
+                Field::new(at + 56, 8, &[]),
+            ];
+            hit_some(d, b, &fields);
+        }
+        8 => {
+            // a stretch row's fields: its samples, ticks, grid, scale length, scale and padding
+            let (dir_at, track_len) = dir_layout(b);
+            let page_entries = get(b, 60, 4) as usize;
+            let rows_at = page_rows_end(b, dir_at, track_len, tracks, page_entries);
+            let rows = entries_at.saturating_sub(rows_at) / STRETCH_LEN;
+            let at = rows_at.saturating_add(d.below(rows + 1) * STRETCH_LEN);
+            let fields = [
+                Field::new(at, 8, &[0, u64::MAX]),
+                Field::new(at + 8, 8, &[0, u64::MAX]),
+                Field::new(at + 16, 8, &[]),
+                Field::new(at + 24, 8, &[]),
+                Field::new(at + 32, 8, &[u64::MAX]),
+                Field::new(at + 40, 8, &[]),
+                Field::new(at + 48, 1, &[0, 15, 16, 255]),
+                Field::new(at + 49, 7, &[]),
                 Field::new(at + 56, 8, &[]),
             ];
             hit_some(d, b, &fields);

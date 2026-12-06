@@ -10,15 +10,18 @@ benchmarks, golden files and book pages.
 
 - A final index pages each track's entries; readers older than this one refuse it (FMT-18).
 - Final indexes written before paged indexes no longer read or verify; a scan (`Medium::Raw`) still reads their pieces (FMT-18).
+- A final index's track rows are 48 bytes, followed by stretch rows; older readers refuse it (FMT-19).
 
 ### Features
 
 - `TapeReader::track_pages` and `page_entries`: a track's index entries a page at a time, each page checked alone (FMT-18).
 - `GridFollow` and `EntrySpan`: the rule `series_timeline` follows a grid through index entries by, for other readers (FMT-16).
+- `TapeReader::series_stretches`, `StretchRow`: a series track's runs on one grid, from the final index (FMT-19).
+- `series_timeline` of a closed piece reads no chunk head; verify checks each chunk against its stretch (FMT-19).
 
 ### Fixes
 
-- A series chunk appended after a close goes on from the newest chunk before the close, so it carries the grid start mark only where due and the piece verifies (FMT-16).
+- A series chunk appended after a close is marked a grid start only where due, so the piece verifies (FMT-16).
 
 ## [0.21.0] - 2026-12-05
 

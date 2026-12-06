@@ -654,6 +654,10 @@ fn page_caps() -> Vec<(&'static str, u64)> {
             "INDEX_PAGE_ENTRIES_MAX",
             ww_tape::index::INDEX_PAGE_ENTRIES_MAX.into(),
         ),
+        (
+            "STRETCH_SCALE_LEN_MAX",
+            ww_tape::index::STRETCH_SCALE_LEN_MAX as u64,
+        ),
         ("NODE_SHIFT_MAX", ww_tape::summary::NODE_SHIFT_MAX.into()),
         ("LEVEL_MAX", ww_tape::summary::LEVEL_MAX.into()),
         ("SCALE_LEN_MAX", ww_tape::series::SCALE_LEN_MAX as u64),
@@ -709,6 +713,10 @@ fn walk_caps() -> Vec<(&'static str, u64)> {
             ww_tape::RELAY_RECORD_OVERHEAD as u64,
         ),
         ("VERIFY_LISTS_MAX", ww_tape::reader::VERIFY_LISTS_MAX as u64),
+        (
+            "VERIFY_STRETCHES_MAX",
+            ww_tape::reader::VERIFY_STRETCHES_MAX as u64,
+        ),
         ("TRACKS_PER_PIECE_MAX", ww_tape::TRACKS_PER_PIECE_MAX as u64),
         ("HEAD_TRACKS_MAX", ww_tape::HEAD_TRACKS_MAX as u64),
         (

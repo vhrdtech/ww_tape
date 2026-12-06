@@ -16,6 +16,10 @@
 //! and a series' chunks may come out of sample order. The row's fields are read from every entry's bytes alike, whatever its kind: a state
 //! record's entry holds its item hash where a chunk's holds its ticks.
 //!
+//! A final index also states, for each series track it lists, the **stretches** of its chunks of level 0: each run of
+//! samples on one grid at one scale ([StretchRow]). A reader takes a chunk's grid from them without
+//! reading its head ([IndexBlock::list_stretches]).
+//!
 //! Offsets are counted from the start of the piece (its [piece head](crate::piece), or where its writer started), so
 //! a piece keeps its index when pieces are concatenated. The block header's count is the number of entries; bytes
 //! 28..32 hold a CRC of the head, and the body starts with where the entries start, as in a chunk block:
@@ -34,8 +38,9 @@
 //!  58 u16  entry length, 128 (a reader reads an entry's first 120 bytes: it takes longer entries, and refuses
 //!          shorter ones than 120)
 //!  60 u32  paged only: entries per page p, 1 to INDEX_PAGE_ENTRIES_MAX
-//!  64 ...  n × track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32,
-//!          CRC-32C of its page rows u32, reserved u32 (written zero, not read)
+//!  64 ...  n × track (TRACK_LEN, 48): id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first
+//!          page u32, CRC-32C of its page rows u32, flags u32 (bit 0: its stretches are stated), first stretch u32,
+//!          stretches u32, CRC-32C of its stretch rows u32, reserved u32 (written zero, not read)
 //!  ...     page rows, 64 bytes each: each track's ⌈count / p⌉ back to back in directory order. Page k of a track
 //!          holds its entries k·p.. of its list, p of them, the last page the rest. A row (PageRow), over its entries:
 //!            0 u32 CRC-32C of their bytes            4 u32 flags: bit 0 an entry has a range (bytes 48..64)
@@ -44,6 +49,12 @@
 //!           40 i64 largest latest end
 //!           48 u64 smallest low of a range (entry flag bit 1), else 0
 //!           56 u64 largest high of a range, else 0
+//!  ...     stretch rows, 64 bytes each (STRETCH_LEN): each track's back to back in directory order, ascending and
+//!          apart, two rows of one grid and scale never touching. A row (StretchRow):
+//!            0 u64 first item                      8 u64 end item
+//!           16 i64 first tick of its first chunk   24 i64 last tick of its last chunk
+//!           32 u64 grid index (at most first item) 40 i64 grid tick
+//!           48 u8  scale length, at most STRETCH_SCALE_LEN_MAX   49 [15] scale bytes, zero past its length
 //!  ...     entries, each:
 //!            0 u64 offset of the block in the piece    8 u32 its length        12 u8 its block kind
 //!           13 u8  summary or overview level (else 0) 14 u8 summary tree      15 u8 flags: bit 0 repeat, bit 1 range, bit 2 unhashed (no unit hash), bit 3 relation break (events chunk) or grid start (series chunk of level 0), bit 4 tile, bit 5 keyed, bit 6 deleted
@@ -113,7 +124,7 @@ const ENTRY_UNIT_AT: usize = 88;
 /// Where an entry's unit hash ends and its reserved bytes start: zero as written, not read.
 const ENTRY_RESERVED_AT: usize = 120;
 /// Bytes of one track in a final index's directory.
-pub const TRACK_LEN: usize = 32;
+pub const TRACK_LEN: usize = 48;
 /// Bytes of the fixed part of a final index's head (32..64).
 pub const INDEX_FIXED_LEN: usize = 32;
 /// Bytes of the fixed part of a checkpoint's head (32..60).
@@ -171,7 +182,8 @@ const ENTRY_FLAGS_AT: usize = 15;
 pub const NONE: u64 = u64::MAX;
 
 const FLAG_FINAL: u16 = 1;
-/// A paged final index: its head holds the entries per page and its directory 32-byte tracks with their page rows.
+/// A paged final index: its head holds the entries per page, and its directory [TRACK_LEN]-byte tracks with their
+/// page rows and stretch rows.
 const FLAG_PAGED: u16 = 2;
 /// Bytes of the header before the head CRC (0..28).
 const PRE_CRC_LEN: usize = 28;
@@ -733,28 +745,43 @@ pub struct TrackList {
     pub first_page: u32,
     /// CRC-32C of its page rows' bytes.
     pub rows_crc: u32,
+    /// The list states the stretches of its series chunks of level 0 ([StretchRow]): all of them, none for a track
+    /// of no such chunk. False where its writer didn't know them all.
+    pub stretches_known: bool,
+    /// Index of its first stretch among the block's stretch rows.
+    pub first_stretch: u32,
+    /// Its stretch rows: none where [Self::stretches_known] is false.
+    pub stretches: u32,
+    /// CRC-32C of its stretch rows' bytes.
+    pub stretches_crc: u32,
 }
 
 impl TrackList {
     fn decode(b: &[u8; TRACK_LEN]) -> Self {
-        #[rustfmt::skip]
-        let [
-            i0, i1, i2, i3, i4, i5, i6, i7,
-            f0, f1, f2, f3, n0, n1, n2, n3, c0, c1, c2, c3, p0, p1, p2, p3,
-            r0, r1, r2, r3, _, _, _, _,
-        ] = *b;
+        let (words, _) = b.as_chunks::<4>();
+        let word = |i: usize| words.get(i).copied().map_or(0, u32::from_le_bytes);
+        let id = b.first_chunk::<8>().copied().map_or(0, u64::from_le_bytes);
         Self {
-            track_id: TrackId::new(u64::from_le_bytes([i0, i1, i2, i3, i4, i5, i6, i7])),
-            first: u32::from_le_bytes([f0, f1, f2, f3]),
-            count: u32::from_le_bytes([n0, n1, n2, n3]),
-            crc: u32::from_le_bytes([c0, c1, c2, c3]),
-            first_page: u32::from_le_bytes([p0, p1, p2, p3]),
-            rows_crc: u32::from_le_bytes([r0, r1, r2, r3]),
+            track_id: TrackId::new(id),
+            first: word(2),
+            count: word(3),
+            crc: word(4),
+            first_page: word(5),
+            rows_crc: word(6),
+            stretches_known: word(7) & TRACK_STRETCHES != 0,
+            first_stretch: word(8),
+            stretches: word(9),
+            stretches_crc: word(10),
         }
     }
 
     fn encode(&self) -> [u8; TRACK_LEN] {
         let mut out = [0u8; TRACK_LEN];
+        let flags = if self.stretches_known {
+            TRACK_STRETCHES
+        } else {
+            0
+        };
         let fields = self
             .track_id
             .get()
@@ -764,7 +791,11 @@ impl TrackList {
             .chain(self.count.to_le_bytes())
             .chain(self.crc.to_le_bytes())
             .chain(self.first_page.to_le_bytes())
-            .chain(self.rows_crc.to_le_bytes());
+            .chain(self.rows_crc.to_le_bytes())
+            .chain(flags.to_le_bytes())
+            .chain(self.first_stretch.to_le_bytes())
+            .chain(self.stretches.to_le_bytes())
+            .chain(self.stretches_crc.to_le_bytes());
         for (d, s) in out.iter_mut().zip(fields) {
             *d = s;
         }
@@ -1020,12 +1051,18 @@ pub(crate) const fn checkpoint_len(entries: usize) -> usize {
     (CHECKPOINT_ENTRIES_AT + CRC_LEN).saturating_add(entries.saturating_mul(ENTRY_LEN))
 }
 
-/// Bytes of a final index block with `entries`, `tracks` directory tracks and `pages` page rows; saturating at
-/// `usize::MAX`, a length over [MAX_BLOCK_LEN] no writer takes.
-pub(crate) const fn block_len(entries: usize, tracks: usize, pages: usize) -> usize {
+/// Bytes of a final index block with `entries`, `tracks` directory tracks, `pages` page rows and `stretches` stretch
+/// rows; saturating at `usize::MAX`, a length over [MAX_BLOCK_LEN] no writer takes.
+pub(crate) const fn block_len(
+    entries: usize,
+    tracks: usize,
+    pages: usize,
+    stretches: usize,
+) -> usize {
     (DIR_AT + CRC_LEN)
         .saturating_add(tracks.saturating_mul(TRACK_LEN))
         .saturating_add(pages.saturating_mul(PAGE_LEN))
+        .saturating_add(stretches.saturating_mul(STRETCH_LEN))
         .saturating_add(entries.saturating_mul(ENTRY_LEN))
 }
 
@@ -1037,15 +1074,20 @@ pub(crate) fn page_count(entries: &[IndexEntry], page_entries: u32) -> usize {
         .fold(0, usize::saturating_add)
 }
 
-/// Bytes of the index block [write_index] writes for `head` and `entries`; saturating at `usize::MAX`, a length over
-/// [MAX_BLOCK_LEN] no writer takes.
-pub fn index_len(head: &IndexHead, entries: &[IndexEntry]) -> usize {
+/// Bytes of the index block [write_index] writes for `head`, `entries` and `stretches`; saturating at `usize::MAX`, a
+/// length over [MAX_BLOCK_LEN] no writer takes.
+pub fn index_len(
+    head: &IndexHead,
+    entries: &[IndexEntry],
+    stretches: &[TrackStretches<'_>],
+) -> usize {
     match head.kind {
         IndexKind::Checkpoint => checkpoint_len(entries.len()),
         IndexKind::Final => block_len(
             entries.len(),
             track_count(entries),
             page_count(entries, head.page_entries),
+            stretch_count(stretches),
         ),
     }
 }
@@ -1086,15 +1128,19 @@ fn head_crc(b: &[u8], head_end: usize) -> Option<u32> {
     Some(d.finalize())
 }
 
-/// Write an index block listing `entries` into `buf`; returns its length ([index_len]).
+/// Write an index block listing `entries` into `buf`, a final index stating `stretches`; returns its length
+/// ([index_len]).
 ///
 /// A final index's entries must be sorted by track id, then offset, the state records of one block in block order,
-/// and its head's entries per page within 1 to [INDEX_PAGE_ENTRIES_MAX].
+/// and its head's entries per page within 1 to [INDEX_PAGE_ENTRIES_MAX]. Its stretches go by ascending track id, each
+/// track's as [StretchRow::merge] joins its chunks: a track of series chunks of level 0 not among them states none
+/// ([TrackList::stretches_known]). A checkpoint states no stretches.
 pub fn write_index(
     buf: &mut [u8],
     id: BlockId,
     head: &IndexHead,
     entries: &[IndexEntry],
+    stretches: &[TrackStretches<'_>],
 ) -> Result<usize, IndexError> {
     let tracks = match head.kind {
         IndexKind::Checkpoint => 0,
@@ -1119,6 +1165,11 @@ pub fn write_index(
                     "entries per page outside 1 to INDEX_PAGE_ENTRIES_MAX",
                 ));
             }
+            if !stretches_fit(entries, stretches) {
+                return Err(IndexError::Invalid(
+                    "stretches out of order, of no track listed, or not holding its chunks",
+                ));
+            }
             track_count(entries)
         }
     };
@@ -1131,8 +1182,9 @@ pub fn write_index(
         ));
     }
     let page_entries = head.pages_of();
-    let (pages, len, dir_at, fixed_len) = match head.kind {
+    let (pages, stretched, len, dir_at, fixed_len) = match head.kind {
         IndexKind::Checkpoint => (
+            0,
             0,
             checkpoint_len(entries.len()),
             CHECKPOINT_ENTRIES_AT,
@@ -1140,8 +1192,9 @@ pub fn write_index(
         ),
         IndexKind::Final => {
             let pages = page_count(entries, page_entries);
-            let len = block_len(entries.len(), tracks, pages);
-            (pages, len, DIR_AT, INDEX_FIXED_LEN)
+            let stretched = stretch_count(stretches);
+            let len = block_len(entries.len(), tracks, pages, stretched);
+            (pages, stretched, len, DIR_AT, INDEX_FIXED_LEN)
         }
     };
     let too_long = IndexError::Invalid("index longer than a block");
@@ -1154,14 +1207,17 @@ pub fn write_index(
     // the parts below sum to len, at most MAX_BLOCK_LEN
     let dir_len = tracks.checked_mul(TRACK_LEN).ok_or(too_long)?;
     let pages_len = pages.checked_mul(PAGE_LEN).ok_or(too_long)?;
+    let stretches_len = stretched.checked_mul(STRETCH_LEN).ok_or(too_long)?;
     let entries_at = dir_at
         .checked_add(dir_len)
         .and_then(|n| n.checked_add(pages_len))
+        .and_then(|n| n.checked_add(stretches_len))
         .ok_or(too_long)?;
     let (header, rest) = buf.split_first_chunk_mut::<HEADER_LEN>().ok_or(short)?;
     let (fixed, rest) = rest.split_at_mut_checked(fixed_len).ok_or(short)?;
     let (dir, rest) = rest.split_at_mut_checked(dir_len).ok_or(short)?;
     let (page_bytes, rest) = rest.split_at_mut_checked(pages_len).ok_or(short)?;
+    let (stretch_bytes, rest) = rest.split_at_mut_checked(stretches_len).ok_or(short)?;
     let (entry_bytes, _) = rest.split_last_chunk_mut::<CRC_LEN>().ok_or(short)?;
 
     put_header(header, BlockKind::Index, len, count, id).ok_or(too_long)?;
@@ -1191,6 +1247,8 @@ pub fn write_index(
     let (dir_slots, _) = dir.as_chunks_mut::<TRACK_LEN>();
     let (page_slots, _) = page_bytes.as_chunks_mut::<PAGE_LEN>();
     let mut page_slots = page_slots.iter_mut();
+    let (stretch_slots, _) = stretch_bytes.as_chunks_mut::<STRETCH_LEN>();
+    let mut stretch_slots = stretch_slots.iter_mut();
     // a checkpoint has no track: its entries per page, 0, cut no page
     let page_len = u32_len(page_entries)
         .checked_mul(ENTRY_LEN)
@@ -1199,6 +1257,7 @@ pub fn write_index(
     let mut rest: &[u8] = entry_bytes;
     let mut first = 0u32;
     let mut first_page = 0u32;
+    let mut first_stretch = 0u32;
     for (slot, track) in dir_slots
         .iter_mut()
         .zip(entries.chunk_by(|a, b| a.track_id == b.track_id))
@@ -1215,17 +1274,38 @@ pub fn write_index(
             *page_slots.next().ok_or(short)? = row;
             pages = pages.checked_add(1).ok_or(too_long)?;
         }
+        let track_id = track.first().map_or(RECORDS_TRACK_ID, |e| e.track_id);
+        let given = stretches
+            .binary_search_by_key(&track_id, |t| t.track_id)
+            .ok()
+            .and_then(|i| stretches.get(i));
+        let mut stretched = CRC.digest();
+        let mut n = 0u32;
+        for r in given.map_or(&[][..], |t| t.rows) {
+            // stretches_fit took each row's scale
+            let row = r
+                .encode()
+                .ok_or(IndexError::Invalid("a scale a stretch row doesn't hold"))?;
+            stretched.update(&row);
+            *stretch_slots.next().ok_or(short)? = row;
+            n = n.checked_add(1).ok_or(too_long)?;
+        }
         let list = TrackList {
-            track_id: track.first().map_or(RECORDS_TRACK_ID, |e| e.track_id),
+            track_id,
             first,
             count,
             crc: CRC.checksum(bytes),
             first_page,
             rows_crc: rows.finalize(),
+            stretches_known: given.is_some() || !track.iter().any(is_stretched),
+            first_stretch,
+            stretches: n,
+            stretches_crc: stretched.finalize(),
         };
         *slot = list.encode();
         first = first.checked_add(count).ok_or(too_long)?;
         first_page = first_page.checked_add(pages).ok_or(too_long)?;
+        first_stretch = first_stretch.checked_add(n).ok_or(too_long)?;
     }
     let head_end = dir_at.checked_add(dir_len).ok_or(too_long)?;
     let hc = head_crc(buf, head_end).ok_or(short)?;
@@ -1254,6 +1334,12 @@ pub struct IndexBlock<'b> {
     rows_at: usize,
     /// Page rows the head states, read or not
     page_rows: usize,
+    /// The stretch rows, each list's back to back in directory order; none when only the head was read
+    stretches: &'b [[u8; STRETCH_LEN]],
+    /// Where the stretch rows start: the page rows' end
+    stretches_at: usize,
+    /// Stretch rows the head states, read or not
+    stretch_rows: usize,
     /// Entries per page, 0 in a checkpoint
     page_entries: usize,
     kind: IndexKind,
@@ -1294,6 +1380,7 @@ impl<'b> IndexBlock<'b> {
                 .get(from..from.saturating_add(len))
                 .ok_or(IndexError::BadEntries)?;
             ix.check_pages(&list, bytes)?;
+            ix.check_stretches(&list)?;
         }
         Ok(ix)
     }
@@ -1380,21 +1467,43 @@ impl<'b> IndexBlock<'b> {
             .checked_mul(entry_len)
             .and_then(|b| b.checked_add(entries_at))
             .and_then(|b| b.checked_add(CRC_LEN));
-        // the page rows fill the block from the directory's end to the entries
-        let rows_len = entries_at.checked_sub(dir_end);
+        // the page rows, then the stretch rows, fill the block from the directory's end to the entries
+        let rows_len = entries_at.checked_sub(dir_end).ok_or(bad)?;
         if entry_len < ENTRY_READ_LEN
-            || rows_len.is_none_or(|n| n % PAGE_LEN != 0)
             || body != Some(len)
             || (kind == IndexKind::Checkpoint && tracks != 0)
-            || (!paged && rows_len != Some(0))
+            || (!paged && rows_len != 0)
         {
             return Err(bad);
         }
-        let page_rows = rows_len.ok_or(bad)? / PAGE_LEN;
-        let dir = bytes.get(dir_at(flags)..dir_end).ok_or(bad)?.as_chunks().0;
-        let pages = bytes
-            .get(dir_end..entries_at)
-            .map_or(&[][..], |rows| rows.as_chunks().0);
+        let dir: &[[u8; TRACK_LEN]] = bytes.get(dir_at(flags)..dir_end).ok_or(bad)?.as_chunks().0;
+        // the rows each list states, bounded by the bytes they fill
+        let mut page_rows = 0usize;
+        let mut stretch_rows = 0usize;
+        for t in dir.iter().map(TrackList::decode) {
+            let count = crate::FromFile::new(t.count).within(entries)?;
+            let n = crate::FromFile::new(t.stretches).within(rows_len / STRETCH_LEN)?;
+            page_rows = page_rows
+                .checked_add(pages_of(count, page_entries))
+                .ok_or(bad)?;
+            stretch_rows = stretch_rows.checked_add(n).ok_or(bad)?;
+        }
+        let stretches_at = page_rows
+            .checked_mul(PAGE_LEN)
+            .and_then(|n| n.checked_add(dir_end))
+            .ok_or(bad)?;
+        if stretch_rows
+            .checked_mul(STRETCH_LEN)
+            .and_then(|n| n.checked_add(stretches_at))
+            != Some(entries_at)
+        {
+            return Err(bad);
+        }
+        // the rows are held when the bytes reach the entries
+        let rows_read = bytes.len() >= entries_at;
+        let held = |from: usize, to: usize| bytes.get(from..to).filter(|_| rows_read);
+        let pages = held(dir_end, stretches_at).map_or(&[][..], |rows| rows.as_chunks().0);
+        let stretches = held(stretches_at, entries_at).map_or(&[][..], |rows| rows.as_chunks().0);
         let ix = IndexBlock {
             bytes,
             len,
@@ -1405,19 +1514,28 @@ impl<'b> IndexBlock<'b> {
             pages,
             rows_at: dir_end,
             page_rows,
+            stretches,
+            stretches_at,
+            stretch_rows,
             page_entries,
             kind,
             self_offset: le_u64(bytes, 40).ok_or(bad)?,
             prev: le_u64(bytes, 48).ok_or(bad)?,
         };
-        // the lists run back to back over the entries, ascending track id, and their pages over the page rows
+        // the lists run back to back over the entries, ascending track id, and their pages and stretches over theirs
         let mut next = 0usize;
         let mut next_page = 0usize;
+        let mut next_stretch = 0usize;
         let mut prev_id = None;
         for t in ix.tracks() {
             let first = crate::FromFile::new(t.first).within(ix.entries)?;
             let first_page = crate::FromFile::new(t.first_page).within(ix.page_rows)?;
-            if first != next || first_page != next_page || prev_id.is_some_and(|p| p >= t.track_id)
+            let first_stretch = crate::FromFile::new(t.first_stretch).within(ix.stretch_rows)?;
+            if first != next
+                || first_page != next_page
+                || first_stretch != next_stretch
+                || prev_id.is_some_and(|p| p >= t.track_id)
+                || (!t.stretches_known && t.stretches != 0)
             {
                 return Err(bad);
             }
@@ -1430,16 +1548,28 @@ impl<'b> IndexBlock<'b> {
                 .checked_add(pages_of(count, ix.page_entries))
                 .filter(|n| *n <= ix.page_rows)
                 .ok_or(bad)?;
+            next_stretch = next_stretch
+                .checked_add(crate::FromFile::new(t.stretches).within(ix.stretch_rows)?)
+                .filter(|n| *n <= ix.stretch_rows)
+                .ok_or(bad)?;
             prev_id = Some(t.track_id);
         }
-        if (kind == IndexKind::Final && next != entries) || next_page != ix.page_rows {
+        if (kind == IndexKind::Final && next != entries)
+            || next_page != ix.page_rows
+            || next_stretch != ix.stretch_rows
+        {
             return Err(bad);
         }
-        if !ix.pages.is_empty() {
+        if rows_read {
             for t in ix.tracks() {
                 let (from, n) = ix.rows_range(&t);
                 let rows = bytes.get(from..from.saturating_add(n)).ok_or(bad)?;
                 if CRC.checksum(rows) != t.rows_crc {
+                    return Err(IndexError::BadEntries);
+                }
+                let (from, n) = ix.stretches_range(&t);
+                let rows = bytes.get(from..from.saturating_add(n)).ok_or(bad)?;
+                if CRC.checksum(rows) != t.stretches_crc {
                     return Err(IndexError::BadEntries);
                 }
             }
@@ -1756,6 +1886,11 @@ pub const DEFAULT_CHECKPOINT_BYTES: exact_units::Bytes<u64> = exact_units::Bytes
 mod build;
 #[cfg(feature = "alloc")]
 pub(crate) use build::{ChunkExtras, Indexer, TrackIdent, next_starts};
+
+mod stretches;
+pub(crate) use stretches::is_stretched;
+pub use stretches::{STRETCH_LEN, STRETCH_SCALE_LEN_MAX, StretchRow, TrackStretches};
+use stretches::{TRACK_STRETCHES, stretch_count, stretches_fit};
 
 #[cfg(test)]
 mod tests;

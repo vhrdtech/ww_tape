@@ -38,8 +38,8 @@ fn entry(track_id: u64, offset: u64) -> IndexEntry {
 }
 
 fn write(head: &IndexHead, entries: &[IndexEntry]) -> Vec<u8> {
-    let mut buf = vec![0u8; index_len(head, entries)];
-    let n = write_index(&mut buf, id(5), head, entries).unwrap();
+    let mut buf = vec![0u8; index_len(head, entries, &[])];
+    let n = write_index(&mut buf, id(5), head, entries, &[]).unwrap();
     assert_eq!(n, buf.len());
     buf
 }
@@ -159,12 +159,12 @@ fn final_index_must_be_sorted() {
     };
     let mut buf = vec![0u8; 4096];
     assert!(matches!(
-        write_index(&mut buf, id(0), &head, &entries),
+        write_index(&mut buf, id(0), &head, &entries, &[]),
         Err(IndexError::Invalid(_))
     ));
     let short = &mut [0u8; 40][..];
     assert!(matches!(
-        write_index(short, id(0), &head, &[]),
+        write_index(short, id(0), &head, &[], &[]),
         Err(IndexError::Full { .. })
     ));
 }
@@ -188,11 +188,11 @@ fn final_index_refuses_overlapping_blocks() {
         entry(1, 64),
     ];
     assert_eq!(
-        write_index(&mut buf, id(0), &head, &overlap),
+        write_index(&mut buf, id(0), &head, &overlap, &[]),
         Err(IndexError::Invalid("a track's blocks overlap"))
     );
     // blocks of different tracks are listed apart, each track in file order
-    let n = write_index(&mut buf, id(0), &head, &[entry(1, 0), entry(2, 64)]).unwrap();
+    let n = write_index(&mut buf, id(0), &head, &[entry(1, 0), entry(2, 64)], &[]).unwrap();
     let ix = IndexBlock::read(&Block::read(&buf[..n]).unwrap()).unwrap();
     for t in ix.tracks() {
         let (from, len) = ix.track_range(&t);
@@ -444,7 +444,7 @@ fn entries_naming_no_block_are_refused() {
         for bad in bad_entries {
             let mut buf = vec![0u8; bytes.len()];
             assert!(matches!(
-                write_index(&mut buf, id(5), &head, &[entries[0], bad, entries[2]]),
+                write_index(&mut buf, id(5), &head, &[entries[0], bad, entries[2]], &[]),
                 Err(IndexError::Invalid(_))
             ));
             // the bad entry patched in, every CRC over it made good again
@@ -857,10 +857,10 @@ fn overview_levels_of_entries_are_checked() {
     };
     for e in bad {
         assert!(!e.is_valid(), "{e:?}");
-        let mut buf = vec![0u8; index_len(&head, &[e])];
+        let mut buf = vec![0u8; index_len(&head, &[e], &[])];
         assert!(
             matches!(
-                write_index(&mut buf, id(5), &head, &[e]),
+                write_index(&mut buf, id(5), &head, &[e], &[]),
                 Err(IndexError::Invalid(_))
             ),
             "{e:?}"
@@ -1139,7 +1139,7 @@ fn pages_of_a_head_are_checked() {
             page_entries,
         };
         assert!(matches!(
-            write_index(&mut buf, id(5), &head, &[entry(1, 0)]),
+            write_index(&mut buf, id(5), &head, &[entry(1, 0)], &[]),
             Err(IndexError::Invalid(_))
         ));
     }
@@ -1174,7 +1174,10 @@ fn unpaged(bytes: &[u8]) -> Vec<u8> {
 fn a_final_index_without_pages_is_refused() {
     let (_, bytes) = paged();
     let old = unpaged(&bytes);
-    assert_eq!(old.len(), bytes.len() - 2 * 8 - 5 * PAGE_LEN - 4);
+    assert_eq!(
+        old.len(),
+        bytes.len() - 2 * (TRACK_LEN - 24) - 5 * PAGE_LEN - 4
+    );
     let block = Block::read(&old).unwrap();
     assert_eq!(IndexBlock::read(&block).unwrap_err(), IndexError::BadHead);
     assert_eq!(

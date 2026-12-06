@@ -461,13 +461,45 @@ impl ww_tape::ByteSource for Counted<'_> {
     }
 }
 
-/// The timeline from the index is the one from whole blocks: two reads per chunk whose head it reads, its header and
-/// its head (up to the payload, past the alignment padding), none of its samples, and only the first chunk's and
-/// those marked a grid start. A damaged payload doesn't change it, nor does a damaged head it doesn't read; a damaged
-/// head it reads loses its chunk, and the samples around it keep their grid.
+/// `bytes` with a bit of the first stretch row of `track_id` flipped in the final index of piece 0.
+fn without_stretches(bytes: &[u8], track_id: ww_tape::TrackId) -> Vec<u8> {
+    let r = TapeReader::open(bytes).unwrap();
+    let at = (r.pieces()[0].start + r.pieces()[0].close.as_ref().unwrap().0.final_index.unwrap())
+        as usize;
+    let ix = ww_tape::IndexBlock::read_head(&bytes[at..]).unwrap();
+    let (from, n) = ix.stretches_range(&ix.track(track_id).unwrap());
+    assert!(n > 0, "the track states its stretches");
+    let mut out = bytes.to_vec();
+    out[at + from] ^= 1;
+    out
+}
+
+/// The reads of `bytes`' timeline of track `track_id` from a closed piece's final index: its head and the track's
+/// stretch rows, fewer bytes than one chunk of `want`'s.
+fn index_reads(bytes: &[u8], track_id: TrackId, want: &Read) -> u64 {
+    let src = Counted {
+        bytes,
+        read: 0.into(),
+        reads: 0.into(),
+    };
+    let r = TapeReader::open(&src).unwrap();
+    let (read0, reads0) = (src.read.get(), src.reads.get());
+    let (timeline, errors) = r.series_timeline(0, track_id, period()).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(timeline, want.timeline);
+    assert!(
+        (src.read.get() - read0) * (want.chunks.len() as u64) < (bytes.len() as u64),
+        "{} bytes read",
+        src.read.get() - read0
+    );
+    src.reads.get() - reads0
+}
+
+/// The timeline from a closed piece's final index is the one from whole blocks and reads no chunk head: the stretches
+/// say each chunk's grid, so a damaged head changes nothing.
 #[test]
-fn series_timeline_reads_the_index_and_grid_start_heads() {
-    let dir = scratch("heads");
+fn series_timeline_of_a_closed_piece_reads_the_stretches() {
+    let dir = scratch("stretches");
     let path = dir.join("s.wwt");
     write(&path);
     let bytes = std::fs::read(&path).unwrap();
@@ -479,6 +511,55 @@ fn series_timeline_reads_the_index_and_grid_start_heads() {
         reads: 0.into(),
     };
     let r = TapeReader::open(&src).unwrap();
+    let stretches = r.series_stretches(0, track_id).unwrap().unwrap();
+    assert_eq!(
+        stretches
+            .iter()
+            .map(|s| s.end_item.get() - s.first_item.get())
+            .sum::<u64>(),
+        want.chunks
+            .iter()
+            .map(|(h, _)| u64::from(h.count))
+            .sum::<u64>(),
+        "the stretches hold every sample"
+    );
+    index_reads(&bytes, track_id, &want);
+    // every chunk's head damaged: the timeline is the same
+    let mut bad = bytes.clone();
+    for e in r.track_entries(0, track_id).unwrap() {
+        bad[(e.offset + 60) as usize] ^= 1;
+    }
+    let damaged = TapeReader::open(&bad[..]).unwrap();
+    let (timeline, errors) = damaged.series_timeline(0, track_id, period()).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(timeline, want.timeline);
+
+    assert!(!damaged.verify(0).unwrap().holds);
+    _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Where its stretch rows don't read, the timeline reads two reads per chunk whose head it reads, its header and its
+/// head (up to the payload, past the alignment padding), none of its samples, and only the first chunk's and those
+/// marked a grid start. A damaged payload doesn't change it, nor does a damaged head it doesn't read; a damaged head
+/// it reads loses its chunk, and the samples around it keep their grid.
+#[test]
+fn series_timeline_reads_the_index_and_grid_start_heads() {
+    let dir = scratch("heads");
+    let path = dir.join("s.wwt");
+    write(&path);
+    let bytes = std::fs::read(&path).unwrap();
+    let want = read(&bytes);
+    let track_id = want.chunks[0].0.track_id;
+    let index_reads = index_reads(&bytes, track_id, &want);
+    // a stretch row damaged: the entries read, the stretches don't, and the timeline reads heads
+    let bytes = without_stretches(&bytes, track_id);
+    let src = Counted {
+        bytes: &bytes,
+        read: 0.into(),
+        reads: 0.into(),
+    };
+    let r = TapeReader::open(&src).unwrap();
+    assert!(r.series_stretches(0, track_id).is_err());
     let entries = r.track_entries(0, track_id).unwrap();
     let chunks: Vec<_> = entries
         .iter()
@@ -491,7 +572,8 @@ fn series_timeline_reads_the_index_and_grid_start_heads() {
     assert_eq!(timeline, want.timeline);
     let head_bytes = src.read.get() - read0;
     let block_bytes: u64 = chunks.iter().map(|e| u64::from(e.len)).sum();
-    // the track's index entries again, then two reads per head read: the first chunk's and the marked ones'
+    // the stretches tried as above, the track's index entries again, then two reads per head read: the first
+    // chunk's and the marked ones'
     let heads = chunks
         .iter()
         .enumerate()
@@ -502,7 +584,7 @@ fn series_timeline_reads_the_index_and_grid_start_heads() {
         "{heads} heads of {}",
         chunks.len()
     );
-    assert!(src.reads.get() - reads0 <= 2 * heads + 4);
+    assert!(src.reads.get() - reads0 <= index_reads + 2 * heads + 4);
     assert!(head_bytes < block_bytes);
 
     // a flipped bit in a payload: the head still reads; in a head: that chunk is lost, with its error

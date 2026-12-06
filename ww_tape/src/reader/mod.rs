@@ -48,6 +48,7 @@ mod grid;
 mod pages;
 mod runs;
 mod state;
+mod stretches;
 mod verify;
 pub use grid::GridTile;
 pub use pages::IndexPage;
@@ -55,6 +56,7 @@ pub use state::{
     DefinitionsAt, History, KeySlot, KeysAt, Lookup, Lost, STATE_CACHE_MAX, STATE_READ_MAX,
     StateItem,
 };
+pub use stretches::VERIFY_STRETCHES_MAX;
 pub use verify::VERIFY_LISTS_MAX;
 
 /// Bytes that read at an offset.
@@ -1661,13 +1663,15 @@ impl<S: ByteSource> TapeReader<S> {
     /// The timeline of the series track `track_id` in piece `i`, of `period` ticks per sample, from its index entries,
     /// reading a chunk's head ([Self::read_chunk_head]) only where the entries don't say its grid.
     ///
-    /// The entries are taken in sample order, each tile on its own, and each chunk goes on from the grid of the chunk
-    /// of its tile before it by the rule of [GridFollow]: a head is read only at a mark ([IndexEntry::grid_start]), the
-    /// first chunk of the piece, lost samples, a chunk out of file order or ticks that don't fit, so over a long
-    /// recording the heads read are its grids, not its chunks. A mark left out may keep a chunk's first and last
-    /// tick, so the ticks don't guard against it: [Self::verify] does. In a
-    /// piece a scan read, the entries of a grid track may carry no tile number: such a chunk's head is read for its
-    /// tile, the layout being the track definition's at its first entry.
+    /// A closed piece's final index states the track's stretches ([Self::series_stretches]): a chunk whose samples a
+    /// stretch holds, its first and last tick on the stretch's grid, takes that grid, so such a piece reads no head.
+    /// Elsewhere, the entries are taken in sample order, each tile on its own, and each chunk goes on from the grid
+    /// of the chunk of its tile before it by the rule of [GridFollow]: a head is read only at a mark
+    /// ([IndexEntry::grid_start]), the first chunk of the piece, lost samples, a chunk out of file order or ticks that
+    /// don't fit, so over a long recording the heads read are its grids, not its chunks. A mark left out may keep a
+    /// chunk's first and last tick, so the ticks don't guard against it: [Self::verify] does. In a piece a scan read,
+    /// the entries of a grid track may carry no tile number: such a chunk's head is read for its tile, the layout
+    /// being the track definition's at its first entry.
     ///
     /// A chunk whose head is damaged, or out of line with its neighbours, is left out with its error beside the
     /// timeline, as a lost chunk: the samples around it keep their grid. An index that can't be read, or a failing
@@ -1686,6 +1690,7 @@ impl<S: ByteSource> TapeReader<S> {
             .filter(|e| e.kind == BlockKind::Series && e.level == 0)
             .collect();
         entries.sort_by_key(|e| e.first_item);
+        let stretches = self.timeline_stretches(i, track_id)?;
         let mut buf = Vec::new();
         let mut errors = Vec::new();
         let mut timeline = SeriesTimeline::new(period);
@@ -1712,7 +1717,9 @@ impl<S: ByteSource> TapeReader<S> {
             };
             let span = EntrySpan::from(e);
             let follow = follows.entry(tile).or_default();
-            let went_on = follow.goes_on(period, &span).filter(|_| head.is_none());
+            let went_on = stretches::listed_grid(&stretches, e, period)
+                .or_else(|| follow.goes_on(period, &span))
+                .filter(|_| head.is_none());
             let (grid, count) = match went_on {
                 Some(went_on) => went_on,
                 None => match head.unwrap_or_else(|| self.read_chunk_head(i, e, &mut buf)) {
@@ -1793,7 +1800,10 @@ impl<S: ByteSource> TapeReader<S> {
     ///
     /// The final index is read as the piece is walked, its track lists merged in file order: verify holds one entry
     /// per track list and the entries of one block, whatever the piece's size. A final index of more than
-    /// [VERIFY_LISTS_MAX] track lists names more tracks than a writer gives a piece: it doesn't hold.
+    /// [VERIFY_LISTS_MAX] track lists names more tracks than a writer gives a piece: it doesn't hold. The stretches
+    /// it states ([Self::series_stretches]) must be those of the series chunks walked: each such chunk of a track
+    /// whose stretches are stated lies in one, on its grid, and the chunks cover each whole. Verify holds them, at most
+    /// [VERIFY_STRETCHES_MAX].
     ///
     /// The check ends at the close in force. The result says where: what it checked, and the bytes after it that no
     /// close covers ([Verification::unchecked]).
@@ -1931,9 +1941,11 @@ impl<S: ByteSource> TapeReader<S> {
         let mut last_close: Option<(u64, ContentHash)> = None;
         // where each track list of the final index is: its blocks read whole and checked once, its entries read later
         let mut lists: Vec<(u64, u32, u64)> = Vec::new();
+        let mut stated = stretches::StretchCheck::new();
         let read = self.for_final(p, |ix| {
             let block = p.start.saturating_add(ix.self_offset());
             for list in ix.tracks() {
+                stated.list(ix, &list);
                 if lists.len() <= verify::VERIFY_LISTS_MAX {
                     let (from, _) = ix.track_range(&list);
                     lists.push((
@@ -1963,7 +1975,8 @@ impl<S: ByteSource> TapeReader<S> {
         let starts = p.head.as_ref().map_or(&[][..], |(_, t)| &t[..]);
         // below Integrity::Full the hashes are absent: the structure is checked, no hash
         let hashed = p.integrity() == Integrity::Full;
-        let mut replay = verify::Replay::new(starts, listed, end, !hashed);
+        stated.joined();
+        let mut replay = verify::Replay::new(starts, listed, stated, end, !hashed);
         let mut h = blake3::Hasher::new();
         // a walk that spent its budget before the close stops short: what it hashed is not the piece
         let walked = walk_piece(
@@ -2041,7 +2054,11 @@ impl<S: ByteSource> TapeReader<S> {
                 && (!hashed || *h.finalize().as_bytes() == fin.hash.0)
                 && replay.check(rows),
             steps: replay.steps(),
-            held: replay.listed().held().saturating_add(replay.group_max()),
+            held: replay
+                .listed()
+                .held()
+                .saturating_add(replay.group_max())
+                .saturating_add(replay.stretches_held()),
         })
     }
 

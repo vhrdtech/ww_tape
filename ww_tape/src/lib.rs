@@ -133,6 +133,7 @@
 //! | [INDEX_LEN_MAX](index::INDEX_LEN_MAX) | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 //! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8191 | entries a writer puts in a checkpoint index block |
 //! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's track list |
+//! | [STRETCH_SCALE_LEN_MAX](index::STRETCH_SCALE_LEN_MAX) | 15 | the scale bytes of a final index's stretch row |
 //! | [NODE_SHIFT_MAX](summary::NODE_SHIFT_MAX) | 62 | a summary node's items, as a power of 2 |
 //! | [LEVEL_MAX](summary::LEVEL_MAX) | 15 | a summary tree's level |
 //! | [SCALE_LEN_MAX](series::SCALE_LEN_MAX) | 64 | the scale bytes of a series chunk or summary |
@@ -153,6 +154,7 @@
 //! | [STATE_READ_MAX](reader::STATE_READ_MAX) | 1 GiB | the bytes of blocks one state lookup reads |
 //! | [LAYOUT_READ_MAX](reader::LAYOUT_READ_MAX) | 256 MiB | the bytes of definitions blocks a reader reads to find a piece's layout |
 //! | [VERIFY_LISTS_MAX](reader::VERIFY_LISTS_MAX) | 466432 | the track lists of a final index one verify takes, one entry held each |
+//! | [VERIFY_STRETCHES_MAX](reader::VERIFY_STRETCHES_MAX) | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 //! | [DEFERRED_BYTES_MAX](writer::DEFERRED_BYTES_MAX) | 1 MiB | the deferred blocks a writer keeps |
 //! | [UNIT_CHUNKS_MAX](writer::UNIT_CHUNKS_MAX) | 17 | the chunks of one unit a writer writes or relays |
 //! | [FIRST_COPY_RUN_RESERVE](writer::FIRST_COPY_RUN_RESERVE) | 64 | the blocks of a run a call keeps for its own puts and block when it adds first copies |
@@ -266,6 +268,7 @@ pub use series::{SeriesStretch, SeriesTimeline};
 pub mod index;
 pub use index::{
     IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, PageRow, StateEntry,
+    StretchRow,
 };
 pub mod piece;
 #[cfg(feature = "alloc")]

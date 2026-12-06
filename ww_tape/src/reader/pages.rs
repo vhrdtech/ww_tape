@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 
-use super::{ByteSource, R, ReadError, TapeReader, in_order, in_piece, wide};
+use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
 use crate::index::{DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, PageRow};
 use crate::{MAX_BLOCK_LEN, TrackId};
@@ -55,14 +55,7 @@ impl<S: ByteSource> TapeReader<S> {
                 })
                 .collect());
         }
-        let mut blocks = Vec::new();
-        let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
-        while let Some(off) = at {
-            let head = self.final_head(p, off)?;
-            let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
-            if ix.kind() != IndexKind::Final || ix.self_offset() != off {
-                return Err(ReadError::Index(IndexError::BadHead));
-            }
+        let blocks = self.final_heads(p, |off, ix| {
             let mut pages = Vec::new();
             if let Some(list) = ix.track(track_id) {
                 let (from, n) = ix.rows_range(&list);
@@ -87,10 +80,32 @@ impl<S: ByteSource> TapeReader<S> {
                     });
                 }
             }
-            blocks.push(pages);
+            Ok(pages)
+        })?;
+        Ok(blocks.into_iter().flatten().collect())
+    }
+
+    /// `each` of the final index blocks of piece `p`, given its offset and its head read alone, as the chain goes
+    /// back from the close; their results oldest block first. A head that isn't a final index's at its offset is
+    /// [IndexError::BadHead].
+    pub(super) fn final_heads<T>(
+        &self,
+        p: &PieceInfo,
+        mut each: impl FnMut(u64, &IndexBlock<'_>) -> R<T, S>,
+    ) -> R<Vec<T>, S> {
+        let mut out = Vec::new();
+        let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
+        while let Some(off) = at {
+            let head = self.final_head(p, off)?;
+            let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
+            if ix.kind() != IndexKind::Final || ix.self_offset() != off {
+                return Err(ReadError::Index(IndexError::BadHead));
+            }
+            out.push(each(off, &ix)?);
             at = ix.prev().filter(|p| *p < off);
         }
-        Ok(blocks.into_iter().rev().flatten().collect())
+        out.reverse();
+        Ok(out)
     }
 
     /// The entries of `page` of piece `i` ([Self::track_pages]), in file order. A page of a final index is read
