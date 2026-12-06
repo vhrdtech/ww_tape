@@ -64,7 +64,7 @@ A reader of a file finds the newest [[piece]] from the end, by its [[tail]]. On 
 nothing, and a stale tail there would pass for the newest piece. A reader of a raw medium therefore walks forward, from
 the start or from a hint the medium layer gives ([`OpenOptions::start`]).
 
-The drive's card shows the difference. It holds about 116 MB, and today's run wrote about 72 MB of it before the power
+The drive's card shows the difference. It holds about 115 MB, and today's run wrote about 72 MB of it before the power
 failed:
 
 | Card read as | Pieces it gives | The earlier run's other 43 MB or so |

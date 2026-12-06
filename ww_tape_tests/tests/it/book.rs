@@ -909,7 +909,6 @@ fn format_page_index_rows_are_the_entries() {
             "a grid chunk's or a tile summary's (flag bit 4), in place of the range, else 0",
         ),
         ("88", "[32]", "unit hash", "a chunk's, else 0"),
-        ("120", "[8]", "reserved", "written zero, not read"),
     ] {
         assert_eq!(row(&entries, offset, size, name).meaning, meaning);
     }
@@ -918,7 +917,23 @@ fn format_page_index_rows_are_the_entries() {
         row(&index, "32", "u32", "entries offset").meaning,
         "from the block start"
     );
-    assert_eq!(row(&index, "58", "u16", "entry length").meaning, "128");
+    assert_eq!(
+        row(&index, "58", "u16", "entry length").meaning,
+        format!("{} or more", ww_tape::index::ENTRY_LEN)
+    );
+    for (offset, field, len) in [
+        ("64", "directory offset", ww_tape::index::DIR_AT),
+        ("66", "track length", ww_tape::index::TRACK_LEN),
+        ("68", "page row length", ww_tape::index::PAGE_LEN),
+        ("70", "stretch row length", ww_tape::index::STRETCH_LEN),
+    ] {
+        assert!(
+            row(&index, offset, "u16", field)
+                .meaning
+                .ends_with(&format!("{len} or more")),
+            "{field}"
+        );
+    }
     row(&layout("integrity"), "146", "u8", "integrity");
 }
 
@@ -989,7 +1004,7 @@ fn format_page_relations_and_owner_read_a_chain() {
     let ix = &second[final_at..];
     let entries_at = u32::from_le_bytes(ix[32..36].try_into().unwrap()) as usize;
     let entry_len = usize::from(u16::from_le_bytes([ix[58], ix[59]]));
-    assert_eq!(entry_len, 128);
+    assert_eq!(entry_len, ww_tape::index::ENTRY_LEN);
     let n = u32::from_le_bytes(ix[12..16].try_into().unwrap()) as usize;
     let e = (0..n)
         .map(|i| &ix[entries_at + i * entry_len..][..entry_len])
@@ -999,6 +1014,5 @@ fn format_page_relations_and_owner_read_a_chain() {
     assert_eq!(u64::from_le_bytes(e[72..80].try_into().unwrap()), 105);
     assert_eq!(u64::from_le_bytes(e[80..88].try_into().unwrap()), 107);
     assert_eq!(e[88..120], entry.unit.0);
-    assert_eq!(e[120..128], [0; 8], "reserved");
     assert_ne!(entry.unit, ww_tape::UnitHash::NONE);
 }

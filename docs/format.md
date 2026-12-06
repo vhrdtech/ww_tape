@@ -1281,7 +1281,7 @@ Two changes give a track a new key:
 A writer lists every block it places in **index** blocks (kind 7). A reader then finds blocks without a scan.
 
 Every few MiB of blocks (`ww_tape::IndexPolicy`, 4 MiB by default), the writer places a **checkpoint**. A checkpoint is
-an index block with one 128-byte entry per block placed since the previous checkpoint, and a pointer back at that
+an index block with one 120-byte entry per block placed since the previous checkpoint, and a pointer back at that
 checkpoint.
 
 <figure class="ww-figure" markdown="0">
@@ -1325,18 +1325,26 @@ The header's count is the entry count:
 | 40 | u64 | self offset | where this block starts in the piece |
 | 48 | u64 | previous | the previous index block of the piece, `u64::MAX` for none |
 | 56 | u16 | flags | bit 0 final, bit 1 paged |
-| 58 | u16 | entry length | 128 |
-| 60 | u32 | entries per page p | paged only: 1 to 65536 |
-| 64 | n × 48 | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32, reserved u32 |
-| ... | rows × 64 | page rows | per track, a row for each p of its entries, [below](#pages-of-a-track) |
-| ... | stretches × 64 | stretch rows | per series track, a row for each run of samples on one grid and scale, [below](#stretches-of-a-series-track) |
-| ... | count × 128 | entries | one per block or state record, below |
+| 58 | u16 | entry length | 120 or more |
+| 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
+| 64 | u16 | directory offset | where the directory starts: 72 or more |
+| 66 | u16 | track length | 44 or more |
+| 68 | u16 | page row length | 64 or more |
+| 70 | u16 | stretch row length | 64 or more |
+| 72 | n × track length | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
+| ... | rows × page row length | page rows | per track, a row for each p of its entries, [below](#pages-of-a-track) |
+| ... | stretches × stretch row length | stretch rows | per series track, a row for each run of samples on one grid and scale, [below](#stretches-of-a-series-track) |
+| ... | count × entry length | entries | one per block or state record, below |
 | len-4 | u32 | CRC | over bytes 0..len-4, as in every block |
 
 The previous index block of a checkpoint is the checkpoint before it, and that of a final block the final block before
 it. A final block has its flag bits 0 and 1 set, and a directory of tracks follows its head. Its entries are sorted by track id,
-then offset, with the state records of one block in block order. A reader reads an entry's first 120 bytes. It takes longer
-entries, and it refuses entries shorter than 120 bytes.
+then offset, with the state records of one block in block order.
+
+The head states how long its fixed part, an entry and each kind of row are. A writer writes the lengths above. A later
+writer may write longer ones, with fields of its own at the end, so a new field is an addition, not a break. A reader
+reads each row by its first bytes and skips the rest, and it refuses a head stating a length shorter than above. A
+CRC covers the bytes as stored, those a reader skips too.
 
 Each entry holds:
 
@@ -1361,7 +1369,6 @@ Each entry holds:
 | 72 | u128 | tile number | a grid chunk's or a tile summary's (flag bit 4), in place of the range, else 0 |
 | 72 | [16] | key id | a keyed state record's (flag bit 5), in place of the range, [below](#state-entries) |
 | 88 | [32] | unit hash | a chunk's, else 0 |
-| 120 | [8] | reserved | written zero, not read |
 
 The entry flags at byte 15 are:
 
@@ -1377,7 +1384,7 @@ The entry flags at byte 15 are:
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 832 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 808 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1394,7 +1401,7 @@ and points back at the one before.
 A final block splits each track's entries into pages of p entries, the last page shorter. The writer takes p from
 `IndexPolicy::page_entries`, 64 by default, and states it at byte 60. A reader uses what each block states.
 
-Each page has a row of 64 bytes after the directory. A track's rows follow each other from its first page on. The
+Each page has a row after the directory, 64 bytes as this build writes it. A track's rows follow each other from its first page on. The
 rows of all tracks follow each other in directory order. The head CRC stops at the directory's end. Each track's rows
 have their own CRC in its directory entry, so a reader of one track reads its rows alone.
 
@@ -1410,8 +1417,8 @@ have their own CRC in its directory entry, so a reader of one track reads its ro
 | 48 | u64 | smallest value | the smallest low of the entries' range relation, else 0 |
 | 56 | u64 | largest value | the largest high of that relation, else 0 |
 
-A checkpoint has no bit 1 and no pages: its fixed part ends at byte 60, where its entries start. A final block without
-bit 1, written before pages, is refused: its piece reads by a scan (`Medium::Raw`), and verify doesn't hold.
+A checkpoint has no bit 1, no directory and no pages: its entries start at byte 72. A final block without bit 1,
+written before pages, is refused: its piece reads by a scan (`Medium::Raw`), and verify doesn't hold.
 
 The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
@@ -1747,7 +1754,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,886 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,750 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -2010,8 +2017,8 @@ Rot that zeroes the end of a complete close across a sector boundary looks the s
 bytes cannot tell it from a crash, and a stricter rule would refuse real crashes. Reading and verify never change a
 file.
 
-Take a 12,288-byte piece closed three times, whose last final index starts at offset 9515 of the file. Zeros from 9615
-to the end cross the sector boundary at 9728, so a resume cuts the 2,773 bytes from 9515 on.
+Take a 12,288-byte piece closed three times, whose last final index starts at offset 9487 of the file. Zeros from 9587
+to the end cross the sector boundary at 9728, so a resume cuts the 2,801 bytes from 9487 on.
 
 For example, one flipped bit makes the last tail fail its CRC, so the reader takes the close before it. The resume
 refuses and keeps every byte, also when the tail's last byte is zero.
@@ -2664,8 +2671,8 @@ has a known extent in cells.
 A `GridDef` holds at most `GRID_FIXED_AXES_MAX` (31) of them, 32 axes with time. A series is the case of none.
 
 A series definition takes 0 or 1 byte more than before fixed axes. The empty list of axes is one nibble: it fills a free
-half byte, or takes a new byte (`phase_a` of the drive, with summaries). Its chunk heads keep their bytes. Its
-index entries keep bytes 0..120 at their places, and every entry grew to 128 bytes.
+half byte, or takes a new byte (`phase_a` of the drive, with summaries). Its chunk heads and its index entries keep
+their bytes.
 
 Each fixed axis (`FixedAxis`) holds:
 
@@ -3082,7 +3089,7 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `SLOPE_MAX` | 2^55 | a start group's slope (Q16 ticks per item) |
 | `ITEMS_MAX` | 16 Mi | the items of an events chunk |
 | `INDEX_LEN_MAX` | 1 MiB | an index block a writer makes, and a reader looks for from the end |
-| `CHECKPOINT_ENTRIES_MAX` | 8191 | entries a writer puts in a checkpoint index block |
+| `CHECKPOINT_ENTRIES_MAX` | 8737 | entries a writer puts in a checkpoint index block |
 | `INDEX_PAGE_ENTRIES_MAX` | 65536 | the entries of one page of a final index's track list |
 | `STRETCH_SCALE_LEN_MAX` | 15 | the scale bytes of a final index's stretch row |
 | `NODE_SHIFT_MAX` | 62 | a summary node's items, as a power of 2 |

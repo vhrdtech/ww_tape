@@ -14,9 +14,9 @@
 use crate::series::{SCALE_LEN_MAX, SeriesGrid, read_scale, scale_bytes};
 use crate::{BlockKind, ItemNum, TrackId};
 
-use super::{CRC, IndexBlock, IndexEntry, IndexError, TrackList, u32_len};
+use super::{CRC, IndexBlock, IndexEntry, IndexError, Rows, TrackList, u32_len};
 
-/// Bytes of one stretch row of a final index ([StretchRow]).
+/// Bytes of one stretch row of a final index ([StretchRow]) this build writes, and the fewest it reads.
 pub const STRETCH_LEN: usize = 64;
 /// Longest scale a stretch row holds, in its shrink_wrap bytes: a power of 10 takes 2.
 pub const STRETCH_SCALE_LEN_MAX: usize = 15;
@@ -228,9 +228,9 @@ impl<'b> IndexBlock<'b> {
     pub fn stretches_range(&self, list: &TrackList) -> (usize, usize) {
         (
             u32_len(list.first_stretch)
-                .saturating_mul(STRETCH_LEN)
+                .saturating_mul(self.stretches.stride())
                 .saturating_add(self.stretches_at),
-            u32_len(list.stretches).saturating_mul(STRETCH_LEN),
+            u32_len(list.stretches).saturating_mul(self.stretches.stride()),
         )
     }
 
@@ -254,7 +254,7 @@ impl<'b> IndexBlock<'b> {
         if bytes.len() != len || CRC.checksum(bytes) != list.stretches_crc {
             return Err(IndexError::BadEntries);
         }
-        stretch_rows(list, bytes.as_chunks::<STRETCH_LEN>().0)
+        stretch_rows(list, Rows::new(bytes, self.stretches.stride()))
     }
 
     /// The stretch rows of `list`, checked as [Self::list_stretches] checks them; None when the list states none, or
@@ -266,7 +266,7 @@ impl<'b> IndexBlock<'b> {
         let first = u32_len(list.first_stretch);
         let rows = first
             .checked_add(u32_len(list.stretches))
-            .and_then(|end| self.stretches.get(first..end))
+            .and_then(|end| self.stretches.slice(first, end))
             .ok_or(IndexError::BadEntries)?;
         stretch_rows(list, rows)
     }
@@ -279,7 +279,7 @@ impl<'b> IndexBlock<'b> {
         let from = u32_len(list.first_stretch);
         let rows = self
             .stretches
-            .get(from..from.saturating_add(u32_len(list.stretches)))
+            .slice(from, from.saturating_add(u32_len(list.stretches)))
             .unwrap_or_default();
         let first = u32_len(list.first);
         let held = (first..first.saturating_add(u32_len(list.count)))
@@ -308,13 +308,14 @@ impl<'b> IndexBlock<'b> {
 /// when the list states none.
 fn stretch_rows<'e>(
     list: &TrackList,
-    rows: &'e [[u8; STRETCH_LEN]],
+    rows: Rows<'e, STRETCH_LEN>,
 ) -> Result<Option<impl Iterator<Item = StretchRow> + 'e>, IndexError> {
     if !list.stretches_known {
         return Ok(None);
     }
-    let mut decoded = rows.iter().map(StretchRow::decode);
-    if decoded.clone().any(|r| r.is_err()) || !rows_valid(decoded.by_ref().flatten()) {
+    if rows.iter().any(|r| StretchRow::decode(r).is_err())
+        || !rows_valid(rows.iter().filter_map(|r| StretchRow::decode(r).ok()))
+    {
         return Err(IndexError::BadEntries);
     }
     Ok(Some(rows.iter().filter_map(|r| StretchRow::decode(r).ok())))

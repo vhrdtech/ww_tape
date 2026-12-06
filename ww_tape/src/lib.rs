@@ -131,7 +131,7 @@
 //! | [CLOSE_SUMMARY_MAX](piece::CLOSE_SUMMARY_MAX) | 1 MiB | the body of the summary block a close names |
 //! | [REMOVED_PIECES_MAX] | 65536 | the removed pieces one close names |
 //! | [INDEX_LEN_MAX](index::INDEX_LEN_MAX) | 1 MiB | an index block a writer makes, and a reader looks for from the end |
-//! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8191 | entries a writer puts in a checkpoint index block |
+//! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8737 | entries a writer puts in a checkpoint index block |
 //! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's track list |
 //! | [STRETCH_SCALE_LEN_MAX](index::STRETCH_SCALE_LEN_MAX) | 15 | the scale bytes of a final index's stretch row |
 //! | [NODE_SHIFT_MAX](summary::NODE_SHIFT_MAX) | 62 | a summary node's items, as a power of 2 |

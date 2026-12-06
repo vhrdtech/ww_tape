@@ -5,7 +5,7 @@
 
 use anyhow::{Context, ensure};
 use example_drive::{Drive, key};
-use ww_tape::index::IndexBlock;
+use ww_tape::index::{ENTRY_LEN, IndexBlock};
 use ww_tape::{
     Block, BlockKind, CRC_LEN, CloseReason, ColumnKind, FileBlocks, HEADER_LEN, TAIL_LEN, Tail,
 };
@@ -21,9 +21,9 @@ const PAYLOAD_SHOWN: usize = 16;
 /// The numbers the captions in `docs/format.md` state: a changed recording fails here until they follow.
 const CAPTION_SAMPLES: u32 = 1500;
 const CAPTION_PAYLOAD_AT: usize = 115;
-const CAPTION_ENTRY_AT: usize = 832;
+const CAPTION_ENTRY_AT: usize = 808;
 const CAPTION_PIECE_LEN: u64 = 8192;
-const CAPTION_CLOSE_AT: u64 = 5886;
+const CAPTION_CLOSE_AT: u64 = 5750;
 
 /// The bytes of the drive's first piece.
 fn first_piece() -> anyhow::Result<Vec<u8>> {
@@ -350,7 +350,7 @@ pub fn index_entry() -> anyhow::Result<String> {
     let ix = IndexBlock::read(&block).or_debug()?;
     let entries_at = usize::try_from(le(index, 32, 4)?)?;
     let entry_len = usize::try_from(le(index, 58, 2)?)?;
-    ensure!(entry_len == 128, "entries of 128 bytes");
+    ensure!(entry_len == ENTRY_LEN, "entries of {ENTRY_LEN} bytes");
     let (i, entry) = ix
         .entries()
         .enumerate()
@@ -399,7 +399,6 @@ pub fn index_entry() -> anyhow::Result<String> {
         e.get(88..120) == Some(entry.unit.0.as_slice()),
         "unit hash at 88"
     );
-    ensure!(le(e, 120, 8)? == 0, "reserved at 120");
 
     let fields = vec![
         Field::new(0, 8, "offset", entry.offset.to_string(), "green"),
@@ -430,7 +429,6 @@ pub fn index_entry() -> anyhow::Result<String> {
         Field::new(64, 8, "latest end", entry.latest_end.to_string(), "amber"),
         Field::new(72, 16, "range or tile number", "0: none".into(), "ink"),
         Field::new(88, 32, "unit hash", hex_start(&entry.unit.0, 8), "accent"),
-        Field::new(120, 8, "reserved", "0".into(), "ink"),
     ];
     let rows = rows_of(0, entry_len, "entry");
     let g = Grid::BYTES;

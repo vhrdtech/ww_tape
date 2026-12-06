@@ -51,16 +51,16 @@ Verify also replays the piece block by block, as its [[writer]] placed them. Eac
 the writer makes of the block at its offset. Each track's row in the close must match the track's blocks. A writer that
 wrote a wrong index therefore fails too, not only a changed byte.
 
-Verify reads every byte. For the drive's chain it reads about 119 MB in 41 540 reads, about 3.9 MB more than the
-recording's 116 MB:
+Verify reads every byte. For the drive's chain it reads about 119 MB in 41 540 reads, about 3.8 MB more than the
+recording's 115 MB:
 
 | Verify reads | Bytes |
 |---|---:|
-| every block of the recording | about 116 MB |
+| every block of the recording | about 115 MB |
 | each block's header again, read before the block | 13 827 headers of 32 bytes |
-| each [[final index]] whole | about 1.8 MB |
-| the first 120 bytes of each index entry again, one by one as it replays the blocks | about 1.7 MB |
-| the closes and tails | none of their 15 KB |
+| each [[final index]] whole | about 1.7 MB |
+| each index entry again, one by one as it replays the blocks | about 1.7 MB |
+| the closes and tails | none of their 12 KB |
 
 All four pieces hold. An archive runs verify once after a transfer and on a schedule, never on each open.
 
@@ -114,7 +114,7 @@ copied piece give the same hash for the same range:
     ```
 
 For the frames of minutes 51 to 53, items 3 060 000 to 3 179 999 of `can0`, the range hash folds 120 chunks. Each
-unit hash comes from its index entry, so the fold reads no payload: the chain's reader reads about 578 KB in 15 reads.
+unit hash comes from its index entry, so the fold reads no payload: the chain's reader reads about 542 KB in 15 reads.
 The hashes in the chain and in the last piece alone are equal. A program that analysed those frames can store the
 range hash beside its result. Anyone can later check that a file still holds that input.
 

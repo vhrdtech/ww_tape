@@ -46,7 +46,7 @@ layout and the producer's name get theirs the same way. These copies lie past th
 drive is found again, the layout and the producer among them. A [[reader]] scanning past the newest [[checkpoint]] takes
 its gap rules from the layout's copy.
 
-The drive's hour spends 8.4 kB of its 116 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
+The drive's hour spends 8.4 kB of its 115 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
 
 The mode is a [[state track]], and a cut carries its newest item beside its definition. That item lay in the lost
 bytes. A reader thus finds no mode in force over the piece's first second, 45:00. The mode's first copy, written before

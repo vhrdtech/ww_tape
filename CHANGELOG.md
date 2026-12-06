@@ -11,6 +11,7 @@ benchmarks, golden files and book pages.
 - A final index pages each track's entries; readers older than this one refuse it (FMT-18).
 - Final indexes written before paged indexes no longer read or verify; a scan (`Medium::Raw`) still reads their pieces (FMT-18).
 - A final index's track rows are 48 bytes, followed by stretch rows; older readers refuse it (FMT-19).
+- Index heads state entry and row lengths; entries are 120 bytes, and older readers refuse the blocks (FMT-20).
 
 ### Features
 
@@ -18,6 +19,7 @@ benchmarks, golden files and book pages.
 - `GridFollow` and `EntrySpan`: the rule `series_timeline` follows a grid through index entries by, for other readers (FMT-16).
 - `TapeReader::series_stretches`, `StretchRow`: a series track's runs on one grid, from the final index (FMT-19).
 - `series_timeline` of a closed piece reads no chunk head; verify checks each chunk against its stretch (FMT-19).
+- `RowLens` and `write_index_as`: an index block with longer rows, as a later writer writes it (FMT-20).
 
 ### Fixes
 

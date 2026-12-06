@@ -292,9 +292,8 @@ fn reserved_header_flags_on_other_blocks_are_not_read() {
     }
 }
 
-/// A checkpoint whose entries are longer than [ENTRY_LEN] bytes (a later writer's), the extra bytes and the
-/// reserved bytes 120..128 not zero: a reader takes each entry's first [ENTRY_LEN] bytes, reads none of the reserved
-/// ones, and the piece reads as with entries of [ENTRY_LEN] bytes.
+/// A checkpoint whose entries are longer than [ENTRY_LEN] bytes (a later writer's), the extra bytes not zero: a
+/// reader takes each entry's first [ENTRY_LEN] bytes, and the piece reads as with entries of [ENTRY_LEN] bytes.
 #[test]
 fn index_entries_longer_than_a_reader_knows_read_end_to_end() {
     let base = unclosed();
@@ -316,9 +315,7 @@ fn index_entries_longer_than_a_reader_knows_read_end_to_end() {
     let entries_at = u32::from_le_bytes(block[32..36].try_into().unwrap()) as usize;
     let mut wide = block[..entries_at].to_vec();
     for e in block[entries_at..block.len() - 4].chunks(ENTRY_LEN) {
-        assert_eq!(e[120..ENTRY_LEN], [0; 8], "reserved bytes are written zero");
-        wide.extend_from_slice(&e[..120]);
-        wide.extend([0x5a; 8]);
+        wide.extend_from_slice(e);
         wide.extend(std::iter::repeat_n(0xa5, extra));
     }
     wide.extend([0; 4]);

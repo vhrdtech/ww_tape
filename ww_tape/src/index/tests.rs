@@ -83,7 +83,7 @@ fn checkpoint_round_trip() {
     assert_eq!(ix.tracks().count(), 0);
     assert_eq!(
         bytes.len(),
-        32 + 28 + 5 * ENTRY_LEN + 4,
+        32 + 40 + 5 * ENTRY_LEN + 4,
         "a checkpoint has no pages"
     );
     let first = IndexHead { prev: None, ..head };
@@ -119,7 +119,7 @@ fn final_index_reads_one_track_from_its_head() {
     let head_len = IndexBlock::head_len(&bytes[..HEAD_LEN_PREFIX]).unwrap();
     assert_eq!(
         head_len,
-        32 + 32 + 4 * TRACK_LEN,
+        32 + 40 + 4 * TRACK_LEN,
         "the rows aren't in the head"
     );
     let only_head = IndexBlock::read_head(&bytes[..head_len]).unwrap();
@@ -722,7 +722,7 @@ fn tile_numbers_round_trip() {
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = CHECKPOINT_ENTRIES_AT;
+    let at = DIR_AT;
     let first = &bytes[at..at + ENTRY_LEN];
     assert_eq!(first[ENTRY_FLAGS_AT] & ENTRY_TILE, 0);
     assert_eq!(first[ENTRY_RANGE_AT..ENTRY_UNIT_AT], [0; 16]);
@@ -759,7 +759,7 @@ fn grid_starts_round_trip() {
     let bytes = write(&head, &entries);
     let ix = IndexBlock::read(&Block::read(&bytes).unwrap()).unwrap();
     assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let at = CHECKPOINT_ENTRIES_AT;
+    let at = DIR_AT;
     for k in 0..3 {
         assert_eq!(
             bytes[at + k * ENTRY_LEN + ENTRY_FLAGS_AT] & ENTRY_BREAK,
@@ -778,7 +778,7 @@ fn entries_cut_to(entries: &[IndexEntry], len: usize) -> Vec<u8> {
         page_entries: DEFAULT_PAGE_ENTRIES.get(),
     };
     let bytes = write(&head, entries);
-    let at = CHECKPOINT_ENTRIES_AT;
+    let at = DIR_AT;
     let mut out = bytes[..at].to_vec();
     for e in bytes[at..bytes.len() - CRC_LEN].chunks(ENTRY_LEN) {
         out.extend_from_slice(&e[..len]);
@@ -792,16 +792,11 @@ fn entries_cut_to(entries: &[IndexEntry], len: usize) -> Vec<u8> {
     out
 }
 
-/// Entries of [ENTRY_READ_LEN] bytes, as pieces written before the entry grew to [ENTRY_LEN] hold, read as the
-/// written ones; one byte shorter is refused.
+/// An entry shorter than [ENTRY_LEN], the fewest bytes this build reads, is refused by its head.
 #[test]
-fn entries_of_the_read_length_read_and_shorter_are_refused() {
+fn entries_shorter_than_this_build_reads_are_refused() {
     let entries: Vec<_> = (0..4).map(|i| entry(i / 2, 1000 + i * 300)).collect();
-    let old = entries_cut_to(&entries, ENTRY_READ_LEN);
-    let ix = IndexBlock::read(&Block::read(&old).unwrap()).unwrap();
-    assert_eq!(ix.entry_len(), ENTRY_READ_LEN);
-    assert_eq!(ix.entries().collect::<Vec<_>>(), entries);
-    let short = entries_cut_to(&entries, ENTRY_READ_LEN - 1);
+    let short = entries_cut_to(&entries, ENTRY_LEN - 1);
     assert_eq!(
         IndexBlock::read(&Block::read(&short).unwrap()).err(),
         Some(IndexError::BadHead)
@@ -834,9 +829,7 @@ fn overview_levels_of_entries_are_checked() {
     };
     for e in [series, top, scanned] {
         assert!(e.is_valid(), "{e:?}");
-        let mut raw = [0u8; ENTRY_READ_LEN];
-        raw.copy_from_slice(&e.encode()[..ENTRY_READ_LEN]);
-        assert_eq!(IndexEntry::read(&raw), Ok(e), "reads back");
+        assert_eq!(IndexEntry::read(&e.encode()), Ok(e), "reads back");
     }
     let bad = [
         IndexEntry {
@@ -865,9 +858,7 @@ fn overview_levels_of_entries_are_checked() {
             ),
             "{e:?}"
         );
-        let mut raw = [0u8; ENTRY_READ_LEN];
-        raw.copy_from_slice(&e.encode()[..ENTRY_READ_LEN]);
-        assert_eq!(IndexEntry::read(&raw), Err(IndexError::BadEntries));
+        assert_eq!(IndexEntry::read(&e.encode()), Err(IndexError::BadEntries));
     }
 }
 
@@ -1145,13 +1136,16 @@ fn pages_of_a_head_are_checked() {
     }
 }
 
+/// Where a writer before pages put the directory.
+const UNPAGED_DIR_AT: usize = 60;
+
 /// The final index of `bytes` as a writer before pages wrote it: no entries per page, a directory of 24-byte tracks
 /// from byte 60, no page rows; its CRCs good.
 fn unpaged(bytes: &[u8]) -> Vec<u8> {
     let ix = IndexBlock::read(&Block::read(bytes).unwrap()).unwrap();
     let tracks = ix.tracks().count();
-    let entries_at = CHECKPOINT_ENTRIES_AT + tracks * 24;
-    let mut out = bytes[..CHECKPOINT_ENTRIES_AT].to_vec();
+    let entries_at = UNPAGED_DIR_AT + tracks * 24;
+    let mut out = bytes[..UNPAGED_DIR_AT].to_vec();
     for t in 0..tracks {
         let at = DIR_AT + t * TRACK_LEN;
         out.extend_from_slice(&bytes[at..at + 20]);
@@ -1176,7 +1170,7 @@ fn a_final_index_without_pages_is_refused() {
     let old = unpaged(&bytes);
     assert_eq!(
         old.len(),
-        bytes.len() - 2 * (TRACK_LEN - 24) - 5 * PAGE_LEN - 4
+        bytes.len() - 2 * (TRACK_LEN - 24) - 5 * PAGE_LEN - (DIR_AT - UNPAGED_DIR_AT)
     );
     let block = Block::read(&old).unwrap();
     assert_eq!(IndexBlock::read(&block).unwrap_err(), IndexError::BadHead);
@@ -1188,4 +1182,122 @@ fn a_final_index_without_pages_is_refused() {
         IndexBlock::read_head(&old).unwrap_err(),
         IndexError::BadHead
     );
+}
+
+/// A final index of two tracks, the second of series chunks on one grid with their stretch rows, its rows `lens`
+/// long; its entries and the index.
+fn stretched_as(lens: &RowLens) -> (Vec<IndexEntry>, Vec<u8>) {
+    let mut entries = vec![entry(1, 2000)];
+    entries.extend((0..7u64).map(|i| IndexEntry {
+        kind: BlockKind::Series,
+        range: None,
+        ..entry(4, i * 64)
+    }));
+    let grid = crate::series::SeriesGrid::start(0, 0, exact_units::Magnitude::ONE);
+    let mut rows = Vec::new();
+    for e in &entries[1..] {
+        assert!(StretchRow::merge(&mut rows, StretchRow::of_entry(e, grid)));
+    }
+    let stretches = [TrackStretches {
+        track_id: TrackId::new(4),
+        rows: &rows,
+    }];
+    let head = IndexHead {
+        kind: IndexKind::Final,
+        self_offset: 9000,
+        prev: None,
+        page_entries: 3,
+    };
+    let mut buf = vec![0u8; index_len_as(&head, &entries, &stretches, lens)];
+    let n = write_index_as(&mut buf, id(5), &head, &entries, &stretches, lens).unwrap();
+    assert_eq!(n, buf.len());
+    (entries, buf)
+}
+
+/// What one index reads to, every way: its entries, each track's list, page rows and stretch rows from the block,
+/// and each track's entries, page rows and stretch rows read alone after its head. A page row's CRC, of the stored
+/// entries, is left out.
+fn read_every_way(bytes: &[u8]) -> Vec<String> {
+    let bounds = |r: PageRow| PageRow { crc: 0, ..r };
+    let block = IndexBlock::read(&Block::read(bytes).unwrap()).unwrap();
+    let mut out = vec![format!("{:?}", block.entries().collect::<Vec<_>>())];
+    let head_len = IndexBlock::head_len(&bytes[..HEAD_LEN_PREFIX]).unwrap();
+    let head = IndexBlock::read_head(&bytes[..head_len]).unwrap();
+    for list in block.tracks() {
+        let alone = head.track(list.track_id).unwrap();
+        let (from, n) = head.track_range(&alone);
+        let (rows_at, rows_n) = head.rows_range(&alone);
+        let (st_at, st_n) = head.stretches_range(&alone);
+        let stretches = block.stretches(&list).unwrap().map(Vec::from_iter);
+        let listed = head
+            .list_stretches(&alone, &bytes[st_at..st_at + st_n])
+            .unwrap()
+            .map(Vec::from_iter);
+        assert_eq!(stretches, listed);
+        out.push(format!(
+            "{:?} {:?} {:?} {stretches:?} {:?}",
+            (list.track_id, list.first, list.count, list.first_page),
+            block.pages(&list).map(bounds).collect::<Vec<_>>(),
+            head.page_rows(&alone, &bytes[rows_at..rows_at + rows_n])
+                .unwrap()
+                .map(bounds)
+                .collect::<Vec<_>>(),
+            head.track_entries(&alone, &bytes[from..from + n])
+                .unwrap()
+                .collect::<Vec<_>>(),
+        ));
+    }
+    out
+}
+
+/// A later writer's index, its head, entries, directory tracks, page rows and stretch rows each longer than this
+/// build's and the bytes past them set, reads as this build's own, from the block and from its head alone.
+#[test]
+fn a_later_writers_longer_rows_read_as_this_builds() {
+    let (entries, ours) = stretched_as(&RowLens::WRITTEN);
+    let later = RowLens {
+        dir_at: DIR_AT + 6,
+        entry: ENTRY_LEN + 9,
+        track: TRACK_LEN + 3,
+        page: PAGE_LEN + 5,
+        stretch: STRETCH_LEN + 7,
+        fill: 0xa5,
+    };
+    let (_, theirs) = stretched_as(&later);
+    assert!(theirs.len() > ours.len());
+    let read = read_every_way(&ours);
+    assert!(read[0].contains(&format!("{:?}", entries[3])));
+    assert!(read[2].contains("StretchRow"), "{}", read[2]);
+    assert_eq!(read_every_way(&theirs), read);
+}
+
+/// A head stating a row shorter than this build reads, an entry, track, page or stretch row or a fixed part, is
+/// refused, from the block and from its head alone.
+#[test]
+fn rows_shorter_than_this_build_reads_are_refused() {
+    let (_, bytes) = stretched_as(&RowLens::WRITTEN);
+    for (at, min) in [
+        (58, ENTRY_LEN),
+        (DIR_AT_AT, DIR_AT),
+        (TRACK_LEN_AT, TRACK_LEN),
+        (PAGE_LEN_AT, PAGE_LEN),
+        (STRETCH_LEN_AT, STRETCH_LEN),
+    ] {
+        let mut short = bytes.clone();
+        short[at..at + 2].copy_from_slice(&(min as u16 - 1).to_le_bytes());
+        if at != DIR_AT_AT {
+            restamp_head(&mut short);
+        }
+        seal(&mut short);
+        assert_eq!(
+            IndexBlock::read(&Block::read(&short).unwrap()).err(),
+            Some(IndexError::BadHead),
+            "byte {at}"
+        );
+        assert_eq!(
+            IndexBlock::read_head(&short).err(),
+            Some(IndexError::BadHead),
+            "byte {at}"
+        );
+    }
 }

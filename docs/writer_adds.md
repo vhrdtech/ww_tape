@@ -51,7 +51,7 @@ the [[piece heads]], the puts, the [[checkpoints]] and the end of each piece:
 
 --8<-- "docs/generated/writing_blocks.txt"
 
-The writer's own blocks take 3.4 MB of the hour's 116 MB, 3.0 %. Most of that is index: the checkpoints while the
+The writer's own blocks take 3.2 MB of the hour's 115 MB, 2.8 %. Most of that is index: the checkpoints while the
 pieces grow, and each piece's final index. The 43 blocks of puts hold every definition and mode change of four pieces,
 with their copies, in 8.4 kB.
 

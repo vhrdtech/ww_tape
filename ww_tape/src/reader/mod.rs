@@ -30,7 +30,7 @@ use exact_units::{Bytes, Count, Ratio64};
 use crate::bytes::le_u8;
 use crate::chunk::{CHUNK_HEAD_PREFIX, ChunkHead};
 use crate::index::{
-    ENTRY_READ_LEN, HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind,
+    ENTRY_LEN, HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind,
 };
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
@@ -1965,10 +1965,8 @@ impl<S: ByteSource> TapeReader<S> {
         let fits = |e: &IndexEntry| {
             usize::try_from(e.len).is_ok_and(|len| in_piece::<S::Error>(p, e.offset, len).is_ok())
         };
-        let mut listed = verify::Lists::new(
-            |at, b: &mut [u8; ENTRY_READ_LEN]| self.src.read_at(at, b),
-            fits,
-        );
+        let mut listed =
+            verify::Lists::new(|at, b: &mut [u8; ENTRY_LEN]| self.src.read_at(at, b), fits);
         for (at, count, step) in lists {
             listed.add(at, count, step);
         }

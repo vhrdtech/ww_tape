@@ -2,12 +2,13 @@
 //! a reader opens any bytes and every entry it gives lies in its piece, a good chunk's head reads alone, a series
 //! timeline builds from the heads and a track's range hash folds from the index or the chunks, the same from both for a
 //! piece that verifies; a track's pages read alone hold what their rows say and together its entries; index blocks
-//! built from the input read back equal, a final one also track by track from its head and page by page from its rows.
+//! built from the input read back equal, a final one also track by track from its head and page by page from its rows,
+//! with this build's row lengths or a later writer's longer ones.
 use ww_tape::ItemNum;
 use ww_tape::TrackId;
 use ww_tape::index::{
-    IndexBlock, IndexEntry, IndexHead, IndexKind, STATE_TRACK_ID, StretchRow, TrackStretches,
-    index_len, write_index,
+    IndexBlock, IndexEntry, IndexHead, IndexKind, RowLens, STATE_TRACK_ID, StretchRow,
+    TrackStretches, index_len_as, write_index_as,
 };
 use ww_tape::piece::{CloseBlock, PieceHeadBlock};
 use ww_tape::{
@@ -527,14 +528,29 @@ pub fn index(data: &[u8]) {
             .and_then(|b| StretchRow::decode(&b).ok())
             .is_some_and(|d| d == *r)
     });
-    let mut buf = vec![0u8; index_len(&head, &entries, &stretches)];
+    // with flag bit 5, rows of a later writer: each a few bytes longer, the bytes past this build's fields set
+    let lens = if flag & 0x20 != 0 {
+        let w = RowLens::WRITTEN;
+        RowLens {
+            dir_at: w.dir_at + 4,
+            entry: w.entry + 3,
+            track: w.track + 5,
+            page: w.page + 1,
+            stretch: w.stretch + 7,
+            fill: flag,
+        }
+    } else {
+        RowLens::WRITTEN
+    };
+    let mut buf = vec![0u8; index_len_as(&head, &entries, &stretches, &lens)];
     let valid = entries_valid(&entries, kind) && rows_valid;
-    let n = match write_index(
+    let n = match write_index_as(
         &mut buf,
         ww_tape::BlockId::new(ww_tape::SessionTag::writable(1), 1),
         &head,
         &entries,
         &stretches,
+        &lens,
     ) {
         Ok(n) if valid => n,
         Err(ww_tape::IndexError::Invalid(_)) if !valid => return,
