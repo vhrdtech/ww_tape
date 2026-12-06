@@ -80,19 +80,40 @@ pub enum Value {
 }
 
 impl Value {
-    pub(super) fn from_bits(element: ElementDesc, bits: u64) -> Self {
-        match kind(element) {
-            ValueKind::Signed => Self::I64(bits.cast_signed()),
-            ValueKind::Unsigned => Self::U64(bits),
-            ValueKind::Float => Self::F64(f64::from_bits(bits)),
-        }
+    /// The minimum or maximum stored as the `width` bytes `raw` (1, 2, 4 or 8, little-endian, the rest zero) in a
+    /// block whose element is `element`: an integer of the element's sign, f32 or f64. None for another width.
+    pub(super) fn from_le(element: ElementDesc, raw: u64, width: usize) -> Option<Self> {
+        Some(match (kind(element), width) {
+            (ValueKind::Signed, 1) => Self::I64(i64::from(u8::try_from(raw).ok()?.cast_signed())),
+            (ValueKind::Signed, 2) => Self::I64(i64::from(u16::try_from(raw).ok()?.cast_signed())),
+            (ValueKind::Signed, 4) => Self::I64(i64::from(u32::try_from(raw).ok()?.cast_signed())),
+            (ValueKind::Signed, 8) => Self::I64(raw.cast_signed()),
+            (ValueKind::Unsigned, 1 | 2 | 4 | 8) => Self::U64(raw),
+            (ValueKind::Float, 4) => Self::F64(f64::from(f32::from_bits(u32::try_from(raw).ok()?))),
+            (ValueKind::Float, 8) => Self::F64(f64::from_bits(raw)),
+            _ => return None,
+        })
     }
 
-    pub(super) fn to_bits(self) -> u64 {
-        match self {
-            Self::I64(v) => v.cast_unsigned(),
-            Self::U64(v) => v,
-            Self::F64(v) => v.to_bits(),
+    /// The value as `width` bytes (1, 2, 4 or 8) in the low bytes of a u64, the rest zero; None when it doesn't fit:
+    /// an integer past the width of its sign, a float not exactly an f32 in 4 bytes (NaN is, its payload aside).
+    pub(super) fn to_le(self, width: usize) -> Option<u64> {
+        match (self, width) {
+            (Self::I64(v), 1) => Some(u64::from(i8::try_from(v).ok()?.cast_unsigned())),
+            (Self::I64(v), 2) => Some(u64::from(i16::try_from(v).ok()?.cast_unsigned())),
+            (Self::I64(v), 4) => Some(u64::from(i32::try_from(v).ok()?.cast_unsigned())),
+            (Self::I64(v), 8) => Some(v.cast_unsigned()),
+            (Self::U64(v), 1) => Some(u64::from(u8::try_from(v).ok()?)),
+            (Self::U64(v), 2) => Some(u64::from(u16::try_from(v).ok()?)),
+            (Self::U64(v), 4) => Some(u64::from(u32::try_from(v).ok()?)),
+            (Self::U64(v), 8) => Some(v),
+            (Self::F64(v), 4) => {
+                let f = f64_f32(v);
+                (v.is_nan() || f64::from(f).to_bits() == v.to_bits())
+                    .then_some(u64::from(f.to_bits()))
+            }
+            (Self::F64(v), 8) => Some(v.to_bits()),
+            _ => None,
         }
     }
 
@@ -934,8 +955,8 @@ mod builder {
     };
     use crate::levels::{BuildError, LevelNode, Levels, Output};
     use crate::{
-        Layout, SCALE_LEN_MAX, SummaryHead, Tree, bit_node_len, is_bits, summary_len,
-        write_bit_summary, write_series_summary,
+        Layout, SCALE_LEN_MAX, SeriesStats, Stat, SummaryHead, Tree, Value, bit_node_len, is_bits,
+        min_max_width, summary_len, widened, write_bit_summary, write_series_summary,
     };
     use ww_tape::grid::GRID_TILE_CELLS_MAX;
     use ww_tape::samples::Sample;
@@ -1103,7 +1124,8 @@ mod builder {
         components: usize,
         /// Scalars per frame: channels times components
         stride: usize,
-        /// Bytes of a node in a block; a series of bits' depend on the node's shift ([Self::node_len])
+        /// Bytes of a node in a block at the most, its minimum and maximum [widened]; a series of bits' depend on the
+        /// node's shift ([Self::node_len])
         node_len: usize,
         /// Whether the series is of bits: it keeps [BitStats](super::BitStats), not statistics
         bits: bool,
@@ -1162,7 +1184,7 @@ mod builder {
                 .ok_or(too_wide)?;
             let node_len = spec
                 .stats
-                .node_len(element)
+                .node_len(widened(element))
                 .checked_mul(usize::from(channels))
                 .ok_or(too_wide)?;
             Ok(Self {
@@ -1727,7 +1749,7 @@ mod builder {
                     (
                         Tree::Series,
                         Layout::Series {
-                            element: self.d.element,
+                            element: block_element(self.d.element, self.d.spec.stats, &nodes),
                             channels: self.d.channels,
                             stats: self.d.spec.stats,
                             scale,
@@ -1784,6 +1806,25 @@ mod builder {
             }
             (first, nodes)
         }
+    }
+
+    /// The element a series block of `nodes` keeps its minimum and maximum in: the summary element `element`, or
+    /// [widened] when a node's minimum or maximum, at the block's scale, is past it.
+    fn block_element(
+        element: ElementDesc,
+        stats: SeriesStats,
+        nodes: &[SeriesNode],
+    ) -> ElementDesc {
+        let width = min_max_width(element);
+        let parts = usize::from(components(element));
+        let fits = |kept: bool, v: &[Value; 2]| {
+            !kept || v.iter().take(parts).all(|v| v.to_le(width).is_some())
+        };
+        let all_fit = nodes
+            .iter()
+            .flat_map(|n| &n.channels)
+            .all(|c| fits(stats.has(Stat::Min), &c.min) && fits(stats.has(Stat::Max), &c.max));
+        if all_fit { element } else { widened(element) }
     }
 
     /// The bytes of a block of `bytes` the levels may fill: all but the largest scale and the tile.

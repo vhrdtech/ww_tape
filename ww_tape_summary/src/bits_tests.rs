@@ -371,10 +371,10 @@ fn bit_summaries_take_fewer_bytes_than_statistics() {
         }
     }
     let want = "\
-regular base 6: bits 5974, u8 all 47556, u8 min max sum 25884, raw 7500
-regular base 10: bits 884, u8 all 3224, u8 min max sum 1842, raw 7500
-noisy base 6: bits 5974, u8 all 47556, u8 min max sum 25884, raw 7500
-noisy base 10: bits 884, u8 all 3224, u8 min max sum 1842, raw 7500
+regular base 6: bits 5974, u8 all 33528, u8 min max sum 11856, raw 7500
+regular base 10: bits 884, u8 all 2328, u8 min max sum 946, raw 7500
+noisy base 6: bits 5974, u8 all 33528, u8 min max sum 11856, raw 7500
+noisy base 10: bits 884, u8 all 2328, u8 min max sum 946, raw 7500
 ";
     assert_eq!(table, want);
 }

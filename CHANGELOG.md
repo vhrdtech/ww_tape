@@ -12,6 +12,7 @@ benchmarks, golden files and book pages.
 - Final indexes written before paged indexes no longer read or verify; a scan (`Medium::Raw`) still reads their pieces (FMT-18).
 - A final index's track rows are 48 bytes, followed by stretch rows; older readers refuse it (FMT-19).
 - Index heads state entry and row lengths; entries are 120 bytes, and older readers refuse the blocks (FMT-20).
+- Series summaries keep minimum and maximum at the element's width; older blocks of narrower elements are refused (SUM-4).
 
 ### Features
 

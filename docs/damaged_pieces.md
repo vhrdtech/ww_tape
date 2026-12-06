@@ -23,7 +23,7 @@ reads from the newest checkpoint. Drawn by <code>ww_tape_figures</code> from the
 data, where 4 KiB is a larger share.</figcaption>
 </figure>
 
-At full scale, the piece holds 3449 blocks that its index lists. `cargo run -p example_drive` prints what each damage
+At full scale, the piece holds 3448 blocks that its index lists. `cargo run -p example_drive` prints what each damage
 leaves:
 
 --8<-- "docs/generated/damage_cases.txt"
@@ -31,7 +31,7 @@ leaves:
 ### The first 4 KiB lost
 
 These bytes hold the [[piece head]], the first [[definitions]] and the first blocks of data. The reader still opens the
-piece from its [[tail]]. By the [[final index]] it reads every block outside the lost bytes, 3444 of the 3449. Five
+piece from its [[tail]]. By the [[final index]] it reads every block outside the lost bytes, 3443 of the 3448. Five
 blocks are lost:
 
 - the [[puts]] of the [[layout]] and the producer;
@@ -46,7 +46,7 @@ layout and the producer's name get theirs the same way. These copies lie past th
 drive is found again, the layout and the producer among them. A [[reader]] scanning past the newest [[checkpoint]] takes
 its gap rules from the layout's copy.
 
-The drive's hour spends 8.4 kB of its 115 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
+The drive's hour spends 8.3 kB of its 114 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
 
 The mode is a [[state track]], and a cut carries its newest item beside its definition. That item lay in the lost
 bytes. A reader thus finds no mode in force over the piece's first second, 45:00. The mode's first copy, written before
@@ -62,15 +62,15 @@ The last piece of a chain names no next piece, so it has no link forward to lose
 
 ### The last 4 KiB lost
 
-These bytes hold the [[tail]], the [[close]] and the padding up to a multiple of 4 KiB. The reader finds no tail and
-reads the piece as unclosed. The [[final index]] ends before the lost bytes and reads whole. The reader takes it as the
-newest index block, with no byte to scan after it. Every one of the 3449 blocks of data reads, and so does every
-definition, but the piece loses its [[content hash]].
+These bytes hold the [[tail]], the [[close]], the padding up to a multiple of 4 KiB and the end of the [[final index]].
+The reader finds no tail and reads the piece as unclosed. It takes the newest [[checkpoint]] and scans the 844 664
+bytes after it. Every one of the 3448 blocks of data reads, and so does every definition, but the piece loses its
+[[content hash]].
 
 | Lost bytes | The reader reads the blocks by |
 |---|---|
-| stop short of the final index, as here | the final index, taken as the newest index block, with no byte to scan after it |
-| reach into the final index | the newest [[checkpoint]] and a scan of the blocks after it, which costs time but no block |
+| stop short of the final index | the final index, taken as the newest index block, with no byte to scan after it |
+| reach into the final index, as here | the newest [[checkpoint]] and a scan of the blocks after it, which costs time but no block |
 
 A piece in the middle of a chain would also lose its close's link to the next piece.
 

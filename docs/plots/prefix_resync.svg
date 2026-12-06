@@ -55,11 +55,11 @@
 <rect x="489.0" y="92.0" width="3.9" height="30.0" rx="1" class="faint"/>
 <rect x="493.8" y="92.0" width="16.4" height="30.0" rx="1" class="faint"/>
 <rect x="511.2" y="92.0" width="1.4" height="30.0" rx="1" class="faint"/>
-<rect x="513.6" y="92.0" width="8.4" height="30.0" rx="1" class="faint"/>
-<rect x="522.9" y="92.0" width="1.0" height="30.0" rx="1" class="faint"/>
-<rect x="524.8" y="92.0" width="1.0" height="30.0" rx="1" class="faint"/>
-<rect x="526.3" y="92.0" width="104.5" height="30.0" rx="1" class="faint"/>
-<rect x="631.8" y="92.0" width="29.9" height="30.0" rx="1" class="faint"/>
+<rect x="513.6" y="92.0" width="5.3" height="30.0" rx="1" class="faint"/>
+<rect x="519.9" y="92.0" width="1.0" height="30.0" rx="1" class="faint"/>
+<rect x="521.5" y="92.0" width="1.0" height="30.0" rx="1" class="faint"/>
+<rect x="522.8" y="92.0" width="104.5" height="30.0" rx="1" class="faint"/>
+<rect x="628.3" y="92.0" width="33.4" height="30.0" rx="1" class="faint"/>
 <rect x="662.7" y="92.0" width="1.0" height="30.0" rx="1" class="faint"/>
 <rect x="257.7" y="86.0" width="2.0" height="42.0" rx="0" class="tint-accent"/>
 <path d="M257.7 82.0 V128.0" class="accent-line"/>
@@ -118,11 +118,11 @@
 <rect x="489.0" y="196.0" width="3.9" height="30.0" rx="1" class="tint-blue"/>
 <rect x="493.8" y="196.0" width="16.4" height="30.0" rx="1" class="tint-blue"/>
 <rect x="511.2" y="196.0" width="1.4" height="30.0" rx="1" class="tint-purple"/>
-<rect x="513.6" y="196.0" width="8.4" height="30.0" rx="1" class="tint-teal"/>
-<rect x="522.9" y="196.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="524.8" y="196.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="526.3" y="196.0" width="104.5" height="30.0" rx="1" class="tint-green"/>
-<rect x="631.8" y="196.0" width="29.9" height="30.0" rx="1" class="tint-green"/>
+<rect x="513.6" y="196.0" width="5.3" height="30.0" rx="1" class="tint-teal"/>
+<rect x="519.9" y="196.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
+<rect x="521.5" y="196.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
+<rect x="522.8" y="196.0" width="104.5" height="30.0" rx="1" class="tint-green"/>
+<rect x="628.3" y="196.0" width="33.4" height="30.0" rx="1" class="tint-green"/>
 <rect x="662.7" y="196.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
 <rect x="257.7" y="190.0" width="2.0" height="42.0" rx="0" class="tint-accent"/>
 <path d="M257.7 186.0 V232.0" class="accent-line"/>

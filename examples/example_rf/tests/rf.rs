@@ -41,7 +41,7 @@ fn a_second_at_full_rate_is_the_size_the_book_gives() {
         got.push((c.len, format!("{:.3}", c.bytes_per_sample())));
         assert_eq!(
             (c.summary_bytes, c.summary_blocks),
-            (900_250, 655),
+            (400_186, 655),
             "the summaries do not depend on the codec"
         );
     }
@@ -49,9 +49,9 @@ fn a_second_at_full_rate_is_the_size_the_book_gives() {
     assert_eq!(
         got,
         [
-            (81_104_896, "4.055".to_owned()),
-            (61_104_128, "3.055".to_owned()),
-            (57_978_880, "2.899".to_owned()),
+            (80_605_184, "4.030".to_owned()),
+            (60_604_416, "3.030".to_owned()),
+            (57_479_168, "2.874".to_owned()),
         ]
     );
 }
@@ -68,9 +68,9 @@ fn the_pages_give_the_size_of_a_minute() {
     let second =
         record_on(&Rf::capture().seconds(1), Tally::default()).expect("the second records");
     // a minute is sixty such seconds to within its one piece head, index and close, far below the rounding; the bin
-    // `rf` prints the minute itself, 3666.0 MB
+    // `rf` prints the minute itself, 3636.1 MB
     let minute = about(second.len * 60);
-    assert_eq!(minute, "3.7 GB");
+    assert_eq!(minute, "3.6 GB");
     for (name, phrase) in [
         (
             "index.md",
@@ -194,7 +194,7 @@ fn the_page_gives_the_two_chains_numbers() {
             written.decoded_pieces,
             written.decoded_bytes
         ),
-        (60, 38_367_232, 1, 24_576)
+        (60, 38_092_800, 1, 24_576)
     );
     assert_eq!(
         (followed.chunks, followed.decoded.len(), followed.late),

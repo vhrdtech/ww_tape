@@ -8,7 +8,7 @@ use super::SUMMARY_MIN_LEN;
 use super::SeriesNode;
 use super::{
     BitFields, BitStats, ChannelStats, Layout, Stat, SummaryError, SummaryHead, SummaryWriter,
-    Value, bit_width, components,
+    Value, bit_width, components, min_max_width,
 };
 use ww_tape::{Block, ElementDesc};
 use ww_tape_codecs::bytes::{self, le_u32, le_u64};
@@ -121,11 +121,13 @@ impl<'b> Summary<'b> {
         let mut before = 0usize;
         for s in Stat::ALL.into_iter().take_while(|s| *s != stat) {
             if stats.has(s) {
-                let per_channel = s.width().checked_mul(usize::from(s.components(element)))?;
+                let per_channel = s
+                    .width(element)
+                    .checked_mul(usize::from(s.components(element)))?;
                 before = before.checked_add(per_channel.checked_mul(usize::from(channels))?)?;
             }
         }
-        let width = stat.width();
+        let width = stat.width(element);
         let col = usize::from(channel)
             .checked_mul(usize::from(components))?
             .checked_add(usize::from(component))?;
@@ -286,9 +288,12 @@ impl StatColumn<'_> {
     /// The value of node `i`, None past the last: minimum and maximum by the element's kind, sums and powers as
     /// [Value::F64], counts and flags as [Value::U64].
     pub fn get(&self, i: usize) -> Option<Value> {
-        let at = i.checked_mul(self.stat.width())?;
+        let width = self.stat.width(self.element);
+        let at = i.checked_mul(width)?;
         Some(match self.stat {
-            Stat::Min | Stat::Max => Value::from_bits(self.element, le_u64(self.bytes, at)?),
+            Stat::Min | Stat::Max => {
+                Value::from_le(self.element, le_uint(self.bytes, at, width)?, width)?
+            }
             Stat::Sum | Stat::SumSq => Value::F64(f64::from_bits(le_u64(self.bytes, at)?)),
             Stat::Clipped => Value::U64(le_u64(self.bytes, at)?),
             Stat::Flags => Value::U64(u64::from(self.word(i)?)),
@@ -300,7 +305,7 @@ impl StatColumn<'_> {
 
     /// The 4 bytes of node `i` in a column of 4-byte values (flags, powers); None past the last or in another column.
     fn word(&self, i: usize) -> Option<u32> {
-        if self.stat.width() != 4 {
+        if !matches!(self.stat, Stat::Flags | Stat::PowerMean | Stat::PowerMax) {
             return None;
         }
         le_u32(self.bytes, i.checked_mul(4)?)
@@ -438,6 +443,15 @@ pub fn write_series_summary(
         at: 0,
     };
     let missing = SummaryError::Invalid("nodes or channels differ from the head");
+    let past = SummaryError::Invalid("a minimum or maximum past the block's element");
+    let width = min_max_width(element);
+    let min_max = |out: &mut Columns<'_>, v: Value| -> Result<(), SummaryError> {
+        let bytes = v.to_le(width).ok_or(past)?.to_le_bytes();
+        for b in bytes.get(..width).ok_or(past)? {
+            out.put([*b])?;
+        }
+        Ok(())
+    };
     for stat in Stat::ALL.into_iter().filter(|s| stats.has(*s)) {
         for ch in 0..usize::from(channels) {
             for c in 0..usize::from(stat.components(element)) {
@@ -446,8 +460,8 @@ pub fn write_series_summary(
                     let part = |v: &[Value; 2]| v.get(c).copied().ok_or(missing);
                     let sum = |v: &[f64; 2]| v.get(c).copied().ok_or(missing);
                     match stat {
-                        Stat::Min => out.put(part(&s.min)?.to_bits().to_le_bytes()),
-                        Stat::Max => out.put(part(&s.max)?.to_bits().to_le_bytes()),
+                        Stat::Min => min_max(&mut out, part(&s.min)?),
+                        Stat::Max => min_max(&mut out, part(&s.max)?),
                         Stat::Sum => out.put(sum(&s.sum)?.to_le_bytes()),
                         Stat::SumSq => out.put(sum(&s.sum_sq)?.to_le_bytes()),
                         Stat::Clipped => out.put(s.clipped.to_le_bytes()),

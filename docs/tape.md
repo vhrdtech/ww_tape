@@ -104,7 +104,7 @@ and keys.
 
 A long recording does not go into one ever-growing file. At each [[cut]], the [[writer]] ends one [[piece]] and
 starts the next. A piece is a complete file that reads alone, with an index, a [[close record]] and a [[tail]] at the
-end. The bench host cuts the drive's hour every 15 minutes, which gives four pieces of about 27 MB to 30 MB.
+end. The bench host cuts the drive's hour every 15 minutes, which gives four pieces of about 27 MB to 29 MB.
 
 The pieces of one recording form a [[chain]]. Each piece names its neighbours:
 

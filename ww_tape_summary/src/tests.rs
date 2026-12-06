@@ -404,9 +404,18 @@ fn close(a: f64, b: f64, rel: f64) -> bool {
     (a.is_nan() && b.is_nan()) || a == b || (a - b).abs() <= rel * a.abs().max(b.abs())
 }
 
+/// The 64 bits of a minimum or maximum, as an 8-byte column would hold them.
+pub(crate) fn value_bits(v: Value) -> u64 {
+    match v {
+        Value::I64(v) => v.cast_unsigned(),
+        Value::U64(v) => v,
+        Value::F64(v) => v.to_bits(),
+    }
+}
+
 fn same_bits(a: &ChannelStats, b: &ChannelStats) -> bool {
-    a.min.map(Value::to_bits) == b.min.map(Value::to_bits)
-        && a.max.map(Value::to_bits) == b.max.map(Value::to_bits)
+    a.min.map(value_bits) == b.min.map(value_bits)
+        && a.max.map(value_bits) == b.max.map(value_bits)
         && a.sum.map(f64::to_bits) == b.sum.map(f64::to_bits)
         && a.sum_sq.map(f64::to_bits) == b.sum_sq.map(f64::to_bits)
         && a.clipped == b.clipped
@@ -512,7 +521,7 @@ impl<T: Scalar> SeriesModel<'_, T> {
 /// A minimum or maximum read back equals the model's bit for bit; NaN where every sample is NaN.
 fn check_extreme<T: Scalar>(got: Value, want: Option<T>, tag: &str) {
     match want {
-        Some(m) => assert_eq!(got.to_bits(), m.value().to_bits(), "{tag}"),
+        Some(m) => assert_eq!(value_bits(got), value_bits(m.value()), "{tag}"),
         None => assert!(got.as_f64().is_nan(), "{tag}"),
     }
 }
@@ -1185,6 +1194,73 @@ fn summary_golden() {
         hex == want,
         "the format changed: bytes differ from golden/v1-summary.hex"
     );
+}
+
+/// A series block keeps its minimum and maximum at the element's width; a block whose rescaled ends are past the
+/// element states the 64-bit element of its kind instead. Both read back exactly.
+#[test]
+fn min_max_take_the_element_width_or_widen() {
+    let blocks = |milli_at: Option<usize>| {
+        let shape = SampleShape::new(ed(Element::I16), 1);
+        let start = SeriesStart {
+            track_id: TrackId::new(0x5f),
+            track_number: TrackNum::new(3),
+            shape,
+            first_item: ItemNum::new(0),
+            grid: SeriesGrid::start(0, 0, Magnitude::ONE),
+            period: Ratio64::int(10).unwrap(),
+            tile: ww_tape::TileCoords::NONE,
+            tile_cells: 1,
+        };
+        let stats = SeriesStats::all(shape.element);
+        let mut s = SeriesSummaries::<i16>::new(start, spec(4, stats, None)).unwrap();
+        s.set_max_block_bytes(exact_units::Bytes::new(256));
+        let xs: Vec<i16> = (0..1024)
+            .map(|i| if i % 2 == 0 { -30_000 } else { 29_000 })
+            .collect();
+        let (a, b) = xs.split_at(milli_at.unwrap_or(xs.len()));
+        s.push(a, 0).unwrap();
+        if !b.is_empty() {
+            s.set_grid(start.grid.rescaled(Magnitude::pow10(-3)))
+                .unwrap();
+            s.push(b, 0).unwrap();
+        }
+        s.finish().unwrap();
+        s.take_blocks()
+    };
+    let element = |b: &[u8]| match SummaryHead::read(b).unwrap().0.layout {
+        Layout::Series { element, .. } => element,
+        l => panic!("{l:?}"),
+    };
+    let narrow = blocks(None);
+    assert!(narrow.iter().all(|b| element(b) == ed(Element::I16)));
+    let n = scaled_nodes(&narrow);
+    assert!(
+        n.values()
+            .all(|(.., node)| node.channels[0].min[0] == Value::I64(-30_000))
+    );
+    assert!(
+        n.values()
+            .all(|(.., node)| node.channels[0].max[0] == Value::I64(29_000))
+    );
+    // milli then micro: a node across the change holds -30000 · 1000 at the micro scale
+    let wide = blocks(Some(1000));
+    assert!(wide.iter().any(|b| element(b) == ed(Element::I16)));
+    assert!(wide.iter().any(|b| element(b) == ed(Element::I64)));
+    let n = scaled_nodes(&wide);
+    assert!(
+        n.values()
+            .any(|(.., node)| node.channels[0].min[0] == Value::I64(-30_000_000))
+    );
+    let width = |b: &[u8]| {
+        let (h, body, nodes) = SummaryHead::read(b).unwrap();
+        assert!(matches!(h.layout, Layout::Series { .. }));
+        body.len() / nodes
+    };
+    // per node: minimum and maximum, 2 sums of 8, the clipped count of 8, flags of 4
+    let first = |e: Element| wide.iter().find(|b| element(b) == ed(e)).unwrap();
+    assert_eq!(width(first(Element::I16)), 2 * 2 + 8 * 3 + 4);
+    assert_eq!(width(first(Element::I64)), 2 * 8 + 8 * 3 + 4);
 }
 
 #[test]

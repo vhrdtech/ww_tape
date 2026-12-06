@@ -4,14 +4,14 @@ level: basic
 
 # Reading a tape
 
-A recording can run to gigabytes, 3.7 GB for a minute of a radio capture. The question asked of it is often about one
+A recording can run to gigabytes, 3.6 GB for a minute of a radio capture. The question asked of it is often about one
 second. A [[reader]]
 answers it with a few small reads. It opens a file or a [[chain]], finds the [[blocks]] of one [[track]] in a time
 range, and looks up the [[state]] in force there. Each step uses what a closed [[piece]] says about itself at its end
 and in its index.
 
 The example is a query on the drive's recording for the second around the fault at minute 52 of its hour. The recording
-is a chain of four [[pieces]], about 115 MB in all. Every number below comes from [`src/fault.rs`]. This program
+is a chain of four [[pieces]], about 114 MB in all. Every number below comes from [`src/fault.rs`]. This program
 runs each step on that recording and counts the bytes it reads. `cargo run -p example_drive` prints them.
 
 ??? example "What `cargo run -p example_drive` prints for the query"
@@ -58,7 +58,7 @@ one track's list, then (4) only the needed blocks. Below, an unclosed piece: the
 pointers list every earlier block, and the reader scans the blocks after it.</figcaption>
 </figure>
 
-For the drive's chain, opening reads about 16 KB in 28 reads, and [`TapeReader::pieces`] lists four pieces. Each
+For the drive's chain, opening reads about 15 KB in 28 reads, and [`TapeReader::pieces`] lists four pieces. Each
 [`PieceInfo`] holds the piece's start and end, its head and its close with a row per track. The row of `phase_a` says
 which ticks the track's [[chunks]] cover in that piece. The program picks the piece whose row reaches 52:00, without
 another read:
@@ -168,7 +168,7 @@ record is the [[state copy]] which the [[writer]] adds after the record the cut 
 chunk from 52:00, the mode is `fault: overcurrent`, from 52:00, and lies about 2 KB behind.
 
 The number of `mode` is only the file's name for the track, so the reader first finds it by its key among the
-definitions in force. With that, both lookups together read about 5.6 KB in 10 reads. Each record lies within [[near]],
+definitions in force. With that, both lookups together read about 5.6 KB in 9 reads. Each record lies within [[near]],
 32 MiB, so a reader of the last piece alone finds both.
 
 [`TapeReader::definitions_at`] answers the same question for every [[definition]] at once: the clocks, the clock map

@@ -195,8 +195,8 @@ fn a_unit_needs_no_wire_version() {
 
 /// A piece written by ww_tape 0.20.0 (`data/v0.20.0/flag-and-current.wwt`, on wire line 1): a `u8` flag and an `i16`
 /// current with summaries of 64 samples. Its final index, written before pages, is refused and doesn't verify. A scan
-/// on line 2 reads it, takes every definition, and reads
-/// the current's summaries; its producer states no line.
+/// on line 2 reads it and takes every definition; its producer states no line. Its summary blocks, with a minimum
+/// and maximum of 8 bytes for an `i16`, are refused by their length, and the scan lists none.
 #[test]
 fn a_tape_of_release_0_20_0_reads() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -230,13 +230,29 @@ fn a_tape_of_release_0_20_0_reads() {
         .take_items(at.items.values().map(|s| s.item.as_slice()))
         .unwrap();
     assert_eq!(held, 3, "the clock and both tracks");
-    let mut buf = Vec::new();
+    assert!(
+        !r.entries(0).unwrap().iter().any(|e| e.kind.is_summary()),
+        "no summary block listed"
+    );
     let mut summaries = 0;
-    for e in r.entries(0).unwrap().iter().filter(|e| e.kind.is_summary()) {
-        let b = r.read_block(0, e, &mut buf).unwrap();
-        let s = ww_tape_summary::Summary::of_block(&b).unwrap();
-        assert_eq!(s.head().tree, ww_tape_summary::Tree::Series);
-        assert!(s.channel_stats(0, 0).is_some(), "a node reads");
+    for at in 0..bytes.len() {
+        let Some(head) = bytes.get(at..at + 12) else {
+            break;
+        };
+        if head[..4] != ww_tape::MAGIC || !ww_tape::BlockKind::from_u8(head[5]).is_summary() {
+            continue;
+        }
+        let len = u32::from_le_bytes(head[8..12].try_into().unwrap()) as usize;
+        let Some(block) = bytes.get(at..at + len) else {
+            continue;
+        };
+        assert_eq!(
+            ww_tape::Block::read(block).unwrap_err(),
+            ww_tape::BlockError::Summary(ww_tape_summary::SummaryError::Invalid(
+                "body length differs from the head"
+            )),
+            "summary block at {at}"
+        );
         summaries += 1;
     }
     assert!(summaries > 0, "the current's summary blocks");

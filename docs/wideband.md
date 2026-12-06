@@ -152,7 +152,7 @@ bench reads channel 0's overview from its chain of files:
 
 Some captures must keep every sample. A receiver of a billion samples a second splits its band into 8 channels of
 125 million. Packed at 12 bits, a sample takes 3 bytes and a little more for its chunk, its summaries and its share of
-the index. At 1 GS/s, a second of the receiver takes about 3.1 GB, and a minute about 183 GB.
+the index. At 1 GS/s, a second of the receiver takes about 3 GB, and a minute about 182 GB.
 
 A [`TapeMux`] places every chunk of its handles on its one writing thread, into one chain. So channel `k` goes to mux
 `k % m`, and each mux writes a chain of its own, on a disk of its own if the machine has several. The test
@@ -164,7 +164,7 @@ muxes and codec. With the most channels and muxes it then writes chains of piece
 --8<-- "docs/plots/bench_wideband_writer.txt"
 
 Without a disk, enough channels and muxes reach the full rate on both machines, on AArch64 with `RAW` only. With a
-disk, a second of the receiver is about 3.1 GB, more than one disk of a common PC writes in a second. The disk of the
+disk, a second of the receiver is about 3 GB, more than one disk of a common PC writes in a second. The disk of the
 x86-64 virtual machine takes 156 MB/s, and the AArch64 machine's 2429 MB/s. That is why the receiver keeps the band in memory and writes
 only the bursts.
 

@@ -190,7 +190,7 @@ fn bits(v: f64) -> u64 {
 fn same_bits(a: &ChannelStats, b: &ChannelStats) -> bool {
     let value = |v: Value| match v {
         Value::F64(f) => bits(f),
-        v => v.to_bits(),
+        v => crate::tests::value_bits(v),
     };
     let single = |v: f32| bits(f64::from(v));
     a.min.map(value) == b.min.map(value)

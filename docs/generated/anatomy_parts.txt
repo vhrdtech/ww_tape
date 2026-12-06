@@ -5,8 +5,8 @@
 | records blocks | 900 | 199882 |
 | events chunks | 900 | 2161164 |
 | series chunks | 900 | 25373597 |
-| summary blocks | 735 | 825050 |
-| checkpoints | 6 | 366936 |
+| summary blocks | 735 | 543770 |
+| checkpoints | 6 | 370176 |
 | final index | 1 | 420484 |
-| close | 1 | 2325 |
+| close | 1 | 1837 |
 | tail | 1 | 164 |

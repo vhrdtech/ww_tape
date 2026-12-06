@@ -536,7 +536,7 @@ describe a series' element when byte 47 is 13, and are 0 otherwise
 | 44 | u8 | tree | 1 events, 2 series, 3 bits (`Tree`) |
 | 45 | u8 | level | 0 and up |
 | 46 | u8 | node shift | a node holds 2^shift items |
-| 47 | u8 | element | of a series' summaries: an `Element` code, or 13 for the element bytes 28..32 describe; 12 (`Bool`) for bits; 0 for events |
+| 47 | u8 | element | of a series' summaries (the summary element, or `widened`): an `Element` code, or 13 for the element bytes 28..32 describe; 12 (`Bool`) for bits; 0 for events |
 | 48 | u16 | fields | the statistics stored (`EventFields`, `SeriesStats` bits); `0b1111` for bits (`BitFields::WORD`) |
 | 50 | u16 | channels | of a series or bits, 1 and up; 0 for events |
 | 52 | u16 | scale length | bytes of the scale after the head: 1 to `SCALE_LEN_MAX` for a series, 0 for events and bits |
@@ -574,12 +574,23 @@ The body holds one column per field:
   That number is a signed integer of twice the container's bits, at the block's scale over `q`.
 - A head names a predefined element by its code. Any other element has code 13 and its description, and a reader
   refuses a description of a predefined one.
-- In a series block, minimum and maximum take 8 bytes and sums are f64. The clipped count is u64, flags u32, and the
-  mean and maximum power f32.
 - A bits block holds a column of ends per channel: a u8, bit 0 the first sample's value and bit 1 the last's. The
   ones and the transitions follow, a column per channel each, then per channel the first and the last edge. A count
   or an edge takes the fewest of 1, 2, 4 or 8 bytes that hold 2^shift (`bit_width`). A level-0 node of 64 samples
   therefore takes 5 bytes per channel. An edge of 0 means the node has no transition.
+
+A series block's values take these widths:
+
+| Statistic | Width |
+|---|---|
+| minimum, maximum | the block's element's: 1, 2, 4 or 8 bytes (`min_max_width`), an integer of its sign, f32 or f64 |
+| sum, sum of squares | f64 |
+| clipped count | u64 |
+| flags | u32 |
+| mean power, maximum power | f32 |
+
+The block's element is the summary element, unless a node's minimum or maximum at the block's scale is past it. Then
+the block states the 64-bit element of its kind (`widened`): i64, u64 or f64.
 
 ### 3.8 Event times {#event-times}
 
@@ -1754,7 +1765,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,750 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,714 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>

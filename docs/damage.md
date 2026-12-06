@@ -74,7 +74,7 @@ A writer may skip checks too, and a seal adds them later: [Fewer checks, sealed 
 
 ## What the flipped bit costs
 
-In the drive's last piece, a flipped bit about 9.7 MB in lands in the chunk of `phase_a` that starts at 50:00. The
+In the drive's last piece, a flipped bit about 9.6 MB in lands in the chunk of `phase_a` that starts at 50:00. The
 chunk holds one second of samples, 25 000 of them, in about 28 KB. That is less than one segment, so the chunk has one
 segment, and its CRC fails.
 

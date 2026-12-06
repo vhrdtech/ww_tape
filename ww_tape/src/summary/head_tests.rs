@@ -79,8 +79,9 @@ fn a_block_checks_and_lists_without_its_nodes() {
     assert_eq!(nodes, 6);
     assert_eq!(head, h);
     assert!(body.iter().all(|v| *v == 0x5a));
-    // per channel and node: 4 statistics of 2 × 8 bytes, the clipped count of 8, flags and 2 powers of 4
-    assert_eq!(body.len(), 6 * 3 * 84);
+    // per channel and node: minimum and maximum of 2 × 2 bytes, 2 sums of 2 × 8, the clipped count of 8, flags and 2
+    // powers of 4
+    assert_eq!(body.len(), 6 * 3 * 60);
     for at in [5usize, 40, 100, len - 1] {
         let mut x = b.clone();
         x[at] ^= 1;

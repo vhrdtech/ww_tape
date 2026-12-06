@@ -1,42 +1,40 @@
-<svg class="ww-svg" viewBox="0 0 688 410" width="688" height="410" role="img" aria-label="Three files, each row from the end of one series chunk to the end of the next. Not aligned, the blocks follow each other and the payload between two 4 KiB boundaries. Aligned, in a file of phase_a alone, the summary fills the gap and the payload on a 4 KiB boundary; 3772 bytes of zeros before it. Aligned, in the drive's file, the put of the mode places the summary first and the payload on a 4 KiB boundary; 5972 bytes of zeros before it" xmlns="http://www.w3.org/2000/svg">
+<svg class="ww-svg" viewBox="0 0 688 410" width="688" height="410" role="img" aria-label="Three files, each row from the end of one series chunk to the end of the next. Not aligned, the blocks follow each other and the payload between two 4 KiB boundaries. Aligned, in a file of phase_a alone, the summary fills the gap and the payload on a 4 KiB boundary; 60 bytes of zeros before it. Aligned, in the drive's file, the put of the mode places the summary first and the payload on a 4 KiB boundary; 6356 bytes of zeros before it" xmlns="http://www.w3.org/2000/svg">
 <text x="24.0" y="20.0" text-anchor="start" class="strong">aligned files: every chunk's payload starts on a multiple of 4 KiB</text>
 <text x="24.0" y="48.0" text-anchor="start" class="small">not aligned, phase_a alone: blocks back to back</text>
-<rect x="24.5" y="80.0" width="21.0" height="30.0" rx="1" class="tint-teal"/>
-<text x="35.0" y="76.0" text-anchor="middle" class="soft small">summary</text>
-<rect x="46.5" y="80.0" width="463.3" height="30.0" rx="1" class="tint-blue"/>
-<text x="278.2" y="99.5" text-anchor="middle" class="small">samples</text>
-<line x1="24.9" y1="76.0" x2="24.9" y2="114.0" class="thin dash"/>
-<line x1="104.9" y1="76.0" x2="104.9" y2="114.0" class="thin dash"/>
-<line x1="184.9" y1="76.0" x2="184.9" y2="114.0" class="thin dash"/>
-<line x1="264.9" y1="76.0" x2="264.9" y2="114.0" class="thin dash"/>
-<line x1="344.9" y1="76.0" x2="344.9" y2="114.0" class="thin dash"/>
-<line x1="424.9" y1="76.0" x2="424.9" y2="114.0" class="thin dash"/>
-<line x1="504.9" y1="76.0" x2="504.9" y2="114.0" class="thin dash"/>
-<line x1="48.2" y1="74.0" x2="48.2" y2="116.0" class="accent-line"/>
-<text x="48.2" y="128.0" text-anchor="start" class="accent small">payload between two 4 KiB boundaries</text>
+<rect x="24.5" y="80.0" width="13.5" height="30.0" rx="1" class="tint-teal"/>
+<text x="31.2" y="76.0" text-anchor="middle" class="soft small">summary</text>
+<rect x="39.0" y="80.0" width="463.6" height="30.0" rx="1" class="tint-blue"/>
+<text x="270.8" y="99.5" text-anchor="middle" class="small">samples</text>
+<line x1="44.5" y1="76.0" x2="44.5" y2="114.0" class="thin dash"/>
+<line x1="124.5" y1="76.0" x2="124.5" y2="114.0" class="thin dash"/>
+<line x1="204.5" y1="76.0" x2="204.5" y2="114.0" class="thin dash"/>
+<line x1="284.5" y1="76.0" x2="284.5" y2="114.0" class="thin dash"/>
+<line x1="364.5" y1="76.0" x2="364.5" y2="114.0" class="thin dash"/>
+<line x1="444.5" y1="76.0" x2="444.5" y2="114.0" class="thin dash"/>
+<line x1="40.7" y1="74.0" x2="40.7" y2="116.0" class="accent-line"/>
+<text x="40.7" y="128.0" text-anchor="start" class="accent small">payload between two 4 KiB boundaries</text>
 <text x="24.0" y="152.0" text-anchor="start" class="small">aligned, phase_a alone: the summary fills the gap before the payload</text>
-<rect x="24.5" y="184.0" width="21.0" height="30.0" rx="1" class="tint-teal"/>
-<text x="35.0" y="180.0" text-anchor="middle" class="soft small">summary</text>
-<rect x="46.5" y="184.0" width="537.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="48.2" y="184.0" width="73.7" height="30.0" rx="0" class="faint hatch"/>
-<text x="353.0" y="203.5" text-anchor="middle" class="small">samples</text>
+<rect x="24.5" y="184.0" width="13.5" height="30.0" rx="1" class="tint-teal"/>
+<text x="31.2" y="180.0" text-anchor="middle" class="soft small">summary</text>
+<rect x="39.0" y="184.0" width="464.8" height="30.0" rx="1" class="tint-blue"/>
+<rect x="40.7" y="184.0" width="1.2" height="30.0" rx="0" class="faint hatch"/>
+<text x="273.1" y="203.5" text-anchor="middle" class="small">samples</text>
 <line x1="41.9" y1="180.0" x2="41.9" y2="218.0" class="thin dash"/>
 <line x1="121.9" y1="180.0" x2="121.9" y2="218.0" class="thin dash"/>
 <line x1="201.9" y1="180.0" x2="201.9" y2="218.0" class="thin dash"/>
 <line x1="281.9" y1="180.0" x2="281.9" y2="218.0" class="thin dash"/>
 <line x1="361.9" y1="180.0" x2="361.9" y2="218.0" class="thin dash"/>
 <line x1="441.9" y1="180.0" x2="441.9" y2="218.0" class="thin dash"/>
-<line x1="521.9" y1="180.0" x2="521.9" y2="218.0" class="thin dash"/>
-<line x1="121.9" y1="178.0" x2="121.9" y2="220.0" class="accent-line"/>
-<text x="121.9" y="232.0" text-anchor="start" class="accent small">payload on a 4 KiB boundary; 3772 bytes of zeros before it</text>
+<line x1="41.9" y1="178.0" x2="41.9" y2="220.0" class="accent-line"/>
+<text x="41.9" y="232.0" text-anchor="start" class="accent small">payload on a 4 KiB boundary; 60 bytes of zeros before it</text>
 <text x="24.0" y="256.0" text-anchor="start" class="small">aligned, the drive's file: the mode's put each second places the summary first</text>
-<rect x="24.5" y="288.0" width="21.0" height="30.0" rx="1" class="tint-teal"/>
-<text x="35.0" y="284.0" text-anchor="middle" class="soft small">summary</text>
-<rect x="46.5" y="288.0" width="2.3" height="30.0" rx="1" class="tint-blue"/>
-<text x="47.7" y="272.0" text-anchor="middle" class="soft small">log</text>
-<rect x="49.8" y="288.0" width="103.1" height="30.0" rx="1" class="tint-blue"/>
-<rect x="51.5" y="288.0" width="70.4" height="30.0" rx="0" class="faint hatch"/>
-<text x="101.4" y="284.0" text-anchor="middle" class="soft small">frames</text>
+<rect x="24.5" y="288.0" width="13.5" height="30.0" rx="1" class="tint-teal"/>
+<text x="31.2" y="284.0" text-anchor="middle" class="soft small">summary</text>
+<rect x="39.0" y="288.0" width="2.3" height="30.0" rx="1" class="tint-blue"/>
+<text x="40.2" y="272.0" text-anchor="middle" class="soft small">log</text>
+<rect x="42.3" y="288.0" width="110.6" height="30.0" rx="1" class="tint-blue"/>
+<rect x="44.0" y="288.0" width="77.9" height="30.0" rx="0" class="faint hatch"/>
+<text x="97.6" y="284.0" text-anchor="middle" class="soft small">frames</text>
 <rect x="153.9" y="288.0" width="509.6" height="30.0" rx="1" class="tint-blue"/>
 <rect x="155.7" y="288.0" width="46.2" height="30.0" rx="0" class="faint hatch"/>
 <text x="433.0" y="307.5" text-anchor="middle" class="small">samples</text>
@@ -49,7 +47,7 @@
 <line x1="521.9" y1="284.0" x2="521.9" y2="322.0" class="thin dash"/>
 <line x1="601.9" y1="284.0" x2="601.9" y2="322.0" class="thin dash"/>
 <line x1="201.9" y1="282.0" x2="201.9" y2="324.0" class="accent-line"/>
-<text x="201.9" y="336.0" text-anchor="start" class="accent small">payload on a 4 KiB boundary; 5972 bytes of zeros before it</text>
+<text x="201.9" y="336.0" text-anchor="start" class="accent small">payload on a 4 KiB boundary; 6356 bytes of zeros before it</text>
 <rect x="24.0" y="358.0" width="16.0" height="12.0" rx="2" class="tint-blue"/>
 <text x="46.0" y="368.5" text-anchor="start" class="small">data</text>
 <rect x="80.4" y="358.0" width="16.0" height="12.0" rx="2" class="tint-teal"/>

@@ -445,7 +445,8 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - A reader refuses a piece of a newer major line with `ReadError::WireLine` before it hands over a definition.
 - `Definitions::take_items` refuses such a producer before it decodes the definitions after it.
 - An older line reads, and so does a producer stating none: a tape of line 1. One of release
-  0.20.0 reads by a scan: its final index, written before pages, is refused (FMT-18).
+  0.20.0 reads by a scan: its final index, written before pages, is refused (FMT-18). Its series summary blocks are
+  refused by their length (SUM-4).
 - Lives in: `ww_tape::describe` (`Producer::check_line`), `ww_tape::reader` (`definitions_at`), `ww_tape::open`.
 - Tested: `tests.rs` (`a_tape_of_a_newer_wire_line_is_refused`); `wire_line.rs` (`a_tape_of_release_0_20_0_reads`).
 - Docs: [Definitions on track 0](docs/format.md#definitions-on-track-0).
@@ -874,13 +875,18 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 - Tested: `kernel_tests`; bench `summaries`.
 - Docs: [Summaries](docs/sizes.md#how-fast-summaries-keep-up).
 
-### 💡 SUM-4 minmax-element-width
+### ✅ SUM-4 minmax-element-width
 
-- A series node stores its minimum and maximum in 8 bytes per component, whatever the element.
-- A `ComplexI16` node so spends 32 bytes on them; at the element's width the RF capture's nodes would take 16 bytes
-  for them instead of 40.
-- It is a format change: the summary block's version and its readers change with it.
-- Lives in: `ww_tape_summary::series`.
+- A series node keeps its minimum and maximum at the width of the block's element: 1, 2, 4 or 8 bytes a component
+  (`min_max_width`).
+- The block's element is the summary element. A block whose node, at the block's scale, holds a minimum or maximum
+  past it states the 64-bit element of its kind instead (`widened`).
+- A `ComplexI16` node so spends 8 bytes on them instead of 32.
+- Batches are sized for the widened node, so a block never passes its size.
+- The block version stays 1. A block of an element below 8 bytes changed its length: readers before this one refuse it
+  by its length, and this one refuses theirs.
+- Lives in: `ww_tape::summary` (`min_max_width`, `widened`), `ww_tape_summary` (`series`, `nodes`).
+- Tested: `tests.rs` (`min_max_take_the_element_width_or_widen`, the golden); `wire_line.rs`.
 
 ### ✅ SUM-5 bit-summaries-digital-rows
 
@@ -890,7 +896,7 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 - A track declares them with a base shift alone; statistics or a clip range of bits are refused.
 - Summary blocks of tree 3 hold them, with no scale. Counts and edges take 1, 2, 4 or 8 bytes by the node shift.
 - A flag at 1 kHz for 60 s takes 5,974 bytes of bit summaries at 64 samples a node. The statistics of a `u8` take
-  47,556, and the packed samples 7,500.
+  33,528, and the packed samples 7,500.
 - `SeriesSummaries::<bool>`, `GridHandle<bool>` and a sender's `sample_leaves::<bool>` build them, and a resumed mux
   rebuilds them from the chunks.
 - Lives in: `ww_tape_summary` (`bits`, `series`, `nodes`), `ww_tape::summary` (`Tree::Bits`, `BitFields`).

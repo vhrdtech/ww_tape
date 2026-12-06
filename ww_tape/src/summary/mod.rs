@@ -50,7 +50,7 @@
 //!  45  u8  level, 0 and up
 //!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series and bits: base_shift + 4 · level)
 //!  47  u8  element of a series' summaries: an Element code, or 13 for the element bytes 28..32 describe
-//!          (ElementDesc::summary_element); 12 (Bool) for bits; 0 for events
+//!          (ElementDesc::summary_element, or widened); 12 (Bool) for bits; 0 for events
 //!  48 u16  fields: the statistics stored (EventFields, SeriesStats bits, BitFields)
 //!  50 u16  channels of a series or bits, 1 and up; 0 for events
 //!  52 u16  scale length: bytes of the scale after the head, 1 to SCALE_LEN_MAX for a series, 0 for events and bits
@@ -74,10 +74,12 @@
 //!
 //! Series body: for each statistic the block holds, in the order of [Stat::ALL], for each channel, for each component
 //! of a sample (2 for a pair's minimum, maximum, sum and sum of squares, else 1), one column. Value widths:
-//! minimum and maximum 8 bytes (i64, u64 or f64, by the element's kind), sum and sum of squares f64, clipped
-//! count u64, flags u32, mean and maximum power f32. The element is the samples' [summary element](
-//! ElementDesc::summary_element): for an element with a zero `p/q`, `q · sample - p` in a signed integer of twice
-//! the container's bits, at the block's scale over `q`.
+//! minimum and maximum the width of the block's element ([min_max_width]: 1, 2, 4 or 8 bytes, an integer of the
+//! element's sign, f32 or f64), sum and sum of squares f64, clipped count u64, flags u32, mean and maximum power f32.
+//! The block's element is the samples' [summary element](ElementDesc::summary_element): for an element with a zero
+//! `p/q`, `q · sample - p` in a signed integer of twice the container's bits, at the block's scale over `q`. A block
+//! with a node whose minimum or maximum, at its scale, is past that element states the 64-bit element of its kind
+//! instead ([widened]).
 //!
 //! Bits body: for each field of [BitFields::ALL], for each channel, one column (two for the edges: first, then last).
 //! The ends are a u8 per node: bit 0 the value of the node's first sample, bit 1 of its last, the other bits zero.
@@ -111,7 +113,10 @@ use crate::{BlockKind, BoundError, CRC_LEN, HEADER_LEN, MAGIC, MAX_BLOCK_LEN, Tr
 use crate::grid::GRID_FIXED_AXES_MAX;
 use crate::{Element, ElementDesc, TileCoords};
 mod spec;
-pub use spec::{ClipRange, SeriesStats, SeriesSummarySpec, Stat, components, is_bits, is_complex};
+pub use spec::{
+    ClipRange, SeriesStats, SeriesSummarySpec, Stat, components, is_bits, is_complex,
+    min_max_width, widened,
+};
 
 /// Bytes of the summary head after the block header (32..96).
 pub const SUMMARY_FIXED_LEN: usize = 64;
@@ -326,8 +331,8 @@ pub struct SummaryHead {
 pub enum Layout {
     Events(EventFields),
     Series {
-        /// The element the statistics are kept in ([ElementDesc::summary_element]): at most 2 parts, no byte order,
-        /// no zero.
+        /// The element the statistics are kept in ([ElementDesc::summary_element], or [widened] when a minimum or
+        /// maximum is past it): at most 2 parts, no byte order, no zero.
         element: ElementDesc,
         channels: u16,
         stats: SeriesStats,

@@ -11,21 +11,21 @@ Writing the drive's hour:
 | Blocks | Made by | Count | Bytes |
 |---|---|---:|---:|
 | piece head | the writer | 4 | 2064 |
-| records blocks of puts and copies | the writer | 43 | 8378 |
+| records blocks of puts and copies | the writer | 40 | 8267 |
 | records blocks | the recorder | 3600 | 811071 |
 | events chunks | the recorder | 3600 | 8400924 |
 | series chunks | the recorder | 3600 | 99617283 |
-| summary blocks | the mux | 2948 | 3301304 |
-| checkpoints | the writer | 24 | 1491984 |
+| summary blocks | the mux | 2948 | 2176076 |
+| checkpoints | the writer | 24 | 1504944 |
 | final index | the writer | 4 | 1682176 |
-| close | the writer | 4 | 11136 |
+| close | the writer | 4 | 9403 |
 | tail | the writer | 4 | 656 |
 
-The writer's own blocks: 3196394 of 115326976 bytes, 2.77 %.
+The writer's own blocks: 3207510 of 114212864 bytes, 2.81 %.
 
-Aligned: 129028096 bytes against 115326976 unaligned, 13701120 more (11.88 %).
-In the aligned file 0 of 2948 summary blocks and 4 of 28 checkpoints lie right before a series chunk.
-phase_a alone: 112152576 bytes aligned against 104480768 unaligned, 7671808 more (7.34 %); 2724 of 2933 summary blocks lie right before a series chunk.
+Aligned: 128540672 bytes against 114212864 unaligned, 14327808 more (12.54 %).
+In the aligned file 0 of 2948 summary blocks and 6 of 28 checkpoints lie right before a series chunk.
+phase_a alone: 110133248 bytes aligned against 103366656 unaligned, 6766592 more (6.55 %); 2723 of 2933 summary blocks lie right before a series chunk.
 
 can0: 3600000 frames in 3600 chunks, 3600 with linear starts; residuals 9.335 bits per start.
 can0 bytes per frame: starts 1.37, payload lengths 0.10, payloads 0.73 (12.00 before coding; 3600 of 3600 chunks lz4).
@@ -41,22 +41,22 @@ The crash at minute 37, by sync policy:
 | Policy | Syncs | Bytes not synced | Whole blocks not synced | Of the run |
 |---|---:|---:|---:|---:|
 | Interval(1 s) | 2222 | 1263 | 0 | 0.333 s |
-| EveryBlocks(1) | 8534 | 1263 | 0 | 0.333 s |
-| EveryBlocks(256) | 36 | 653290 | 79 | 21.000 s |
-| None | 4 | 13413293 | 1615 | 420.999 s |
+| EveryBlocks(1) | 8532 | 1263 | 0 | 0.333 s |
+| EveryBlocks(256) | 36 | 681959 | 78 | 21.000 s |
+| None | 4 | 13284544 | 1614 | 420.999 s |
 
-The cut after piece 0: final index 420484 bytes, close 2325 bytes (1449 of them padding), tail 164 bytes.
+The cut after piece 0: final index 420484 bytes, close 1837 bytes (961 of them padding), tail 164 bytes.
 Piece 1 starts: head 636 bytes, then 2 blocks of puts, 630 bytes; at its first data 5 tracks and 3 clocks and maps are defined.
-Pieces: piece 0 29351936 bytes, padding 1449; piece 1 29569024 bytes, padding 1248; piece 2 29560832 bytes, padding 1107; piece 3 26845184 bytes, padding 3828.
+Pieces: piece 0 29073408 bytes, padding 961; piece 1 29290496 bytes, padding 1301; piece 2 29282304 bytes, padding 1184; piece 3 26566656 bytes, padding 2453.
 
 Piece 0 deleted: 3 pieces from piece 1, 2 links linked; head cut true, whole false; 5 tracks defined at the first data.
 
-The board's own tape: 115814400 bytes, 13733 data blocks, 729 blocks of puts (87079 bytes).
-Relayed: 4 pieces, 115347456 bytes (110.00 MiB), 122 blocks of puts (13211 bytes); data blocks the board's byte for byte: true.
+The board's own tape: 114626560 bytes, 13733 data blocks, 630 blocks of puts (82961 bytes).
+Relayed: 4 pieces, 114229248 bytes (108.94 MiB), 120 blocks of puts (13117 bytes); data blocks the board's byte for byte: true.
 
 Rounded for the text:
-- the writer's own blocks: 3.2 MB of 115 MB, 2.8 %; its puts 8.4 kB
-- aligned: 129 MB against 115 MB, 12 % more; phase_a alone 112 MB against 104 MB, 7.3 % more
+- the writer's own blocks: 3.2 MB of 114 MB, 2.8 %; its puts 8.3 kB
+- aligned: 129 MB against 114 MB, 13 % more; phase_a alone 110 MB against 103 MB, 6.5 % more
 - a sync after every block: about 8530 syncs; piece 0's final index 420 kB
-- the board's tape: 116 MB, about 13700 data blocks, 87 kB of puts; relayed: 115 MB, 13 kB of puts
-The host's own recording: 115326976 bytes.
+- the board's tape: 115 MB, about 13700 data blocks, 83 kB of puts; relayed: 114 MB, 13 kB of puts
+The host's own recording: 114212864 bytes.

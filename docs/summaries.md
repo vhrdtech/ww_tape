@@ -88,7 +88,7 @@ in each piece, and merges each node into the column its first sample falls in:
     --8<-- "examples/example_drive/src/fault.rs:column_of_item"
     ```
 
-The overview reads 175 summary blocks with 5 497 nodes: about 194 KB in 175 reads, and no sample. Finding those
+The overview reads 175 summary blocks with 5 497 nodes: about 128 KB in 175 reads, and no sample. Finding those
 blocks costs more than reading them. `phase_a`'s index entries in the four pieces take about 792 KB in 19 reads,
 since the track has a chunk a second. A viewer that opens the recording once keeps the entries in memory.
 
@@ -99,7 +99,7 @@ seconds just before the current stops at 52:00.
 
 Next the viewer zooms into that column. It reads the level-0 nodes of the column alone, from the summary blocks whose
 items overlap it, with the same loop. The node with the highest peak covers the 1 024 samples from item 77 999 104, at
-51:59.964. The zoom reads about 6.8 KB in 6 reads.
+51:59.964. The zoom reads about 4.5 KB in 6 reads.
 
 That node lies in the chunk from 51:59.000, which [Series](series.md#grids-where-samples-are-in-time) reads, sample by
 sample. The way from the hour to the 500 samples before the trip thus runs through summaries and one chunk.
@@ -159,7 +159,7 @@ an aligned file into the gap before a chunk's payload:
     ```
 
 At the end of the run, [`SeriesSummaries::finish`] gives the blocks of the partial nodes. The first piece of the
-drive's recording holds 735 summary blocks of about 825 KB, beside about 25 MB of samples. A lost summary block
+drive's recording holds 735 summary blocks of about 544 KB, beside about 25 MB of samples. A lost summary block
 costs nothing that a reader cannot rebuild from the chunks.
 
 A recorder that writes through a [`TapeMux`] builds no tree of its own. Its [`GridHandle`] computes the leaves of the

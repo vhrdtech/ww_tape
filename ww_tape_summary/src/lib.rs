@@ -59,7 +59,7 @@ pub use ww_tape::summary::{
     BitFields, ClipRange, EVENT_BASE_SHIFT, EventFields, FANOUT_SHIFT, LEVEL_MAX, Layout,
     NODE_SHIFT_MAX, NotSummary, SCALE_LEN_MAX, SUMMARY_FIXED_LEN, SeriesStats, SeriesSummarySpec,
     Stat, SummaryError, SummaryHead, SummaryWriter, Tree, bit_node_len, bit_width, is_bits,
-    summary_len,
+    min_max_width, summary_len, widened,
 };
 #[cfg(feature = "std")]
 use ww_tape::summary::{SUMMARY_MIN_LEN, is_complex, level_shift, node_span};

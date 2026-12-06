@@ -202,6 +202,16 @@ pub fn summary(data: &[u8]) {
             .summary_head()
             .expect("a summary");
         assert_eq!(h.tile, tile, "every block names the tree's tile");
+        // minimum and maximum at the summary element's width, or widened when a rescaled one is past it
+        let ww_tape::summary::Layout::Series { element, .. } = h.layout else {
+            unreachable!("a series tree's blocks have a series layout")
+        };
+        let summary = ElementDesc::of(Element::ComplexI16);
+        assert!(
+            element == summary || element == ww_tape::summary::widened(summary),
+            "the block's element {element:?}"
+        );
+        assert!(b.len() <= 512, "a widened block stays within its size");
     }
     check(&blocks, first, first + (xs.len() / lanes) as u64);
     // every node of every block merges with every other at their common scale

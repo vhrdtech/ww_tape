@@ -5,6 +5,7 @@
 
 use shrink_wrap::prelude::*;
 
+use crate::samples::Scalar;
 use crate::{Element, ElementDesc};
 
 /// Scalars per sample of `element`: 2 for a pair, else 1 (a summary head takes elements of at most 2 parts).
@@ -21,6 +22,28 @@ pub fn is_bits(element: ElementDesc) -> bool {
 /// Whether `element` is a pair (I/Q).
 pub fn is_complex(element: ElementDesc) -> bool {
     element.parts.0 == 2
+}
+
+/// Bytes of a minimum or maximum of a block whose element is `element`: its container's ([ElementDesc::scalar]), 1, 2,
+/// 4 or 8; a float of at most f32's exponent and mantissa takes an f32.
+pub fn min_max_width(element: ElementDesc) -> usize {
+    match element.scalar() {
+        Scalar::Bool | Scalar::I8 | Scalar::U8 => 1,
+        Scalar::I16 | Scalar::U16 => 2,
+        Scalar::I32 | Scalar::U32 | Scalar::F32 => 4,
+        Scalar::I64 | Scalar::U64 | Scalar::F64 => 8,
+    }
+}
+
+/// The element of 64 bits of `element`'s kind and parts: i64, u64 or f64. A summary block keeps its minimum and
+/// maximum in it when a node's, at the block's scale, is past the summary element.
+pub fn widened(element: ElementDesc) -> ElementDesc {
+    let scalar = match (element.exponent_bits != 0, element.signed) {
+        (true, _) => Scalar::F64,
+        (false, true) => Scalar::I64,
+        (false, false) => Scalar::U64,
+    };
+    ElementDesc::of_scalar(scalar, element.parts.0)
 }
 
 /// The statistics a series track keeps per channel and node. Each merges from two adjacent nodes without the samples.
@@ -74,10 +97,11 @@ impl Stat {
         Self::PowerMax,
     ];
 
-    /// Bytes of one value.
-    pub fn width(self) -> usize {
+    /// Bytes of one value in a block whose element is `element`: minimum and maximum [min_max_width].
+    pub fn width(self, element: ElementDesc) -> usize {
         match self {
-            Self::Min | Self::Max | Self::Sum | Self::SumSq | Self::Clipped => 8,
+            Self::Min | Self::Max => min_max_width(element),
+            Self::Sum | Self::SumSq | Self::Clipped => 8,
             Self::Flags | Self::PowerMean | Self::PowerMax => 4,
         }
     }
@@ -104,11 +128,13 @@ impl Stat {
         }
     }
 
-    /// Bytes per channel and node: [Self::width] times [Self::components].
+    /// Bytes per channel and node: [Self::width] times [Self::components], at most 16.
     fn node_len(self, element: ElementDesc) -> usize {
-        match self {
-            Self::Min | Self::Max | Self::Sum | Self::SumSq if is_complex(element) => 16,
-            _ => self.width(),
+        let width = self.width(element);
+        if self.components(element) == 2 {
+            width.saturating_mul(2)
+        } else {
+            width
         }
     }
 }
@@ -174,7 +200,7 @@ impl SeriesStats {
         })
     }
 
-    /// Bytes per channel and node: at most 8 statistics of 16 bytes.
+    /// Bytes per channel and node in a block whose element is `element`: at most 8 statistics of 16 bytes.
     pub fn node_len(self, element: ElementDesc) -> usize {
         Stat::ALL
             .into_iter()
