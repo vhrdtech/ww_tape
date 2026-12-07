@@ -9,7 +9,7 @@ costs a [[reader]] something different. This page damages the drive's last piece
 
 - the flipped bit of [When bytes go bad](damage.md);
 - the first 4 KiB lost;
-- the last 4 KiB lost.
+- the last 8 KiB lost.
 
 A lost stretch here reads as zeros, as sectors that a disk could not read.
 
@@ -18,9 +18,9 @@ A lost stretch here reads as zeros, as sectors that a disk could not read.
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/loss_cases.svg"
 <figcaption>The drive's last piece three times, one damage each, and what a reader reads of it. A flipped bit costs one
-chunk. The first 4 KiB lost cost the blocks in them. The last 4 KiB lost cost the close and the tail, yet every block
+chunk. The first 4 KiB lost cost the blocks in them. The last 8 KiB lost cost the close and the tail, yet every block
 reads from the newest checkpoint. Drawn by <code>ww_tape_figures</code> from the drive's last piece at 1/1000 of its
-data, where 4 KiB is a larger share.</figcaption>
+data, where those bytes are a larger share.</figcaption>
 </figure>
 
 At full scale, the piece holds 3448 blocks that its index lists. `cargo run -p example_drive` prints what each damage
@@ -60,7 +60,7 @@ the chunks of the next second, gives it again from there.
 
 The last piece of a chain names no next piece, so it has no link forward to lose.
 
-### The last 4 KiB lost
+### The last 8 KiB lost
 
 These bytes hold the [[tail]], the [[close]], the padding up to a multiple of 4 KiB and the end of the [[final index]].
 The reader finds no tail and reads the piece as unclosed. It takes the newest [[checkpoint]] and scans the 844 664

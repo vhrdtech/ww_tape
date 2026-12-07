@@ -113,7 +113,7 @@ fn print_damage(drive: &Drive, recording: &Recording) -> Result<(), Error> {
     for (name, d) in [
         ("a flipped bit", &flip),
         ("the first 4 KiB lost", &first),
-        ("the last 4 KiB lost", &last),
+        ("the last 8 KiB lost", &last),
     ] {
         let r = d.read(drive)?;
         let found = match r.found {

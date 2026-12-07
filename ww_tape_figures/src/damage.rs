@@ -221,7 +221,7 @@ pub fn loss_cases() -> anyhow::Result<String> {
     let mut s = Svg::new(
         LEFT * 2.0 + ROW_W,
         first_row + 2.0 * gap + ROW_H + 70.0,
-        "The drive's last piece three times, each with one damage: a flipped bit costs one chunk; the first 4 KiB lost cost the blocks in them; the last 4 KiB lost cost the tail and the close, and the reader finds the blocks from the newest checkpoint",
+        "The drive's last piece three times, each with one damage: a flipped bit costs one chunk; the first 4 KiB lost cost the blocks in them; the last 8 KiB lost cost the tail and the close, and the reader finds the blocks from the newest checkpoint",
     );
     s.text(
         LEFT,
@@ -240,7 +240,7 @@ pub fn loss_cases() -> anyhow::Result<String> {
     let names = [
         "a flipped bit",
         "the first 4 KiB lost",
-        "the last 4 KiB lost",
+        "the last 8 KiB lost",
     ];
     for (i, (d, name)) in cases.iter().zip(names).enumerate() {
         let y = first_row + gap * i as f64;

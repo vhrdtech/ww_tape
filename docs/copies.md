@@ -60,7 +60,7 @@ recording's 114 MB:
 | each block's header again, read before the block | 13 824 headers of 32 bytes |
 | each [[final index]] whole | about 1.7 MB |
 | each index entry again with the next one's offset, one by one as it replays the blocks | about 1.8 MB |
-| the closes and tails | none of their 7.9 KB |
+| the closes and tails | none of their 14 KB |
 
 All four pieces hold. An archive runs verify once after a transfer and on a schedule, never on each open.
 
