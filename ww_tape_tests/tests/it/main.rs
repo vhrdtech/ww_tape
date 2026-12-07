@@ -65,6 +65,7 @@ mod mux_leaves;
 mod mux_multi;
 mod mux_placing;
 mod mux_resume;
+mod open_reads;
 mod order;
 mod pages;
 mod payload_check;
