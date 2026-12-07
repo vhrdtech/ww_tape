@@ -8,7 +8,7 @@ use super::{ByteSource, R, ReadError, TapeReader, in_piece, wide};
 use crate::index::{
     IndexBlock, IndexEntry, IndexError, ListKey, StretchRow, TrackList, is_stretched,
 };
-use crate::series::{SeriesGrid, SeriesTimeline};
+use crate::series::SeriesGrid;
 use crate::{BlockKind, ChunkHead, ItemNum, MAX_BLOCK_LEN, Ratio64, TrackId};
 
 /// Most stretch rows of a final index [TapeReader::verify](super::TapeReader::verify) takes, and most runs of samples
@@ -71,25 +71,6 @@ impl<S: ByteSource> TapeReader<S> {
             Err(other) => Err(other),
         }
     }
-}
-
-/// The timeline of `stretches` (ascending) of `period` ticks per sample: one push per row, with no entry or head.
-/// None where there are none, or a row doesn't fit: more samples than a chunk holds, ticks other than its grid's, or
-/// a row the timeline refuses. The entries and heads say then.
-pub(super) fn timeline_of(stretches: &[StretchRow], period: Ratio64) -> Option<SeriesTimeline> {
-    if stretches.is_empty() {
-        return None;
-    }
-    let mut timeline = SeriesTimeline::new(period);
-    for r in stretches {
-        let count = u32::try_from(r.end_item.get().checked_sub(r.first_item.get())?).ok()?;
-        let ticks = r.grid.chunk_ticks(period, r.first_item, count).ok()?;
-        if ticks != (r.first_tick, r.last_tick) {
-            return None;
-        }
-        timeline.push(r.first_item, count, r.grid).ok()?;
-    }
-    Some(timeline)
 }
 
 /// The grid of the chunk of entry `e` and its samples, of `period` ticks each, from the stretch of `stretches`

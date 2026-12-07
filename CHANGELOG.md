@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- `series_timeline` reads entries and heads again: stretch rows disagreed with heads at extreme scales (FMT-27).
+
 ## [0.26.1] - 2026-12-07
 
 ### Features

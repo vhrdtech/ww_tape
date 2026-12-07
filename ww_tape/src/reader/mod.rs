@@ -1826,10 +1826,9 @@ impl<S: ByteSource> TapeReader<S> {
     /// The timeline of the series track `track_id` in piece `i`, of `period` ticks per sample, from its index entries,
     /// reading a chunk's head ([Self::read_chunk_head]) only where the entries don't say its grid.
     ///
-    /// A closed piece's final index states the track's stretches ([Self::series_stretches]): the timeline is those
-    /// stretches, so such a piece reads its stretch rows only, neither the track's entries nor a head. A stretch
-    /// whose ticks don't fit its grid, or that the timeline refuses, is not taken: the piece is read as one that
-    /// states none ([Self::verify] holds the stretches against the chunks). Elsewhere, the entries are taken in sample order, each tile on its own, and each chunk goes on from the grid
+    /// A closed piece's final index states the track's stretches ([Self::series_stretches]): a chunk whose samples a
+    /// stretch holds, its first and last tick on the stretch's grid, takes that grid, so such a piece reads no head.
+    /// Elsewhere, the entries are taken in sample order, each tile on its own, and each chunk goes on from the grid
     /// of the chunk of its tile before it by the rule of [GridFollow]: a head is read only at a mark
     /// ([IndexEntry::grid_start]), the first chunk of the piece, lost samples, a chunk out of file order or ticks that
     /// don't fit, so over a long recording the heads read are its grids, not its chunks. A mark left out may keep a
@@ -1846,10 +1845,6 @@ impl<S: ByteSource> TapeReader<S> {
         track_id: TrackId,
         period: Ratio64,
     ) -> R<Timeline<S>, S> {
-        let stretches = self.timeline_stretches(i, track_id)?;
-        if let Some(timeline) = stretches::timeline_of(&stretches, period) {
-            return Ok((timeline, Vec::new()));
-        }
         let start = self.piece(i)?.start;
         let mut entries: Vec<IndexEntry> = self
             .track_entries(i, track_id)?
@@ -1858,6 +1853,7 @@ impl<S: ByteSource> TapeReader<S> {
             .filter(|e| e.kind == BlockKind::Series && e.level == 0)
             .collect();
         entries.sort_by_key(|e| e.first_item);
+        let stretches = self.timeline_stretches(i, track_id)?;
         let mut buf = Vec::new();
         let mut errors = Vec::new();
         let mut timeline = SeriesTimeline::new(period);

@@ -94,8 +94,7 @@ the next:
 
 The last piece of the drive has one stretch, from sample 67 500 000 to 90 000 000. It takes about 728 bytes in 3
 reads, with no chunk read. [`TapeReader::series_timeline`] takes each chunk's grid from the stretch that holds it, so
-it reads no head. It reads no entry either: the timeline is the stretch rows, the same 728 bytes in 3 reads.
-[Stretches of a series
+it reads no head either. Its 6 reads, about 198 KB, are the track's entries. [Stretches of a series
 track](format.md#stretches-of-a-series-track) says when a piece leaves them out and the reader reads the heads.
 
 The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.

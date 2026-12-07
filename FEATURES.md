@@ -361,15 +361,12 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   targets `tape-index`, `tape-index-hostile`.
 - Docs: [Puts that are not a copy](docs/format.md#puts-that-are-not-a-copy).
 
-### ✅ FMT-27 timeline-from-stretch-rows
+### 🐛 FMT-27 timeline-from-stretch-rows
 
-- `TapeReader::series_timeline` of a closed piece that states the track's stretches (FMT-19) builds the timeline from
-  those rows alone. It reads neither the track's entries nor a chunk head.
-- A piece without stretches, or a row whose ticks don't fit its grid or that the timeline refuses, is read by the entries as before.
-- The drive's `phase_a` timeline reads 728 bytes in 3 reads, from 197 832 bytes in 6.
-- Lives in: `ww_tape::reader` (`stretches.rs`, `timeline_of`).
-- Tested: `stretches.rs` (stretch rows against a walk's entries and every head), `series.rs`, `grid_starts.rs`.
-- Docs: [Reading the timeline](docs/format.md#reading-the-timeline).
+- In 0.26.1 `TapeReader::series_timeline` was built from a piece's stretch rows alone.
+- That timeline disagreed with the one from every chunk head: at extreme scales a stretch row ran past the heads' end.
+- The fuzz target `tape-series-hostile` finds it; 0.26.2 reverts to the entries and heads until rows and heads agree.
+- Lives in: `ww_tape::reader` (`series_timeline`), the writer's stretch rows.
 
 ## Tracks, clocks and definitions (`TRACK`)
 
