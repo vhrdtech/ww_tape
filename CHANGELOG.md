@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- Series nodes at one scale merge in place: a 1 MiB chunk of summaries allocates 694 times, not 1206 (SUM-1).
+
 ## [0.23.0] - 2026-12-07
 
 ### Breaking

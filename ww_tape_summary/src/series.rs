@@ -384,17 +384,27 @@ impl SeriesNode {
         next_samples: u64,
     ) -> Result<(), ScaleError> {
         let common = common_scale(self.scale, next.scale)?;
-        let mut b = next.clone();
-        b.rescale(common)?;
-        let mut a = self.clone();
-        a.rescale(common)?;
-        for (x, y) in a.channels.iter_mut().zip(&b.channels) {
+        let k = scale_factor(next.scale, common)?;
+        // a copy of next's channels only to change their scale: at one scale they merge as they are
+        let rescaled: Vec<ChannelStats>;
+        let next_channels = if k == 1 {
+            &next.channels
+        } else {
+            rescaled = next
+                .channels
+                .iter()
+                .map(|c| c.rescaled(k))
+                .collect::<Result<_, _>>()?;
+            &rescaled
+        };
+        // the last step that can fail: this node changes only from here on
+        self.rescale(common)?;
+        for (x, y) in self.channels.iter_mut().zip(next_channels) {
             x.merge(y, samples, next_samples);
         }
-        for (x, y) in a.bits.iter_mut().zip(&b.bits) {
+        for (x, y) in self.bits.iter_mut().zip(&next.bits) {
             x.merge(y, samples, next_samples);
         }
-        *self = a;
         Ok(())
     }
 }
