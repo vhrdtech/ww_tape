@@ -296,6 +296,10 @@ pub mod group_marks;
 pub use event::{EventRecord, EventRecordError};
 pub mod body;
 pub use body::{BodyCodec, CodeError, code_body, coded_len_max};
+mod header;
+pub(crate) use header::Header;
+use zerocopy::FromBytes;
+use zerocopy::little_endian::{U16, U32, U64};
 mod session;
 pub use session::{BlockId, Medium, SessionTag};
 use ww_tape_codecs::varint;
@@ -1000,15 +1004,19 @@ pub(crate) fn put_header(
     if len > MAX_BLOCK_LEN {
         return None;
     }
-    let len = u32::try_from(len).ok()?;
-    let h = buf.first_chunk_mut::<HEADER_LEN>()?;
-    h.fill(0);
-    bytes::put(h, 0, MAGIC)?;
-    bytes::put(h, 4, [VERSION, kind.to_u8()])?;
-    bytes::put_u32(h, 8, len)?;
-    bytes::put_u32(h, 12, count)?;
-    bytes::put_u64(h, 16, id.seq)?;
-    bytes::put_u32(h, 24, id.session.get())
+    let header = Header {
+        magic: MAGIC,
+        version: VERSION,
+        kind: kind.to_u8(),
+        flags: U16::ZERO,
+        len: U32::new(u32::try_from(len).ok()?),
+        count: U32::new(count),
+        seq: U64::new(id.seq),
+        session: U32::new(id.session.get()),
+        head_crc: U32::ZERO,
+    };
+    *Header::of_mut(buf)? = header;
+    Some(())
 }
 
 /// Why a block can't be read.
@@ -1146,12 +1154,11 @@ pub struct Record<'b> {
 /// Length of the block at the start of `bytes` from its header, without checking more than the magic; for readers
 /// of a byte stream.
 pub fn block_len(bytes: &[u8]) -> Result<usize, BlockError> {
-    let short = BlockError::Short { needed: HEADER_LEN };
-    let h = bytes.first_chunk::<HEADER_LEN>().ok_or(short)?;
-    if bytes::array::<4>(h, 0) != Some(MAGIC) {
+    let h = Header::of(bytes).ok_or(BlockError::Short { needed: HEADER_LEN })?;
+    if h.magic != MAGIC {
         return Err(BlockError::BadMagic);
     }
-    let raw = bytes::le_u32(h, 8).ok_or(short)?;
+    let raw = h.len.get();
     FromFile::new(raw)
         .at_most(MAX_BLOCK_LEN)
         .ok()
@@ -1191,9 +1198,8 @@ pub(crate) fn copy_trusted(block: &[u8], id: BlockId) -> Result<alloc::vec::Vec<
     let short = BlockError::Short {
         needed: HEADER_LEN + CRC_LEN,
     };
-    let flags = bytes::le_u16(&out, 6).ok_or(short)?;
-    let alone = flags & !(FLAG_WITH_NEXT | FLAG_GROUP | FLAG_GROUP_START);
-    bytes::put_u16(&mut out, 6, alone).ok_or(short)?;
+    let h = Header::of_mut(&mut out).ok_or(short)?;
+    h.flags = U16::new(h.flags.get() & !(FLAG_WITH_NEXT | FLAG_GROUP | FLAG_GROUP_START));
     restamp(&mut out, id, 0, Reread::Head)?;
     Ok(out)
 }
@@ -1304,9 +1310,9 @@ fn restamp_flags(
     let short = BlockError::Short {
         needed: HEADER_LEN + CRC_LEN,
     };
-    bytes::put_u16(block, 6, flags).ok_or(short)?;
-    bytes::put_u64(block, 16, id.seq).ok_or(short)?;
-    bytes::put_u32(block, 24, id.session.get()).ok_or(short)?;
+    let h = Header::of_mut(block).ok_or(short)?;
+    h.flags = U16::new(flags);
+    h.set_id(id);
     if chunk {
         chunk::restamp(block).map_err(BlockError::Chunk)?;
     } else {
@@ -1456,14 +1462,14 @@ impl<'b> Block<'b> {
         let (whole, _) = bytes.split_at_checked(len).ok_or(short)?;
         // block_len: len is at least HEADER_LEN + CRC_LEN
         let (covered, crc) = whole.split_last_chunk::<CRC_LEN>().ok_or(short)?;
-        let (h, body) = covered.split_first_chunk::<HEADER_LEN>().ok_or(short)?;
+        let (h, body) = Header::ref_from_prefix(covered).ok().ok_or(short)?;
         let block = Block {
-            version: h[4],
-            kind: BlockKind::from_u8(h[5]),
-            record_count: bytes::le_u32(h, 12).ok_or(short)?,
-            seq: bytes::le_u64(h, 16).ok_or(short)?,
-            flags: bytes::le_u16(h, 6).ok_or(short)?,
-            session: SessionTag::from_u32(bytes::le_u32(h, 24).ok_or(short)?),
+            version: h.version,
+            kind: BlockKind::from_u8(h.kind),
+            record_count: h.count.get(),
+            seq: h.id().seq,
+            flags: h.flags.get(),
+            session: h.id().session,
             bytes: whole,
             covered,
             body,

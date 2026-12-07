@@ -4,7 +4,7 @@ use core::num::NonZeroU64;
 
 use crate::piece::PieceHeadBlock;
 use crate::{
-    Block, BlockKind, Describe, FLAG_REPEAT, HEADER_LEN, Layout, Medium, RecordTrack, SessionTag,
+    Block, BlockKind, Describe, FLAG_REPEAT, Header, Layout, Medium, RecordTrack, SessionTag,
     block_len,
 };
 
@@ -42,16 +42,14 @@ impl Head {
     /// The header at the start of `bytes`; None when it has no magic or its length is out of range.
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let len = block_len(bytes).ok()?;
-        let h: &[u8; HEADER_LEN] = bytes.get(..HEADER_LEN)?.try_into().ok()?;
-        let [_, _, _, _, _, kind, f0, f1, ..] = *h;
-        let seq = u64::from_le_bytes(h[16..24].try_into().ok()?);
-        let session = u32::from_le_bytes(h[24..28].try_into().ok()?);
+        let h = Header::of(bytes)?;
+        let id = h.id();
         Some(Self {
             len,
-            kind: BlockKind::from_u8(kind),
-            session: SessionTag::from_u32(session),
-            seq,
-            repeat: u16::from_le_bytes([f0, f1]) & FLAG_REPEAT != 0,
+            kind: BlockKind::from_u8(h.kind),
+            session: id.session,
+            seq: id.seq,
+            repeat: h.flags.get() & FLAG_REPEAT != 0,
         })
     }
 }

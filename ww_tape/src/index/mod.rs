@@ -131,7 +131,7 @@
 use zerocopy::IntoBytes;
 use zerocopy::little_endian::{I64, U16, U32, U64, U128};
 
-use crate::bytes::{file_u32, le_u32};
+use crate::bytes::file_u32;
 use crate::chunk::u32_len;
 use crate::grid::GRID_OVERVIEW_LEVELS_MAX;
 use crate::piece::UnitHash;
@@ -140,7 +140,7 @@ use crate::{
     Block, BlockError, BlockId, BlockKind, BoundError, CRC, CRC_LEN, ChunkHead, HEADER_LEN,
     MAX_BLOCK_LEN, VERSION, put_header,
 };
-use crate::{FromFile, TrackNum};
+use crate::{FromFile, Header, TrackNum};
 use crate::{ItemNum, TrackId};
 
 /// Bytes of one index entry this build writes, and the fewest it reads: the head states the length, and a reader
@@ -1013,10 +1013,9 @@ pub(crate) fn seal(buf: &mut [u8]) {
 pub(crate) fn restamp_head(block: &mut [u8]) {
     if let Ok(at) = IndexBlock::head_len(block)
         && let Some(crc) = head_crc(block, at)
-        && let Some((_, rest)) = block.split_first_chunk_mut::<PRE_CRC_LEN>()
-        && let Some((slot, _)) = rest.split_first_chunk_mut::<4>()
+        && let Some(h) = Header::of_mut(block)
     {
-        *slot = crc.to_le_bytes();
+        h.head_crc = U32::new(crc);
     }
 }
 
@@ -1233,9 +1232,7 @@ pub fn write_index_as(
     }
     let head_end = lens.dir_at.checked_add(dir_len).ok_or(too_long)?;
     let hc = head_crc(buf, head_end).ok_or(short)?;
-    let (_, rest) = buf.split_first_chunk_mut::<PRE_CRC_LEN>().ok_or(short)?;
-    let (slot, _) = rest.split_first_chunk_mut::<4>().ok_or(short)?;
-    *slot = hc.to_le_bytes();
+    Header::of_mut(buf).ok_or(short)?.head_crc = U32::new(hc);
     seal(buf);
     Ok(len)
 }
@@ -1367,7 +1364,7 @@ impl<'b> IndexBlock<'b> {
         if bytes.len() < dir_end {
             return Err(IndexError::Block(BlockError::Short { needed: dir_end }));
         }
-        if head_crc(bytes, dir_end) != le_u32(bytes, 28) {
+        if head_crc(bytes, dir_end) != Header::of(bytes).map(|h| h.head_crc.get()) {
             return Err(IndexError::BadHeadCrc);
         }
         let len = crate::block_len(bytes)?;

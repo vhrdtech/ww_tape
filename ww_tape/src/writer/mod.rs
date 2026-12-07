@@ -38,7 +38,7 @@
 //! A writer puts its bytes in a [TapeSink]: memory ([crate::sink::MemSink], with `std`) or a file (`FileSink` of the
 //! crate `ww_tape_fs`).
 
-use crate::TrackId;
+use crate::{Header, TrackId};
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -5046,9 +5046,7 @@ struct Ended<S> {
 
 /// Session and seq of the block whose bytes start `block`, None when it is shorter than a header.
 pub(crate) fn block_id(block: &[u8]) -> Option<BlockId> {
-    let seq = u64::from_le_bytes(block.get(16..24)?.try_into().ok()?);
-    let session = u32::from_le_bytes(block.get(24..28)?.try_into().ok()?);
-    Some(BlockId::new(SessionTag::from_u32(session), seq))
+    Header::of(block).map(Header::id)
 }
 
 /// The data tracks a block names: the tracks of a record block's records past track 0, a chunk's or summary's
