@@ -344,3 +344,99 @@ fn verify_refuses_a_stretch_row_that_lies() {
         assert!(!r.verify(0).unwrap().holds, "{name}");
     }
 }
+
+/// Bytes that count what is read of them.
+struct Counted<'a> {
+    bytes: &'a [u8],
+    read: std::cell::Cell<u64>,
+}
+
+impl ww_tape::ByteSource for Counted<'_> {
+    type Error = ();
+
+    fn size(&self) -> Result<u64, ()> {
+        Ok(self.bytes.len() as u64)
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), ()> {
+        let at = offset as usize;
+        buf.copy_from_slice(self.bytes.get(at..at + buf.len()).ok_or(())?);
+        self.read.set(self.read.get() + buf.len() as u64);
+        Ok(())
+    }
+}
+
+/// The timeline from the stretch rows is the one from the track's entries (a walk of the piece) and from every head,
+/// over pieces with gaps, scale changes, lost chunks, chunks of one grid that overlap and no stretches; it reads fewer
+/// bytes than the entries do. A row the timeline refuses (a new grid less than a period on) leaves the piece to its
+/// entries.
+#[test]
+fn the_timeline_of_the_stretches_is_the_timeline_of_the_entries() {
+    let (_, _, id) = defs();
+    let g1 = SeriesGrid::start(0, 1_000, Magnitude::ONE);
+    let milli = g1.rescaled(Magnitude::pow10(-3));
+    let at = |first, grid| Planned {
+        first,
+        count: 8,
+        grid,
+    };
+    let overlap = [at(0, g1), at(4, milli)];
+    let one_grid = [at(0, g1), at(4, g1), at(16, g1)];
+    let close = g1.tick(period(), ItemNum::new(7)).unwrap() + 1;
+    let too_close = [
+        at(0, g1),
+        at(8, SeriesGrid::start(8, close, Magnitude::ONE)),
+    ];
+    // name, piece, whether it states stretches, whether the timeline reads them alone
+    let mut cases: Vec<(&str, Vec<u8>, bool, bool)> = Vec::new();
+    let gaps = plan(4, 40, 8, &[2]);
+    cases.push(("gaps", one_piece(&gaps, &[]), true, true));
+    let lost = gaps.iter().position(|(p, _)| p.first == 56).unwrap();
+    cases.push(("lost", one_piece(&gaps, &[lost]), true, true));
+    cases.push(("one grid", written_in(&one_grid, &[0, 1, 2]), true, true));
+    cases.push(("too close", written_in(&too_close, &[0, 1]), true, false));
+    cases.push(("none", written_in(&overlap, &[0, 1]), false, false));
+    for (name, bytes, stated, rows_alone) in cases {
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        assert_eq!(
+            r.series_stretches(0, id).unwrap().is_some(),
+            stated,
+            "{name}"
+        );
+        // bytes a reader just opened reads for `f`
+        let used = |f: &dyn Fn(&TapeReader<&Counted>)| {
+            let src = Counted {
+                bytes: &bytes,
+                read: 0.into(),
+            };
+            let counted = TapeReader::open(&src).unwrap();
+            let before = src.read.get();
+            f(&counted);
+            src.read.get() - before
+        };
+        let got = r.series_timeline(0, id, period()).unwrap();
+        let scan = ww_tape::OpenOptions {
+            medium: ww_tape::Medium::Raw,
+            ..ww_tape::OpenOptions::default()
+        };
+        let walked = TapeReader::open_with(&bytes[..], scan).unwrap();
+        let want = walked.series_timeline(0, id, period()).unwrap();
+        assert_eq!(got.0, want.0, "{name}");
+        assert_eq!(got.1.len(), want.1.len(), "{name}");
+        if stated {
+            assert!(r.verify(0).unwrap().holds, "{name}");
+        }
+        if rows_alone {
+            assert_eq!(got.0, from_every_head(&r, id), "{name}");
+            assert!(got.1.is_empty(), "{name}");
+            let timeline = used(&|c| drop(c.series_timeline(0, id, period()).unwrap()));
+            let rows = used(&|c| drop(c.series_stretches(0, id).unwrap()));
+            assert_eq!(
+                timeline, rows,
+                "{name}: the timeline reads the stretch rows only"
+            );
+        } else if stated {
+            assert!(!got.1.is_empty(), "{name}: the entries refuse a chunk");
+        }
+    }
+}

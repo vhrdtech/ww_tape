@@ -2735,9 +2735,14 @@ resent with the last one's id takes that chunk's place, its mark due against the
 
 ##### Reading the timeline
 
-`TapeReader::series_timeline` builds the timeline from the entries in sample order. A chunk of a closed piece takes
-its grid and scale from the final index's [stretch](#stretches-of-a-series-track) that holds its samples. It does so
-when its first and last tick are its samples' on that grid. Such a piece reads no chunk head for its timeline.
+A closed piece may state the track's [stretches](#stretches-of-a-series-track). `TapeReader::series_timeline` then
+builds the timeline from those rows, one push per row. A row's first and last tick must be its samples' on its grid.
+Such a piece reads neither the track's entries nor a chunk head. The timeline joins chunks of one grid and scale whose
+samples overlap, as the rows do, so it is the one from every head.
+
+A row may not fit, or the timeline may refuse it, such as a new grid less than a period on. The timeline is then built
+from the entries in sample order, as it is for a piece without stretches. A chunk there takes the grid and scale of
+the stretch that holds its samples. It does so when its first and last tick are its samples' on that grid.
 
 A piece read from its checkpoints or by a scan has no stretches. There a chunk goes on from the grid of its tile's
 chunk before it when three things hold:

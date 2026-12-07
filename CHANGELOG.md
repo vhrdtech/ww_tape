@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `series_timeline` of a piece stating stretches reads only the stretch rows again, no entries or heads (FMT-27).
+
 ### Fixes
 
 - `SeriesTimeline` joins chunks of one grid and scale whose samples overlap, as stretch rows do, not refusing one (FMT-10).

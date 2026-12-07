@@ -94,9 +94,9 @@ the next:
 ```
 
 The last piece of the drive has one stretch, from sample 67 500 000 to 90 000 000. It takes about 64 bytes in 1
-read, the stretch rows, with no chunk read. [`TapeReader::series_timeline`] takes each chunk's grid from the stretch
-that holds it, so it reads no head either. The timeline reads about 197 KB in 2 reads, the track's entries.
-[Stretches of a series
-track](format.md#stretches-of-a-series-track) says when a piece leaves them out and the reader reads the heads.
+read, the stretch rows, with no chunk read. [`TapeReader::series_timeline`] builds the timeline from those rows alone,
+so it reads neither a head nor the track's entries. The timeline reads about 64 bytes in 1 read, the same rows.
+[Stretches of a series track](format.md#stretches-of-a-series-track) says when a piece leaves them out and the reader
+reads the entries and heads.
 
 The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.
