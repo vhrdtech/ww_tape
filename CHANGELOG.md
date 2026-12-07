@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.25.1] - 2026-12-07
+
 ### Features
 
 - Every fixed head and row is read and written in place as a zerocopy struct; bytes are unchanged (FMT-25).
