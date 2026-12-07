@@ -75,7 +75,7 @@ pub(super) fn put_row(slot: &mut [u8], row: &[u8], fill: u8) {
 }
 
 /// Rows `stride` bytes apart in `bytes`, each read in place by its first `size_of::<T>()` bytes.
-pub(super) struct Rows<'b, T> {
+pub(crate) struct Rows<'b, T> {
     bytes: &'b [u8],
     /// At least `size_of::<T>()`: a head refuses a shorter one, so no row reads short
     stride: usize,
@@ -101,7 +101,7 @@ impl<T> core::fmt::Debug for Rows<'_, T> {
 
 impl<'b, T: FromBytes + KnownLayout + Immutable + Unaligned + 'b> Rows<'b, T> {
     /// The rows in `bytes`, `stride` bytes each: none when `stride` is below the row's size.
-    pub(super) fn new(bytes: &'b [u8], stride: usize) -> Self {
+    pub(crate) fn new(bytes: &'b [u8], stride: usize) -> Self {
         Self {
             bytes,
             stride,
@@ -143,7 +143,7 @@ impl<'b, T: FromBytes + KnownLayout + Immutable + Unaligned + 'b> Rows<'b, T> {
     }
 
     /// Every row, in order.
-    pub(super) fn iter(self) -> impl Iterator<Item = &'b T> + 'b {
+    pub(crate) fn iter(self) -> impl Iterator<Item = &'b T> + 'b {
         let rows = self.count();
         let (bytes, stride) = (self.bytes, self.stride.max(1));
         bytes.chunks_exact(stride).take(rows).filter_map(row)

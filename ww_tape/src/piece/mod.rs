@@ -157,13 +157,21 @@ use crate::{ItemNum, TrackId};
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
 
+#[cfg(test)]
+use core::mem::offset_of;
+use zerocopy::little_endian::{I64, U16, U32, U64};
+use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
+
 use crate::TrackNum;
-use crate::bytes::{
-    array, le_i64, le_u8, le_u16, le_u32, le_u64, put, put_i64, put_u16, put_u32, put_u64,
-};
 use crate::chunk::{len_u64, to_boundary, u32_len};
-use crate::index::{IndexError, IndexKind, NONE, seal};
+use crate::index::{IndexError, IndexKind, NONE, Rows, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
+
+mod wire;
+use wire::{
+    AppendLayout, CloseLayout, CloseRow, HeadLayout, HeadRow, RemovedRow, TailLayout, fixed,
+    fixed_mut,
+};
 
 /// Bytes of a tail block.
 pub const TAIL_LEN: usize = 164;
@@ -174,24 +182,26 @@ const _: () = assert!(PIECE_ALIGN.is_power_of_two(), "padding takes the low bits
 const HEAD_FIXED_LEN: usize = 120;
 /// Bytes of a piece head's track row this crate writes; a reader takes longer ones.
 const HEAD_TRACK_LEN: usize = 96;
-/// Where a piece head names its row length.
-const HEAD_ROW_LEN_AT: usize = 144;
-/// Where a piece head's integrity level is, an [Integrity] byte.
-const HEAD_INTEGRITY_AT: usize = 146;
-/// Where a piece head's track row holds its flags, those of a close's row ([ROW_INCOMPLETE]).
-const HEAD_ROW_FLAGS_AT: usize = 12;
 /// Where a piece head's tracks start.
 const HEAD_TRACKS_AT: usize = HEADER_LEN + HEAD_FIXED_LEN;
+/// Where a head row's flags are.
+#[cfg(test)]
+const HEAD_ROW_FLAGS_AT: usize = offset_of!(HeadRow, flags);
+/// Where a close row's flags are.
+#[cfg(test)]
+const ROW_FLAGS_AT: usize = offset_of!(CloseRow, flags);
+/// Where a close states its removed-piece row length.
+#[cfg(test)]
+const REMOVED_ROW_LEN_AT: usize = HEADER_LEN + offset_of!(CloseLayout, removed_row_len);
+/// Where a close states its removed pieces.
+#[cfg(test)]
+const REMOVED_COUNT_AT: usize = HEADER_LEN + offset_of!(CloseLayout, removed);
 /// Bytes of the fixed part of a close body.
 const CLOSE_FIXED_LEN: usize = 160;
 /// Bytes of a close's track row this crate writes; a reader takes longer ones.
 const CLOSE_TRACK_LEN: usize = 136;
 /// Bytes of a close's removed-piece row this crate writes; a reader takes longer ones.
 const REMOVED_ROW_LEN: usize = 56;
-/// Where a close names its removed-piece row length.
-const REMOVED_ROW_LEN_AT: usize = 36;
-/// Where a close names how many removed-piece rows it holds.
-const REMOVED_COUNT_AT: usize = 188;
 /// Most pieces one close names as removed ([RemovedPiece]): 65536, 3.5 MiB of rows.
 ///
 /// A writer refuses more ([crate::RemovedRefusal::TooMany]), a reader refuses a close stating more.
@@ -223,8 +233,6 @@ const _: () = assert!(
     piece_head_len(HEAD_TRACKS_MAX) + u32_len(PIECE_ALIGN) - 1 <= crate::MAX_BLOCK_LEN,
     "the head of the most tracks fits a block"
 );
-/// Where a close's track row holds its flags.
-const ROW_FLAGS_AT: usize = 128;
 /// A track row's flag: the track hash leaves out units a resume kept unread.
 const ROW_INCOMPLETE: u32 = 1;
 /// A piece head's track row flag: the piece doesn't carry the track's definition, its cut had no room for it
@@ -233,8 +241,6 @@ const ROW_NOT_CARRIED: u32 = 2;
 /// A piece head's track row flag on a keyed state track: the piece carries every key live at its start
 /// ([TrackStart::keys_carried]). A close's row never holds it.
 const ROW_KEYS_CARRIED: u32 = 4;
-/// Where a close names its row length.
-const CLOSE_ROW_LEN_AT: usize = 34;
 /// Where a close record's tracks start.
 const CLOSE_TRACKS_AT: usize = HEADER_LEN + CLOSE_FIXED_LEN;
 
@@ -865,59 +871,47 @@ pub fn write_piece_head(
 /// The body of the piece head block `b`, sized for `tracks`.
 fn fill_piece_head(b: &mut [u8], head: &PieceHead, tracks: &[TrackStart]) -> Option<()> {
     b.get_mut(HEADER_LEN..)?.fill(0);
-    put_ident(b, 32, 48, 80, &head.ident)?;
-    put_u32(b, 92, head.prev_session.get())?;
     let unlisted = if head.unlisted_keys_unknown {
         FLAG_UNLISTED_KEYS_UNKNOWN
     } else {
         0
     };
-    put_u32(b, 88, unlisted)?;
-    if let Some((hash, id)) = head.prev {
-        put_u32(b, 88, FLAG_HAS_PREV | unlisted)?;
-        put(b, 96, hash.0)?;
-        put(b, 128, id.0)?;
-    }
-    put_u16(b, HEAD_ROW_LEN_AT, u16::try_from(HEAD_TRACK_LEN).ok()?)?;
-    *b.get_mut(HEAD_INTEGRITY_AT)? = u8::from(head.integrity);
+    let (prev_hash, prev_id, has_prev) = match head.prev {
+        Some((hash, id)) => (hash.0, id.0, FLAG_HAS_PREV),
+        None => ([0; 32], [0; 16], 0),
+    };
+    *fixed_mut(b)? = HeadLayout {
+        id: head.ident.id.0,
+        owner: head.ident.owner.0,
+        seq: U64::new(head.ident.seq),
+        flags: U32::new(has_prev | unlisted),
+        prev_session: U32::new(head.prev_session.get()),
+        prev_hash,
+        prev_id,
+        row_len: U16::new(u16::try_from(HEAD_TRACK_LEN).ok()?),
+        integrity: u8::from(head.integrity),
+        reserved: [0; 5],
+    };
     let rows = b
         .get_mut(HEAD_TRACKS_AT..)?
         .as_chunks_mut::<HEAD_TRACK_LEN>()
         .0
         .iter_mut();
     for (row, t) in rows.zip(tracks) {
-        put_u64(row, 0, t.track_id.get())?;
-        put_u32(row, 8, t.track_number.get())?;
         let flags = row_flags(t.incomplete)
             | if t.not_carried { ROW_NOT_CARRIED } else { 0 }
             | if t.keys_carried { ROW_KEYS_CARRIED } else { 0 };
-        put_u32(row, HEAD_ROW_FLAGS_AT, flags)?;
-        put_u64(row, 16, t.next_item.get())?;
-        put_i64(row, 24, t.from_tick)?;
-        put(row, 32, t.owner.0)?;
-        put(row, 64, t.hash.0)?;
+        *row = zerocopy::transmute!(HeadRow {
+            track_id: U64::new(t.track_id.get()),
+            number: U32::new(t.track_number.get()),
+            flags: U32::new(flags),
+            next_item: U64::new(t.next_item.get()),
+            from_tick: I64::new(t.from_tick),
+            owner: t.owner.0,
+            hash: t.hash.0,
+        });
     }
     Some(())
-}
-
-fn put_ident(
-    b: &mut [u8],
-    id_at: usize,
-    owner_at: usize,
-    seq_at: usize,
-    ident: &PieceIdent,
-) -> Option<()> {
-    put(b, id_at, ident.id.0)?;
-    put(b, owner_at, ident.owner.0)?;
-    put_u64(b, seq_at, ident.seq)
-}
-
-fn get_ident(b: &[u8], id_at: usize, owner_at: usize, seq_at: usize) -> Option<PieceIdent> {
-    Some(PieceIdent {
-        id: PieceId(array(b, id_at)?),
-        owner: OwnerId(array(b, owner_at)?),
-        seq: le_u64(b, seq_at)?,
-    })
 }
 
 /// Check a good block is of `kind`.
@@ -929,16 +923,17 @@ fn of_kind(block: &Block<'_>, kind: BlockKind) -> Result<(), IndexError> {
 }
 
 /// Check a good block is of `kind` and holds `fixed` bytes of body, then rows for each of its count, each as long as
-/// the u16 at `row_len_at` says and at least `row_min`, then `padding` bytes; returns the rows and their length.
+/// `row_len` says (None: the body is too short to say) and at least `row_min`, then `padding` bytes; returns the rows
+/// and their length.
 fn body<'b>(
     block: &Block<'b>,
     kind: BlockKind,
     fixed: usize,
-    (row_len_at, row_min): (usize, usize),
+    (row_len, row_min): (Option<u16>, usize),
     padding: usize,
 ) -> Result<(&'b [u8], usize), IndexError> {
     of_kind(block, kind)?;
-    let row = le_u16(block.bytes(), row_len_at)
+    let row = row_len
         .map(usize::from)
         .filter(|r| *r >= row_min)
         .ok_or(IndexError::BadHead)?;
@@ -962,13 +957,13 @@ fn row_flags(incomplete: bool) -> u32 {
     if incomplete { ROW_INCOMPLETE } else { 0 }
 }
 
-/// Refuse rows of `row` bytes each (at least the fixed row length, so each holds the u32 at `at`) whose flags at
-/// `at` hold a bit past `known`.
-fn known_row_flags(rows: &[u8], row: usize, at: usize, known: u32) -> Result<(), IndexError> {
-    if rows
-        .chunks_exact(row)
-        .any(|r| le_u32(r, at).is_none_or(|f| f & !known != 0))
-    {
+/// Refuse `rows` whose flags hold a bit past `known`.
+fn known_row_flags<T: FromBytes + KnownLayout + Immutable + Unaligned>(
+    rows: Rows<'_, T>,
+    flags: impl Fn(&T) -> u32,
+    known: u32,
+) -> Result<(), IndexError> {
+    if rows.iter().any(|r| flags(r) & !known != 0) {
         return Err(IndexError::Invalid(
             "a track row flag this build doesn't know",
         ));
@@ -976,14 +971,17 @@ fn known_row_flags(rows: &[u8], row: usize, at: usize, known: u32) -> Result<(),
     Ok(())
 }
 
+/// The row length a piece head block states; None when it is too short.
+fn head_row_len(block: &Block<'_>) -> Option<u16> {
+    fixed::<HeadLayout>(block.bytes()).map(|h| h.row_len.get())
+}
+
 /// A piece head block read in place.
 #[derive(Copy, Clone, Debug)]
 pub struct PieceHeadBlock<'b> {
     head: PieceHead,
-    /// The tracks, `row` bytes each
-    rows: &'b [u8],
-    /// At least [HEAD_TRACK_LEN]
-    row: usize,
+    /// The tracks, each at least [HEAD_TRACK_LEN] bytes
+    rows: Rows<'b, HeadRow>,
 }
 
 impl<'b> PieceHeadBlock<'b> {
@@ -993,27 +991,26 @@ impl<'b> PieceHeadBlock<'b> {
             block,
             BlockKind::PieceHead,
             HEAD_FIXED_LEN,
-            (HEAD_ROW_LEN_AT, HEAD_TRACK_LEN),
+            (head_row_len(block), HEAD_TRACK_LEN),
             0,
         )?;
+        let rows = Rows::new(rows, row);
         let integrity = level_of(block)?;
         known_row_flags(
             rows,
-            row,
-            HEAD_ROW_FLAGS_AT,
+            |r: &HeadRow| r.flags.get(),
             ROW_INCOMPLETE | ROW_NOT_CARRIED | ROW_KEYS_CARRIED,
         )?;
-        let link = read_link(block.bytes()).ok_or(IndexError::BadHead)?;
+        let h = fixed::<HeadLayout>(block.bytes()).ok_or(IndexError::BadHead)?;
+        let link = read_link(h);
         let head = PieceHead {
             ident: link.ident,
             prev: link.prev,
             prev_session: link.prev_session,
             integrity,
-            unlisted_keys_unknown: le_u32(block.bytes(), 88).ok_or(IndexError::BadHead)?
-                & FLAG_UNLISTED_KEYS_UNKNOWN
-                != 0,
+            unlisted_keys_unknown: h.flags.get() & FLAG_UNLISTED_KEYS_UNKNOWN != 0,
         };
-        Ok(PieceHeadBlock { head, rows, row })
+        Ok(PieceHeadBlock { head, rows })
     }
 
     #[cfg(feature = "alloc")]
@@ -1025,12 +1022,12 @@ impl<'b> PieceHeadBlock<'b> {
             block,
             BlockKind::PieceHead,
             HEAD_FIXED_LEN,
-            (HEAD_ROW_LEN_AT, HEAD_TRACK_LEN),
+            (head_row_len(block), HEAD_TRACK_LEN),
             0,
         )
         .ok()?;
         let error = level_of(block).err()?;
-        Some((read_link(block.bytes())?, error))
+        Some((read_link(fixed(block.bytes())?), error))
     }
 
     /// The integrity byte of a good piece head block whose level this build refuses ([Self::refused]); None for a
@@ -1038,7 +1035,7 @@ impl<'b> PieceHeadBlock<'b> {
     #[cfg(feature = "std")]
     pub(crate) fn refused_level(block: &Block<'_>) -> Option<u8> {
         Self::refused(block)?;
-        le_u8(block.bytes(), HEAD_INTEGRITY_AT)
+        fixed::<HeadLayout>(block.bytes()).map(|h| h.integrity)
     }
 
     pub fn head(&self) -> PieceHead {
@@ -1046,17 +1043,18 @@ impl<'b> PieceHeadBlock<'b> {
     }
 
     pub fn tracks(&self) -> impl Iterator<Item = TrackStart> + '_ {
-        self.rows.chunks_exact(self.row).map_while(|row| {
+        self.rows.iter().map_while(|row| {
+            let flags = row.flags.get();
             Some(TrackStart {
-                track_id: TrackId::new(le_u64(row, 0)?),
-                track_number: TrackNum::try_new(le_u32(row, 8)?)?,
-                next_item: ItemNum::new(le_u64(row, 16)?),
-                from_tick: le_i64(row, 24)?,
-                owner: OwnerId(array(row, 32)?),
-                hash: TrackHash(array(row, 64)?),
-                incomplete: le_u32(row, HEAD_ROW_FLAGS_AT)? & ROW_INCOMPLETE != 0,
-                not_carried: le_u32(row, HEAD_ROW_FLAGS_AT)? & ROW_NOT_CARRIED != 0,
-                keys_carried: le_u32(row, HEAD_ROW_FLAGS_AT)? & ROW_KEYS_CARRIED != 0,
+                track_id: TrackId::new(row.track_id.get()),
+                track_number: TrackNum::try_new(row.number.get())?,
+                next_item: ItemNum::new(row.next_item.get()),
+                from_tick: row.from_tick.get(),
+                owner: OwnerId(row.owner),
+                hash: TrackHash(row.hash),
+                incomplete: flags & ROW_INCOMPLETE != 0,
+                not_carried: flags & ROW_NOT_CARRIED != 0,
+                keys_carried: flags & ROW_KEYS_CARRIED != 0,
             })
         })
     }
@@ -1064,7 +1062,9 @@ impl<'b> PieceHeadBlock<'b> {
 
 /// The integrity level of the piece head block `block`, its body read already.
 fn level_of(block: &Block<'_>) -> Result<Integrity, IndexError> {
-    let level = le_u8(block.bytes(), HEAD_INTEGRITY_AT).ok_or(IndexError::BadHead)?;
+    let level = fixed::<HeadLayout>(block.bytes())
+        .ok_or(IndexError::BadHead)?
+        .integrity;
     Integrity::try_from(level)
 }
 
@@ -1076,17 +1076,17 @@ pub(crate) struct HeadLink {
     pub(crate) prev_session: SessionTag,
 }
 
-fn read_link(b: &[u8]) -> Option<HeadLink> {
-    let prev = if le_u32(b, 88)? & FLAG_HAS_PREV != 0 {
-        Some((ContentHash(array(b, 96)?), PieceId(array(b, 128)?)))
-    } else {
-        None
-    };
-    Some(HeadLink {
-        ident: get_ident(b, 32, 48, 80)?,
-        prev,
-        prev_session: SessionTag::from_u32(le_u32(b, 92)?),
-    })
+fn read_link(h: &HeadLayout) -> HeadLink {
+    HeadLink {
+        ident: PieceIdent {
+            id: PieceId(h.id),
+            owner: OwnerId(h.owner),
+            seq: h.seq.get(),
+        },
+        prev: (h.flags.get() & FLAG_HAS_PREV != 0)
+            .then_some((ContentHash(h.prev_hash), PieceId(h.prev_id))),
+        prev_session: SessionTag::from_u32(h.prev_session.get()),
+    }
 }
 
 /// The fixed part of a close record.
@@ -1147,16 +1147,13 @@ pub const fn close_padding(close_offset: u64, tracks: usize, removed: usize) -> 
     to_boundary(end, PIECE_ALIGN.wrapping_sub(1))
 }
 
-fn opt(v: Option<u64>) -> u64 {
-    v.unwrap_or(NONE)
+fn opt(v: Option<u64>) -> U64 {
+    U64::new(v.unwrap_or(NONE))
 }
 
-#[expect(
-    clippy::option_option,
-    reason = "the outer None is a buffer too short, the inner one a field written as NONE"
-)]
-fn get_opt(b: &[u8], at: usize) -> Option<Option<u64>> {
-    le_u64(b, at).map(|v| Some(v).filter(|v| *v != NONE))
+/// An offset field, None when [NONE].
+fn get_opt(v: U64) -> Option<u64> {
+    Some(v.get()).filter(|v| *v != NONE)
 }
 
 /// Write a close record into `buf`; returns its length.
@@ -1189,79 +1186,88 @@ pub fn write_close(
     let (b, count) = block_buf(buf, len, tracks.len())?;
     put_header(b, BlockKind::Close, len, count, id)
         .ok_or(IndexError::Invalid("longer than a block"))?;
-    fill_close(b, close, tracks).ok_or(IndexError::Invalid("close layout"))?;
-    fill_removed(b, tracks.len(), removed).ok_or(IndexError::Invalid("close layout"))?;
-    put_u32(b, 172, pad).ok_or(IndexError::Invalid("close layout"))?;
+    fill_close(b, close, (tracks, removed), pad).ok_or(IndexError::Invalid("close layout"))?;
     seal(b);
     Ok(len)
 }
 
-/// The removed-piece rows of the close record `b` of `tracks` track rows, and their count and row length.
-fn fill_removed(b: &mut [u8], tracks: usize, removed: &[RemovedPiece]) -> Option<()> {
-    put_u16(b, REMOVED_ROW_LEN_AT, u16::try_from(REMOVED_ROW_LEN).ok()?)?;
-    put_u32(b, REMOVED_COUNT_AT, u32::try_from(removed.len()).ok()?)?;
-    let at = CLOSE_TRACKS_AT.checked_add(tracks.checked_mul(CLOSE_TRACK_LEN)?)?;
-    let rows = b
-        .get_mut(at..)?
-        .as_chunks_mut::<REMOVED_ROW_LEN>()
-        .0
-        .iter_mut();
-    for (row, r) in rows.zip(removed) {
-        put_u64(row, 0, r.seq)?;
-        put(row, 8, r.id.0)?;
-        put(row, 24, r.hash.0)?;
-    }
-    Some(())
-}
-
-/// The body of the close record `b`, sized for `tracks`.
-fn fill_close(b: &mut [u8], close: &Close, tracks: &[TrackRange]) -> Option<()> {
+/// The body of the close record `b`, sized for `tracks` and `removed` and `pad` bytes of padding.
+fn fill_close(
+    b: &mut [u8],
+    close: &Close,
+    (tracks, removed): (&[TrackRange], &[RemovedPiece]),
+    pad: u32,
+) -> Option<()> {
     b.get_mut(HEADER_LEN..)?.fill(0);
-    put(b, 32, [close.reason.to_u8()])?;
-    put(b, 40, close.hash.0)?;
-    put_u64(b, 72, opt(close.checkpoint))?;
-    put_u64(b, 80, opt(close.final_index))?;
-    if close.final_index.is_some() {
-        put(
-            b,
-            33,
-            [close.final_unknown.unwrap_or(IndexKind::Final.to_u8())],
-        )?;
-    }
-    put_u64(b, 88, opt(close.prev))?;
     let (summary_at, summary_len) = close.summary.unwrap_or((NONE, 0));
-    put_u64(b, 176, summary_at)?;
-    put_u32(b, 184, summary_len)?;
     let unlisted = if close.unlisted_keys_unknown {
         FLAG_UNLISTED_KEYS_UNKNOWN
     } else {
         0
     };
-    put_u32(b, 168, unlisted)?;
-    if let Some(ident) = &close.ident {
-        put_ident(b, 96, 128, 160, ident)?;
-        put_u32(b, 168, u32::from(FLAG_PIECE) | unlisted)?;
-    }
-    put(b, 112, close.next.unwrap_or(PieceId::NONE).0)?;
-    put_u16(b, CLOSE_ROW_LEN_AT, u16::try_from(CLOSE_TRACK_LEN).ok()?)?;
-    let rows = b
+    let (ident, piece) = match close.ident {
+        Some(ident) => (ident, u32::from(FLAG_PIECE)),
+        None => (PieceIdent::default(), 0),
+    };
+    *fixed_mut(b)? = CloseLayout {
+        reason: close.reason.to_u8(),
+        final_kind: match close.final_index {
+            Some(_) => close.final_unknown.unwrap_or(IndexKind::Final.to_u8()),
+            None => 0,
+        },
+        row_len: U16::new(u16::try_from(CLOSE_TRACK_LEN).ok()?),
+        removed_row_len: U16::new(u16::try_from(REMOVED_ROW_LEN).ok()?),
+        reserved: [0; 2],
+        hash: close.hash.0,
+        checkpoint: opt(close.checkpoint),
+        final_index: opt(close.final_index),
+        prev: opt(close.prev),
+        id: ident.id.0,
+        next: close.next.unwrap_or(PieceId::NONE).0,
+        owner: ident.owner.0,
+        seq: U64::new(ident.seq),
+        flags: U32::new(piece | unlisted),
+        padding: U32::new(pad),
+        summary_at: U64::new(summary_at),
+        summary_len: U32::new(summary_len),
+        removed: U32::new(u32::try_from(removed.len()).ok()?),
+    };
+    let (rows, rest) = b
         .get_mut(CLOSE_TRACKS_AT..)?
+        .split_at_mut_checked(tracks.len().checked_mul(CLOSE_TRACK_LEN)?)?;
+    for (row, t) in rows
         .as_chunks_mut::<CLOSE_TRACK_LEN>()
         .0
-        .iter_mut();
-    for (row, t) in rows.zip(tracks) {
-        put_u64(row, 0, t.track_id.get())?;
-        put_u32(row, 8, t.track_number.get())?;
-        put_u32(row, 12, t.chunks)?;
-        put_u64(row, 16, t.first_item.get())?;
-        put_u64(row, 24, t.items)?;
-        put_i64(row, 32, t.first_tick)?;
-        put_i64(row, 40, t.last_tick)?;
-        put_i64(row, 48, t.latest_end)?;
-        put(row, 56, t.owner.0)?;
-        put(row, 88, t.hash.0)?;
-        put_u64(row, 120, t.records)?;
-        put_u32(row, ROW_FLAGS_AT, row_flags(t.incomplete))?;
+        .iter_mut()
+        .zip(tracks)
+    {
+        *row = zerocopy::transmute!(CloseRow {
+            track_id: U64::new(t.track_id.get()),
+            number: U32::new(t.track_number.get()),
+            chunks: U32::new(t.chunks),
+            first_item: U64::new(t.first_item.get()),
+            items: U64::new(t.items),
+            first_tick: I64::new(t.first_tick),
+            last_tick: I64::new(t.last_tick),
+            latest_end: I64::new(t.latest_end),
+            owner: t.owner.0,
+            hash: t.hash.0,
+            records: U64::new(t.records),
+            flags: U32::new(row_flags(t.incomplete)),
+            reserved: U32::new(0),
+        });
+    }
+    for (row, r) in rest
+        .as_chunks_mut::<REMOVED_ROW_LEN>()
+        .0
+        .iter_mut()
+        .zip(removed)
+    {
+        *row = zerocopy::transmute!(RemovedRow {
+            seq: U64::new(r.seq),
+            id: r.id.0,
+            hash: r.hash.0,
+        });
     }
     Some(())
 }
@@ -1270,14 +1276,10 @@ fn fill_close(b: &mut [u8], close: &Close, tracks: &[TrackRange]) -> Option<()> 
 #[derive(Copy, Clone, Debug)]
 pub struct CloseBlock<'b> {
     close: Close,
-    /// The tracks, `row` bytes each
-    rows: &'b [u8],
-    /// At least [CLOSE_TRACK_LEN]
-    row: usize,
-    /// The removed pieces, `removed_row` bytes each, ascending distinct seqs
-    removed: &'b [u8],
-    /// At least [REMOVED_ROW_LEN]
-    removed_row: usize,
+    /// The tracks, each at least [CLOSE_TRACK_LEN] bytes
+    rows: Rows<'b, CloseRow>,
+    /// The removed pieces, each at least [REMOVED_ROW_LEN] bytes, ascending distinct seqs
+    removed: Rows<'b, RemovedRow>,
 }
 
 impl<'b> CloseBlock<'b> {
@@ -1285,19 +1287,18 @@ impl<'b> CloseBlock<'b> {
     pub fn read(block: &Block<'b>) -> Result<Self, IndexError> {
         of_kind(block, BlockKind::Close)?;
         let b = block.bytes();
-        let padding = le_u32(b, 172)
+        let c = fixed::<CloseLayout>(b).ok_or(IndexError::BadHead)?;
+        let padding = Some(c.padding.get())
             .filter(|p| *p < PIECE_ALIGN)
             .map(u32_len)
             .ok_or(IndexError::BadHead)?;
-        let removed_n = le_u32(b, REMOVED_COUNT_AT)
-            .map(u32_len)
+        let removed_n = Some(u32_len(c.removed.get()))
             .filter(|n| *n <= REMOVED_PIECES_MAX)
             .ok_or(IndexError::Invalid(
                 "more removed pieces than REMOVED_PIECES_MAX",
             ))?;
         // a close without removed pieces may state no row length: closes written before rows existed hold 0 there
-        let removed_row = le_u16(b, REMOVED_ROW_LEN_AT)
-            .map(usize::from)
+        let removed_row = Some(usize::from(c.removed_row_len.get()))
             .map(|r| {
                 if removed_n == 0 {
                     r.max(REMOVED_ROW_LEN)
@@ -1314,7 +1315,7 @@ impl<'b> CloseBlock<'b> {
             block,
             BlockKind::Close,
             CLOSE_FIXED_LEN,
-            (CLOSE_ROW_LEN_AT, CLOSE_TRACK_LEN),
+            (Some(c.row_len.get()), CLOSE_TRACK_LEN),
             padding
                 .checked_add(removed_len)
                 .ok_or(IndexError::BadHead)?,
@@ -1324,14 +1325,13 @@ impl<'b> CloseBlock<'b> {
             .get(CLOSE_TRACKS_AT.saturating_add(rows_end)..)
             .and_then(|r| r.get(..removed_len))
             .ok_or(IndexError::BadHead)?;
-        let close = read_close(b).ok_or(IndexError::BadHead)?;
-        known_row_flags(all, row, ROW_FLAGS_AT, ROW_INCOMPLETE)?;
+        let close = read_close(c).ok_or(IndexError::BadHead)?;
+        let rows = Rows::new(all, row);
+        known_row_flags(rows, |r: &CloseRow| r.flags.get(), ROW_INCOMPLETE)?;
         let c = CloseBlock {
             close,
-            rows: all,
-            row,
-            removed,
-            removed_row,
+            rows,
+            removed: Rows::new(removed, removed_row),
         };
         let mut seqs = c.removed().map(|r| r.seq);
         let ascending = seqs
@@ -1351,61 +1351,56 @@ impl<'b> CloseBlock<'b> {
 
     /// The pieces of the chain the close names as removed, ascending by sequence number.
     pub fn removed(&self) -> impl Iterator<Item = RemovedPiece> + '_ {
-        self.removed
-            .chunks_exact(self.removed_row)
-            .map_while(|row| {
-                Some(RemovedPiece {
-                    seq: le_u64(row, 0)?,
-                    id: PieceId(array(row, 8)?),
-                    hash: ContentHash(array(row, 24)?),
-                })
-            })
+        self.removed.iter().map(|row| RemovedPiece {
+            seq: row.seq.get(),
+            id: PieceId(row.id),
+            hash: ContentHash(row.hash),
+        })
     }
 
     pub fn tracks(&self) -> impl Iterator<Item = TrackRange> + '_ {
-        self.rows.chunks_exact(self.row).map_while(|row| {
+        self.rows.iter().map_while(|row| {
             Some(TrackRange {
-                track_id: TrackId::new(le_u64(row, 0)?),
-                track_number: TrackNum::try_new(le_u32(row, 8)?)?,
-                chunks: le_u32(row, 12)?,
-                first_item: ItemNum::new(le_u64(row, 16)?),
-                items: le_u64(row, 24)?,
-                first_tick: le_i64(row, 32)?,
-                last_tick: le_i64(row, 40)?,
-                latest_end: le_i64(row, 48)?,
-                owner: OwnerId(array(row, 56)?),
-                hash: TrackHash(array(row, 88)?),
-                records: le_u64(row, 120)?,
-                incomplete: le_u32(row, ROW_FLAGS_AT)? & ROW_INCOMPLETE != 0,
+                track_id: TrackId::new(row.track_id.get()),
+                track_number: TrackNum::try_new(row.number.get())?,
+                chunks: row.chunks.get(),
+                first_item: ItemNum::new(row.first_item.get()),
+                items: row.items.get(),
+                first_tick: row.first_tick.get(),
+                last_tick: row.last_tick.get(),
+                latest_end: row.latest_end.get(),
+                owner: OwnerId(row.owner),
+                hash: TrackHash(row.hash),
+                records: row.records.get(),
+                incomplete: row.flags.get() & ROW_INCOMPLETE != 0,
             })
         })
     }
 }
 
-/// The fixed part of the close record `b`; None when its reason is none this reader knows, or an aborted piece names
+/// The fixed part of the close record `c`; None when its reason is none this reader knows, or an aborted piece names
 /// a next one.
-fn read_close(b: &[u8]) -> Option<Close> {
-    let piece = le_u32(b, 168)? & u32::from(FLAG_PIECE) != 0;
-    let (reason, next) = ending(le_u8(b, 32)?, PieceId(array(b, 112)?))?;
-    let ident = if piece {
-        Some(get_ident(b, 96, 128, 160)?)
-    } else {
-        None
-    };
-    let final_index = get_opt(b, 80)?;
+fn read_close(c: &CloseLayout) -> Option<Close> {
+    let flags = c.flags.get();
+    let (reason, next) = ending(c.reason, PieceId(c.next))?;
+    let final_index = get_opt(c.final_index);
     Some(Close {
         reason,
-        hash: ContentHash(array(b, 40)?),
-        checkpoint: get_opt(b, 72)?,
+        hash: ContentHash(c.hash),
+        checkpoint: get_opt(c.checkpoint),
         final_index,
         final_unknown: final_index
-            .and(le_u8(b, 33))
+            .and(Some(c.final_kind))
             .filter(|k| *k != IndexKind::Final.to_u8()),
-        prev: get_opt(b, 88)?,
-        summary: get_opt(b, 176)?.zip(Some(le_u32(b, 184)?)),
-        ident,
+        prev: get_opt(c.prev),
+        summary: get_opt(c.summary_at).map(|at| (at, c.summary_len.get())),
+        ident: (flags & u32::from(FLAG_PIECE) != 0).then_some(PieceIdent {
+            id: PieceId(c.id),
+            owner: OwnerId(c.owner),
+            seq: c.seq.get(),
+        }),
         next,
-        unlisted_keys_unknown: le_u32(b, 168)? & FLAG_UNLISTED_KEYS_UNKNOWN != 0,
+        unlisted_keys_unknown: flags & FLAG_UNLISTED_KEYS_UNKNOWN != 0,
     })
 }
 
@@ -1455,16 +1450,24 @@ impl Tail {
     /// The body of the tail block `b`, [TAIL_LEN] bytes.
     fn fill(&self, b: &mut [u8]) -> Option<()> {
         b.get_mut(HEADER_LEN..)?.fill(0);
-        put_u64(b, 32, self.piece_len)?;
-        put_u64(b, 40, self.close_offset)?;
-        put_u32(b, 48, self.close_len)?;
-        put(b, 52, [self.reason.to_u8()])?;
-        put(b, 56, self.hash.0)?;
-        if let Some(ident) = &self.ident {
-            put(b, 53, [FLAG_PIECE])?;
-            put_ident(b, 88, 120, 152, ident)?;
-        }
-        put(b, 104, self.next.unwrap_or(PieceId::NONE).0)
+        let (ident, flags) = match self.ident {
+            Some(ident) => (ident, FLAG_PIECE),
+            None => (PieceIdent::default(), 0),
+        };
+        *fixed_mut(b)? = TailLayout {
+            piece_len: U64::new(self.piece_len),
+            close_offset: U64::new(self.close_offset),
+            close_len: U32::new(self.close_len),
+            reason: self.reason.to_u8(),
+            flags,
+            reserved: U16::new(0),
+            hash: self.hash.0,
+            id: ident.id.0,
+            next: self.next.unwrap_or(PieceId::NONE).0,
+            owner: ident.owner.0,
+            seq: U64::new(ident.seq),
+        };
+        Some(())
     }
 
     /// Read a tail from its [TAIL_LEN] bytes (a file's last ones), CRC checked.
@@ -1483,10 +1486,11 @@ impl Tail {
     /// The tail in the good tail block `b`; None when its reason is unknown, an aborted piece names a next one, or
     /// its offsets don't fit the piece.
     fn read_body(b: &[u8]) -> Option<Self> {
-        let (reason, next) = ending(le_u8(b, 52)?, PieceId(array(b, 104)?))?;
-        let piece_len = le_u64(b, 32)?;
-        let close_offset = le_u64(b, 40)?;
-        let close_len = le_u32(b, 48)?;
+        let t = fixed::<TailLayout>(b)?;
+        let (reason, next) = ending(t.reason, PieceId(t.next))?;
+        let piece_len = t.piece_len.get();
+        let close_offset = t.close_offset.get();
+        let close_len = t.close_len.get();
         let fits = close_offset
             .checked_add(u64::from(close_len))?
             .checked_add(u64::try_from(TAIL_LEN).ok()?)?
@@ -1494,18 +1498,17 @@ impl Tail {
         if !fits {
             return None;
         }
-        let ident = if le_u8(b, 53)? & FLAG_PIECE != 0 {
-            Some(get_ident(b, 88, 120, 152)?)
-        } else {
-            None
-        };
         Some(Self {
             piece_len,
             close_offset,
             close_len,
             reason,
-            hash: ContentHash(array(b, 56)?),
-            ident,
+            hash: ContentHash(t.hash),
+            ident: (t.flags & FLAG_PIECE != 0).then_some(PieceIdent {
+                id: PieceId(t.id),
+                owner: OwnerId(t.owner),
+                seq: t.seq.get(),
+            }),
             next,
         })
     }
@@ -1535,10 +1538,11 @@ impl AppendHead {
     pub fn write(&self, buf: &mut [u8], id: BlockId) -> usize {
         let written = buf.get_mut(..APPEND_HEAD_LEN).and_then(|b| {
             put_header(b, BlockKind::AppendHead, APPEND_HEAD_LEN, 0, id)?;
-            b.get_mut(HEADER_LEN..)?.fill(0);
-            put_u64(b, 32, self.close_offset)?;
-            put_u64(b, 40, self.tail_offset)?;
-            put(b, 48, self.hash.0)?;
+            *fixed_mut(b)? = AppendLayout {
+                close_offset: U64::new(self.close_offset),
+                tail_offset: U64::new(self.tail_offset),
+                hash: self.hash.0,
+            };
             seal(b);
             Some(())
         });
@@ -1556,14 +1560,12 @@ impl AppendHead {
         if b.len() != APPEND_HEAD_LEN || block.record_count != 0 {
             return Err(IndexError::BadHead);
         }
-        let head = (|| {
-            Some(Self {
-                close_offset: le_u64(b, 32)?,
-                tail_offset: le_u64(b, 40)?,
-                hash: ContentHash(array(b, 48)?),
-            })
-        })();
-        head.ok_or(IndexError::BadHead)
+        let a = fixed::<AppendLayout>(b).ok_or(IndexError::BadHead)?;
+        Ok(Self {
+            close_offset: a.close_offset.get(),
+            tail_offset: a.tail_offset.get(),
+            hash: ContentHash(a.hash),
+        })
     }
 
     /// Whether this head goes on from the close record at `close_offset` stating `hash`, whose tail is at

@@ -1638,7 +1638,8 @@ use pages::{checked_entries, pages_of};
 
 mod rows;
 pub use rows::RowLens;
-use rows::{Rows, put_row, row};
+pub(crate) use rows::Rows;
+use rows::{put_row, row};
 
 mod wire;
 use wire::{EntryLayout, HeadLayout, ListLayout, PageLayout, StretchLayout};
