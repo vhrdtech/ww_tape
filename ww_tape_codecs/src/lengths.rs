@@ -279,7 +279,7 @@ fn sum(vals: &[u32]) -> Option<usize> {
 #[cfg(feature = "alloc")]
 pub fn encode_lengths(lens: &[u32]) -> Option<Vec<u8>> {
     let mut base = 0u32;
-    crate::times::encode_groups(lens, |g, offset| {
+    crate::times::encode_groups(lens, |g, offset, vals| {
         let min = g.iter().copied().fold(u32::MAX, u32::min);
         let max = g.iter().copied().fold(0, u32::max);
         let width = bitpack::width_of(u64::from(max.abs_diff(min)));
@@ -292,7 +292,9 @@ pub fn encode_lengths(lens: &[u32]) -> Option<Vec<u8>> {
             base = base.checked_add(*l)?;
         }
         // every length is at least the minimum: the difference is exact
-        let vals = g.iter().map(|l| u64::from(l.wrapping_sub(min))).collect();
-        Some((rec, vals, width))
+        for (v, l) in vals.iter_mut().zip(g) {
+            *v = u64::from(l.wrapping_sub(min));
+        }
+        Some((rec, width))
     })
 }

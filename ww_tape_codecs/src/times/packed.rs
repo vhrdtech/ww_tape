@@ -316,7 +316,7 @@ impl<'b> Flags<'b> {
 /// Encode item durations; None when the packed values pass a u32 offset.
 #[cfg(feature = "alloc")]
 pub fn encode_durations(durations: &[u64]) -> Option<alloc::vec::Vec<u8>> {
-    encode_groups(durations, |c, offset| {
+    encode_groups(durations, |c, offset, vals| {
         let min = c.iter().copied().fold(u64::MAX, u64::min);
         let max = c.iter().copied().fold(0, u64::max);
         let w = bitpack::width_of(max.abs_diff(min));
@@ -325,20 +325,24 @@ pub fn encode_durations(durations: &[u64]) -> Option<alloc::vec::Vec<u8>> {
         crate::bytes::put(&mut rec, 8, [u8::try_from(w).ok()?])?;
         crate::bytes::put_u32(&mut rec, 9, offset)?;
         // every duration is at least the minimum: the difference is exact
-        let vals = c.iter().map(|d| d.wrapping_sub(min)).collect();
-        Some((rec, vals, w))
+        for (v, d) in vals.iter_mut().zip(c) {
+            *v = d.wrapping_sub(min);
+        }
+        Some((rec, w))
     })
 }
 
 /// Encode item flags; None when the packed values pass a u32 offset.
 #[cfg(feature = "alloc")]
 pub fn encode_flags(flags: &[u32]) -> Option<alloc::vec::Vec<u8>> {
-    encode_groups(flags, |c, offset| {
+    encode_groups(flags, |c, offset, vals| {
         let or = c.iter().fold(0, |a, f| a | f);
         let mut rec = [0u8; FLAGS_RECORD_LEN];
         crate::bytes::put_u32(&mut rec, 0, or)?;
         crate::bytes::put_u32(&mut rec, 4, offset)?;
-        let vals = c.iter().map(|f| u64::from(*f)).collect();
-        Some((rec, vals, bitpack::width_of(u64::from(or))))
+        for (v, f) in vals.iter_mut().zip(c) {
+            *v = u64::from(*f);
+        }
+        Some((rec, bitpack::width_of(u64::from(or))))
     })
 }

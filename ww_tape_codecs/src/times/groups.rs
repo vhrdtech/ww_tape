@@ -214,28 +214,37 @@ pub(crate) const fn width_span(width: u32) -> u64 {
     }
 }
 
-/// Write a column of `values` (one per item): per group the record `record(group values, offset)` returns with
-/// the group's packed values and their width, then the packed values. None when the packed values pass a u32
-/// offset or a width is over 64.
+/// Write a column of `values` (one per item): per group the record `record(group values, offset, packed)` returns
+/// with the width of the values it put into the front of `packed`, one per item of the group, then the packed values.
+/// None when the packed values pass a u32 offset or a width is over 64.
+///
+/// The column is one allocation, reserved for packed values as wide as `T`, and shrunk to its bytes at the end.
 #[cfg(feature = "alloc")]
 pub(crate) fn encode_groups<T: Copy, const R: usize>(
     values: &[T],
-    mut record: impl FnMut(&[T], u32) -> Option<([u8; R], alloc::vec::Vec<u64>, u32)>,
+    mut record: impl FnMut(&[T], u32, &mut [u64; GROUP]) -> Option<([u8; R], u32)>,
 ) -> Option<alloc::vec::Vec<u8>> {
-    let mut out = alloc::vec::Vec::with_capacity(group_count(values.len()).checked_mul(R)?);
-    let mut packed = alloc::vec::Vec::new();
-    for c in values.chunks(GROUP) {
-        let at = packed.len();
-        let (rec, vals, width) = record(c, u32::try_from(at).ok()?)?;
+    let records = group_count(values.len()).checked_mul(R)?;
+    // a wider value only grows the column: the bound saves the reallocations, it limits nothing
+    let bound = values.len().checked_mul(size_of::<T>())?;
+    let mut out = alloc::vec::Vec::with_capacity(records.checked_add(bound)?);
+    out.resize(records, 0);
+    let mut vals = [0u64; GROUP];
+    for (g, c) in values.chunks(GROUP).enumerate() {
+        let at = out.len();
+        let (rec, width) = record(c, u32::try_from(at.checked_sub(records)?).ok()?, &mut vals)?;
         let width = Width::new(width).ok()?;
-        out.extend_from_slice(&rec);
-        packed.resize(
+        let r = g.checked_mul(R)?;
+        out.get_mut(r..r.checked_add(R)?)?.copy_from_slice(&rec);
+        out.resize(
             at.checked_add(bitpack::packed_len(c.len(), width.bits()))?,
             0,
         );
-        width.pack(packed.get_mut(at..)?, vals).ok()?;
+        width
+            .pack(out.get_mut(at..)?, vals.get(..c.len())?.iter().copied())
+            .ok()?;
     }
-    out.extend_from_slice(&packed);
+    out.shrink_to_fit();
     Some(out)
 }
 

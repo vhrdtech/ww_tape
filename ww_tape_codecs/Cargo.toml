@@ -20,6 +20,10 @@ std = ["alloc"]
 crc.workspace = true
 lz4_flex.workspace = true
 
+[dev-dependencies]
+# tests/heap: the allocations of a column's encode
+ww_tape_testalloc.workspace = true
+
 # The workspace lints with unsafe code at deny (the vector kernels and the hardware CRC run behind a CPU feature check); keep in step with [workspace.lints]
 [lints.rust]
 unsafe_code = "deny"

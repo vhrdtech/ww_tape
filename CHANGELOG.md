@@ -10,6 +10,7 @@ benchmarks, golden files and book pages.
 
 - Series nodes at one scale merge in place: a 1 MiB chunk of summaries allocates 694 times, not 1206 (SUM-1).
 - Series nodes merge into their parent without a copy: a 1 MiB summary chunk allocates 438 times, not 694 (SUM-1).
+- Time and lengths columns pack their groups without a vector each: 2 allocations a 4096-item column, not 40 (CODEC-2).
 
 ## [0.23.0] - 2026-12-07
 

@@ -1530,6 +1530,7 @@ version = "0.23.0"
 dependencies = [
  "crc",
  "lz4_flex",
+ "ww_tape_testalloc",
 ]
 
 [[package]]

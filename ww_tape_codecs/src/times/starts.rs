@@ -815,7 +815,7 @@ pub fn encode_starts(ticks: &[i64]) -> Option<(TimeMode, alloc::vec::Vec<u8>)> {
     {
         return Some((TimeMode::Implicit, period.to_le_bytes().to_vec()));
     }
-    let column = encode_groups(ticks, |c, offset| {
+    let column = encode_groups(ticks, |c, offset, vals| {
         let (slope, rmin, w) = fit(c)?;
         let c0 = *c.first()?;
         let mut rec = [0u8; RECORD_LEN];
@@ -826,16 +826,13 @@ pub fn encode_starts(ticks: &[i64]) -> Option<(TimeMode, alloc::vec::Vec<u8>)> {
         crate::bytes::put_u32(&mut rec, 21, offset)?;
         let base = c0.wrapping_add(i64::from(rmin));
         // the residuals the decoder adds back, wrapping
-        let vals = c
-            .iter()
-            .enumerate()
-            .map(|(j, &x)| {
-                x.wrapping_sub(base)
-                    .wrapping_sub(bitpack::line(slope, j))
-                    .cast_unsigned()
-            })
-            .collect();
-        Some((rec, vals, w))
+        for (j, (v, &x)) in vals.iter_mut().zip(c).enumerate() {
+            *v = x
+                .wrapping_sub(base)
+                .wrapping_sub(bitpack::line(slope, j))
+                .cast_unsigned();
+        }
+        Some((rec, w))
     })?;
     Some((TimeMode::Linear, column))
 }

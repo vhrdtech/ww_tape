@@ -856,8 +856,10 @@ Column codecs with no notion of a block, in the crate `ww_tape_codecs`.
 - Its end is absent, the next start, or a packed duration.
 - Times are searched and read in place, and a damaged column marks only the bad groups' items as suspect.
 - The bit-pack kernels have AVX-512, AVX2 and NEON paths, each checked against the scalar one.
+- A column of starts, durations, flags or payload lengths takes 2 allocations, none per group.
 - Lives in: `ww_tape_codecs::times`, `ww_tape_codecs::bitpack`.
-- Tested: golden file `v1-times.hex`; fuzz targets `tape-times`, `tape-times-hostile`; bench `event_times`.
+- Tested: golden file `v1-times.hex`; heap test `ww_tape_codecs/tests/heap`; fuzz targets `tape-times`,
+  `tape-times-hostile`; bench `event_times`.
 - Docs: [Event times](docs/columns.md#event-times).
 
 ### ✅ CODEC-3 payloads · `v0.5`
