@@ -161,6 +161,11 @@ bench-handles *args:
 bench-read-check *args:
     cargo run -q --release -p ww_tape_benchmarks --bin read_check -- {{ args }}
 
+# ns per entry and per row of a final index's entries, page rows, directory lists and stretch rows, and per entry
+# written (FMT-25); `just bench-index-rows --help`
+bench-index-rows *args:
+    cargo run -q --release -p ww_tape_benchmarks --bin index_rows -- {{ args }}
+
 # ns per chunk written at each integrity level, and of a seal to Full, series and events chunks in memory (FMT-14); `just bench-levels --help`
 bench-levels *args:
     cargo run -q --release -p ww_tape_benchmarks --bin levels -- {{ args }}

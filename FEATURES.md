@@ -332,6 +332,15 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   `tape-index-hostile`, `tape-state-hostile`.
 - Docs: [State entries](docs/format.md#state-entries).
 
+### 🚧 FMT-25 fixed-layouts-in-place
+
+- An index entry, directory list, page row and stretch row are each a struct of little-endian fields, read in place.
+- The layouts derive zerocopy's traits; ww_tape's own code holds no `unsafe`.
+- Bytes as written are unchanged: golden files, fuzz seeds and book outputs pin them.
+- Lives in: `ww_tape::index` (`wire`).
+- Tested: golden files; `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`; bench `index_rows`.
+- Open: the block header and the other fixed heads.
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate
