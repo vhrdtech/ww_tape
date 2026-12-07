@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-07
+
 ### Breaking
 
 - State page rows count puts not a copy; rows grow to 112 bytes; older final indexes are refused (FMT-26).
