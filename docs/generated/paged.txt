@@ -7,7 +7,7 @@ Finding the fault in the last piece through pages:
 | group facts | 900 chunks kept, 22500000 samples, 23138472 bytes of blocks, 1 gaps, 0 copies | 2344 bytes in 3 reads |
 | level 1 | 175 entries in the four pieces | 37260 bytes in 16 reads |
 | series_stretches | 1 stretch of samples 67500000..90000000 | 728 bytes in 3 reads |
-| series_timeline | 1 stretch of the timeline | 197832 bytes in 6 reads |
+| series_timeline | 1 stretch of the timeline | 728 bytes in 3 reads |
 | state_pages, definition_pages | 1 pages of puts to mode; 1 of definitions | |
 | state_at_tick | "fault: overcurrent" from 52:00.000, whole true | 1559 bytes in 5 reads |
 | state_entries_in | 1 puts to mode in the five minutes before the fault | 1496 bytes in 4 reads |
