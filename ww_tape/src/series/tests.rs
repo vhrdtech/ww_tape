@@ -562,6 +562,80 @@ fn a_phase_shift_under_a_period_is_not_a_gap() {
     );
 }
 
+/// Chunks of one grid and scale whose samples overlap join, over lost samples too, as in a final index's stretch rows
+/// ([crate::index::StretchRow::merge]); an overlap on another grid or scale is still refused.
+#[test]
+fn overlapping_chunks_of_one_grid_and_scale_join() {
+    let p = period();
+    let a = SeriesGrid::start(0, 1_000, micro());
+    let c = SeriesGrid::start(980, 99_000_000, micro());
+    let mut t = SeriesTimeline::new(p);
+    let mut taken = std::vec::Vec::new();
+    let mut push = |t: &mut SeriesTimeline, h: ChunkHead| {
+        let got = t.push_chunk(&h);
+        if got.is_ok() {
+            taken.push(h);
+        }
+        got
+    };
+    let spans = |t: &SeriesTimeline| -> std::vec::Vec<(u64, u64)> {
+        t.stretches()
+            .iter()
+            .map(|s| (s.first_item.get(), s.end_item.get()))
+            .collect()
+    };
+    push(&mut t, head_on(a, 0, 100)).unwrap();
+    push(&mut t, head_on(a, 50, 100)).unwrap();
+    assert_eq!(spans(&t), [(0, 150)]);
+    push(&mut t, head_on(c, 1_000, 100)).unwrap();
+    push(&mut t, head_on(a, 200, 100)).unwrap();
+    assert_eq!(spans(&t), [(0, 150), (200, 300), (1_000, 1_100)]);
+    // over the lost samples 150..200, into both stretches around them
+    push(&mut t, head_on(a, 140, 70)).unwrap();
+    assert_eq!(spans(&t), [(0, 300), (1_000, 1_100)]);
+    push(&mut t, head_on(a, 250, 10)).unwrap();
+    // a chunk starting before the stretch it overlaps and ending where the next of its grid starts
+    push(&mut t, head_on(c, 990, 20)).unwrap();
+    push(&mut t, head_on(a, 290, 20)).unwrap();
+    assert_eq!(spans(&t), [(0, 310), (990, 1_100)]);
+    assert_eq!(
+        push(&mut t, head_on(a.rescaled(milli()), 280, 40)),
+        Err(SeriesError::Overlap {
+            first_item: ItemNum::new(280)
+        })
+    );
+    assert_eq!(
+        push(&mut t, head_on(a, 300, 700)),
+        Err(SeriesError::Overlap {
+            first_item: ItemNum::new(300)
+        })
+    );
+    assert_eq!(spans(&t), [(0, 310), (990, 1_100)]);
+    // the same as the stretch rows of the chunks taken, and the same in any order
+    let mut sorted = taken.clone();
+    sorted.sort_by_key(|h| h.first_item);
+    let mut rows = std::vec::Vec::new();
+    for h in &sorted {
+        let row = crate::index::StretchRow {
+            first_item: h.first_item,
+            end_item: h.first_item.saturating_add(u64::from(h.count)),
+            first_tick: h.first_tick,
+            last_tick: h.last_tick,
+            grid: h.grid.unwrap(),
+        };
+        assert!(crate::index::StretchRow::merge(&mut rows, row));
+    }
+    let of_rows: std::vec::Vec<_> = rows
+        .iter()
+        .map(|r| (r.first_item.get(), r.end_item.get()))
+        .collect();
+    assert_eq!(spans(&t), of_rows);
+    taken.reverse();
+    let (reversed, errors) = SeriesTimeline::from_chunks(p, &taken);
+    assert_eq!(errors, []);
+    assert_eq!(reversed, t);
+}
+
 /// 100 000 heads given in descending order build the timeline in one pass after a sort, the same as in order.
 #[test]
 fn many_heads_out_of_order() {

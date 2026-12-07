@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- `SeriesTimeline` joins chunks of one grid and scale whose samples overlap, as stretch rows do, not refusing one (FMT-10).
+
 ## [0.27.0] - 2026-12-08
 
 ### Breaking

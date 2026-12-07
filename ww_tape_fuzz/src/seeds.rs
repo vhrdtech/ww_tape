@@ -175,6 +175,16 @@ pub const FIXED_INPUTS: &[(&str, &str, &str)] = &[
         "chunks-out-of-sample-order-keep-their-scale",
         "5d10000000000000009b2f9bd3f8",
     ),
+    (
+        "tape-series-hostile",
+        "overlapping-chunks-of-one-grid-join-at-scale-126",
+        "e9d400000000000000000000eed300000000009f850000cdda0000000000000000000000ab0000004700008f00f40000452a35525a",
+    ),
+    (
+        "tape-series-hostile",
+        "overlapping-chunks-of-one-grid-join-at-scale-minus-20",
+        "0000001b000000000000f200000000000000000000005de50000000000e9d78f5d007ab5060008000000000000004aa7000a",
+    ),
 ];
 
 fn seed(target: &'static str, name: impl Into<String>, bytes: Vec<u8>) -> Seed {

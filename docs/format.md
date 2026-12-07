@@ -2690,7 +2690,8 @@ chunk against its grid and its neighbours:
 - no sample lies on two grids or at two scales;
 - a new grid starts more than a period after the chunk before, and before the chunk after.
 
-The timeline keeps consecutive chunks of one grid and scale as one `SeriesStretch`. It gives any sample's tick and
+The timeline keeps chunks of one grid and scale whose samples touch or overlap as one `SeriesStretch`, as a final
+index's [stretch rows](#stretches-of-a-series-track) join them. It gives any sample's tick and
 scale, and says where the gaps are (`gap_before`).
 
 #### 12.2.2 Grid starts {#grid-starts}

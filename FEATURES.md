@@ -111,7 +111,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 
 - A series chunk's head carries its grid and scale, so the chunk times and scales its samples alone.
 - A track's timeline is built from chunk heads in any order: it checks each chunk against its neighbours and names
-  the gaps.
+  the gaps. Chunks of one grid and scale whose samples overlap join, as in a final index's stretch rows.
 - `TapeReader::series_timeline` builds it from the index, reading a head only where a grid starts (FMT-16).
 - Lives in: `ww_tape::series`, `ww_tape::reader`.
 - Tested: `series.rs`; fuzz targets `tape-series`, `tape-series-hostile`.

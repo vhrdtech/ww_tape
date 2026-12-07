@@ -32,9 +32,9 @@ impl SeriesStretch {
 /// Each chunk is checked against its own grid ([SeriesGrid::of_chunk]) and against the chunks next to it in sample
 /// order: no sample held twice on two grids or at two scales, and a chunk on a new grid (a gap) after the last tick
 /// of the one before and before the first tick of the one after. A damaged or forged head is refused and the
-/// stretches kept stay consistent. A chunk seen again (a piece read twice) is taken once. Consecutive chunks on one
-/// grid at one scale are kept as one [SeriesStretch], so a timeline holds one entry per gap or change of scale, plus
-/// one per run of lost chunks.
+/// stretches kept stay consistent. A chunk seen again (a piece read twice) is taken once. Chunks on one grid at one
+/// scale whose samples touch or overlap are kept as one [SeriesStretch], as a final index's stretch rows join them, so
+/// a timeline holds one entry per gap or change of scale, plus one per run of lost chunks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SeriesTimeline {
     period: Ratio64,
@@ -67,73 +67,73 @@ impl SeriesTimeline {
     }
 
     /// Add `count` samples from `first_item` on `grid`, checked against the stretches before and after them: what
-    /// a writer that holds no chunk head yet (a summary builder) adds.
+    /// a writer that holds no chunk head yet (a summary builder) adds. Samples held already on the same grid at the
+    /// same scale join their stretch, as chunks that touch or overlap make one stretch row of a final index.
     pub fn push(
         &mut self,
         first_item: ItemNum,
         count: u32,
         grid: SeriesGrid,
     ) -> Result<(), SeriesError> {
-        let (first_tick, last_tick) = grid.chunk_ticks(self.period, first_item, count)?;
+        grid.chunk_ticks(self.period, first_item, count)?;
         let end_item = first_item
             .checked_add(u64::from(count))
             .ok_or(SeriesError::NoSamples { first_item })?;
-        let new = SeriesStretch {
-            first_item,
-            end_item,
+        // the stretches ascend and don't overlap: `at..to` are those holding some of the new samples
+        let at = self.stretches.partition_point(|s| s.end_item <= first_item);
+        let to = self.stretches.get(at..).map_or(at, |rest| {
+            at.saturating_add(rest.partition_point(|s| s.first_item < end_item))
+        });
+        let held = self.stretches.get(at..to).unwrap_or_default();
+        // samples held already on the same grid at the same scale hold the same ticks: they join, as in a stretch row
+        if held.iter().any(|s| s.grid != grid) {
+            return Err(SeriesError::Overlap { first_item });
+        }
+        let union = SeriesStretch {
+            first_item: held
+                .first()
+                .map_or(first_item, |s| s.first_item.min(first_item)),
+            end_item: held.last().map_or(end_item, |s| s.end_item.max(end_item)),
             grid,
         };
-        // the stretches ascend and don't overlap: `at` is the first one ending after the new samples start
-        let at = self.stretches.partition_point(|s| s.end_item <= first_item);
-        if let Some(s) = self.stretches.get(at)
-            && s.first_item < end_item
+        if let [s] = held
+            && *s == union
         {
-            // samples held already: a repeat when inside one stretch of the same grid and scale
-            return if s.grid == grid && s.first_item <= first_item && end_item <= s.end_item {
-                Ok(())
-            } else {
-                Err(SeriesError::Overlap { first_item })
-            };
+            // a repeat: every sample inside one stretch
+            return Ok(());
         }
+        let union_first_tick = self.tick_on(&union, union.first_item)?;
+        let union_last_tick = self.tick_on(&union, union.last_item())?;
         let before = at.checked_sub(1).and_then(|i| self.stretches.get(i));
         if let Some(b) = before
             && !b.grid.same_grid(&grid)
         {
             let last = self.tick_on(b, b.last_item())?;
-            if !is_gap(self.period, last, first_tick) {
+            if !is_gap(self.period, last, union_first_tick) {
                 return Err(SeriesError::GridTooClose { first_item });
             }
         }
-        let after = self.stretches.get(at);
+        let after = self.stretches.get(to);
         if let Some(a) = after
             && !a.grid.same_grid(&grid)
         {
             let first = self.tick_on(a, a.first_item)?;
-            if !is_gap(self.period, last_tick, first) {
+            if !is_gap(self.period, union_last_tick, first) {
                 return Err(SeriesError::GridTooClose { first_item });
             }
         }
-        let joins_before = before.is_some_and(|b| b.grid == grid && b.end_item == first_item);
-        let joins_after = after.is_some_and(|a| a.grid == grid && a.first_item == end_item);
-        match (joins_before, joins_after) {
-            (true, true) => {
-                let a = self.stretches.remove(at);
-                if let Some(b) = at.checked_sub(1).and_then(|i| self.stretches.get_mut(i)) {
-                    b.end_item = a.end_item;
-                }
-            }
-            (true, false) => {
-                if let Some(b) = at.checked_sub(1).and_then(|i| self.stretches.get_mut(i)) {
-                    b.end_item = end_item;
-                }
-            }
-            (false, true) => {
-                if let Some(a) = self.stretches.get_mut(at) {
-                    a.first_item = first_item;
-                }
-            }
-            (false, false) => self.stretches.insert(at, new),
+        let mut new = union;
+        let mut from = at;
+        let mut end = to;
+        if let Some(b) = before.filter(|b| b.grid == grid && b.end_item == union.first_item) {
+            new.first_item = b.first_item;
+            from = at.saturating_sub(1);
         }
+        if let Some(a) = after.filter(|a| a.grid == grid && a.first_item == union.end_item) {
+            new.end_item = a.end_item;
+            end = to.saturating_add(1);
+        }
+        self.stretches.splice(from..end, [new]);
         Ok(())
     }
 

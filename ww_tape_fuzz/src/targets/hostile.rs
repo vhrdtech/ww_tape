@@ -264,7 +264,8 @@ fn in_drawn_order(heads: &[ChunkHead], data: &[u8]) -> Vec<ChunkHead> {
 const ORACLE_COUNT_MAX: u32 = 4096;
 
 /// The chunks of `heads` in their order, written under the definitions block `defs` by a writer that marks their grid
-/// starts and closed: where the piece verifies, its timeline from the index is the one from every head. Whether it
+/// starts and closed: where the piece verifies, its timeline from the index, and from its stretch rows where they fit,
+/// is the one from every head. Whether it
 /// verified and was checked.
 fn timeline_oracle(defs: &[u8], heads: &[ChunkHead], period: Ratio64) -> bool {
     let Ok(block) = Block::read(defs) else {
@@ -321,6 +322,28 @@ fn timeline_oracle(defs: &[u8], heads: &[ChunkHead], period: Ratio64) -> bool {
         t, want,
         "the timeline from the index is the one from every head"
     );
+    // the stretch rows alone, pushed as the timeline takes them, where each fits: the heads' timeline
+    if let Some(rows) = r.series_stretches(0, id).expect("the index reads") {
+        let mut of_rows = SeriesTimeline::new(period);
+        let fits = rows.iter().all(|r| {
+            let count = r
+                .end_item
+                .get()
+                .checked_sub(r.first_item.get())
+                .and_then(|n| u32::try_from(n).ok());
+            count.is_some_and(|n| {
+                r.grid.chunk_ticks(period, r.first_item, n).ok()
+                    == Some((r.first_tick, r.last_tick))
+                    && of_rows.push(r.first_item, n, r.grid).is_ok()
+            })
+        });
+        if fits {
+            assert_eq!(
+                of_rows, want,
+                "the timeline of the stretch rows is the one from every head"
+            );
+        }
+    }
     true
 }
 
