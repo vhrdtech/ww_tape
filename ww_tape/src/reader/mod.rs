@@ -974,10 +974,16 @@ impl<S: ByteSource> TapeReader<S> {
         let Some(close_at) = start.checked_add(tail.close_offset) else {
             return Ok(None);
         };
-        // the close record the tail names ends where the tail starts: nothing lies between them
-        let fb = match self.good_block(close_at, hi)? {
-            Ok((b, end)) if wide(b.len()) == u64::from(tail.close_len) && end == tail_at => b,
-            _ => return Ok(None),
+        // the close record the tail names ends where the tail starts: nothing lies between them, so the tail's length
+        // of it is read at once
+        let Some(close_len) = usize::try_from(tail.close_len)
+            .ok()
+            .filter(|n| *n <= READ_LEN_MAX && close_at.checked_add(wide(*n)) == Some(tail_at))
+        else {
+            return Ok(None);
+        };
+        let Ok(fb) = OwnedBlock::read(self.read(close_at, close_len)?) else {
+            return Ok(None);
         };
         let Ok(fin) = CloseBlock::read(&fb.block()) else {
             return Ok(None);
