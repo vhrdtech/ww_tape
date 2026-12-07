@@ -105,23 +105,30 @@ use crate::{ItemNum, TrackId};
 use exact_units::Magnitude;
 use shrink_wrap::prelude::*;
 
-use crate::bytes::{
-    self, file_u8, file_u16, file_u32, file_u64, le_i64, le_u8, le_u16, le_u32, le_u64,
+use zerocopy::FromBytes;
+use zerocopy::little_endian::{I64, U16, U32, U64};
+
+use crate::{
+    BlockKind, BoundError, CRC_LEN, FromFile, HEADER_LEN, Header, MAGIC, MAX_BLOCK_LEN, TrackNum,
+    VERSION,
 };
-use crate::{BlockKind, BoundError, CRC_LEN, HEADER_LEN, MAGIC, MAX_BLOCK_LEN, TrackNum, VERSION};
 
 use crate::grid::GRID_FIXED_AXES_MAX;
 use crate::{Element, ElementDesc, TileCoords};
 mod spec;
+mod wire;
 pub use spec::{
     ClipRange, SeriesStats, SeriesSummarySpec, Stat, components, is_bits, is_complex,
     min_max_width, widened,
 };
+use wire::HeadLayout;
 
 /// Bytes of the summary head after the block header (32..96).
 pub const SUMMARY_FIXED_LEN: usize = 64;
 /// Where the scale starts: after the block header and the summary head.
 const SCALE_AT: usize = HEADER_LEN + SUMMARY_FIXED_LEN;
+/// Where the tree byte is, the one byte read before the tree is known.
+const TREE_AT: usize = core::mem::offset_of!(HeadLayout, tree);
 /// Bytes of a summary block without scale and body.
 pub const SUMMARY_MIN_LEN: usize = SCALE_AT + CRC_LEN;
 /// Node shift of the event tree at level 0: 2048 items.
@@ -393,19 +400,20 @@ impl SummaryHead {
     /// A tree this build doesn't know is [SummaryError::UnknownTree], read before the rest of the head.
     pub fn read(block: &[u8]) -> Result<(Self, &[u8], usize), SummaryError> {
         let short = SummaryError::Invalid("shorter than the head");
-        let header = block.first_chunk::<HEADER_LEN>().ok_or(short)?;
-        if bytes::array::<4>(header, 0) != Some(MAGIC) {
+        let header = Header::of(block).ok_or(short)?;
+        if header.magic != MAGIC {
             return Err(SummaryError::NotSummary(NotSummary::Magic));
         }
-        let version = le_u8(header, 4).ok_or(short)?;
-        if version != VERSION {
-            return Err(SummaryError::NotSummary(NotSummary::Version(version)));
+        if header.version != VERSION {
+            return Err(SummaryError::NotSummary(NotSummary::Version(
+                header.version,
+            )));
         }
-        let kind = BlockKind::from_u8(le_u8(header, 5).ok_or(short)?);
+        let kind = BlockKind::from_u8(header.kind);
         if !kind.is_summary() {
             return Err(SummaryError::NotSummary(NotSummary::Kind(kind)));
         }
-        let stated = le_u32(header, 8).ok_or(short)?;
+        let stated = header.len.get();
         if usize::try_from(stated).ok() != Some(block.len()) {
             return Err(SummaryError::NotSummary(NotSummary::Length {
                 stated,
@@ -413,28 +421,31 @@ impl SummaryHead {
             }));
         }
         // a later tree may lay out its head another way: only the tree byte is read before it is known
-        let tree = le_u8(block, 44)
-            .filter(|_| block.len() >= 44 + 1 + CRC_LEN)
+        let tree = block
+            .get(TREE_AT)
+            .copied()
+            .filter(|_| block.len() >= TREE_AT + 1 + CRC_LEN)
             .ok_or(short)?;
         let tree = Tree::from_u8(tree).ok_or(SummaryError::UnknownTree(tree))?;
         let (head_scale_body, _crc) = block
             .split_last_chunk::<CRC_LEN>()
             .filter(|(b, _)| b.len() >= SCALE_AT)
             .ok_or(short)?;
-        let b = head_scale_body;
-        if le_u16(b, 54).ok_or(short)? != 0 {
+        let (h, after) = HeadLayout::ref_from_prefix(head_scale_body)
+            .ok()
+            .ok_or(short)?;
+        if h.first_channel.get() != 0 {
             return Err(SummaryError::Invalid("reserved bytes not zero"));
         }
-        let element = le_u8(b, 47).ok_or(short)?;
-        let described = bytes::array::<4>(b, 28).ok_or(short)?;
+        let element = h.element;
+        let described = h.described;
         if element != Element::DESCRIBED_CODE && described != [0; 4] {
             return Err(SummaryError::Invalid("reserved bytes not zero"));
         }
-        let fields = le_u16(b, 48).ok_or(short)?;
-        let scale_len = file_u16(b, 52).ok_or(short)?.at_most(SCALE_LEN_MAX)?;
-        let (scale_bytes, rest) = b
-            .get(SCALE_AT..)
-            .and_then(|rest| rest.split_at_checked(scale_len))
+        let fields = h.fields.get();
+        let scale_len = FromFile::new(h.scale_len.get()).at_most(SCALE_LEN_MAX)?;
+        let (scale_bytes, rest) = after
+            .split_at_checked(scale_len)
             .ok_or(SummaryError::Invalid("scale past the end"))?;
         let (tile, body) = if kind == BlockKind::TileSummary {
             read_tile(rest)?
@@ -443,7 +454,7 @@ impl SummaryHead {
         };
         // a channel takes at least 4 bytes of every node
         let channels_max = u16::try_from(body.len()).unwrap_or(u16::MAX);
-        let channels = file_u16(b, 50).ok_or(short)?.bounded(channels_max)?;
+        let channels = FromFile::new(h.channels.get()).bounded(channels_max)?;
         let layout = match tree {
             Tree::Events => {
                 if element != 0 || channels != 0 || scale_len != 0 {
@@ -475,26 +486,26 @@ impl SummaryHead {
                 Layout::Bits { channels }
             }
         };
-        let first_item = le_u64(b, 56).ok_or(short)?;
+        let first_item = h.first_item.get();
         let head = Self {
-            track_id: TrackId::new(le_u64(b, 32).ok_or(short)?),
-            track_number: TrackNum::try_new(le_u32(b, 40).ok_or(short)?)
+            track_id: TrackId::new(h.track_id.get()),
+            track_number: TrackNum::try_new(h.track_number.get())
                 .ok_or(SummaryError::Invalid("track 0"))?,
             tree,
-            level: file_u8(b, 45).ok_or(short)?.bounded(LEVEL_MAX)?,
-            node_shift: file_u8(b, 46).ok_or(short)?.bounded(NODE_SHIFT_MAX)?,
+            level: FromFile::new(h.level).bounded(LEVEL_MAX)?,
+            node_shift: FromFile::new(h.node_shift).bounded(NODE_SHIFT_MAX)?,
             layout,
             first_item: ItemNum::new(first_item),
             // items past u64::MAX - first_item would number past u64
-            items: file_u64(b, 64).ok_or(short)?.bounded(!first_item)?,
-            first_tick: le_i64(b, 72).ok_or(short)?,
-            last_tick: le_i64(b, 80).ok_or(short)?,
-            latest_end: le_i64(b, 88).ok_or(short)?,
+            items: FromFile::new(h.items.get()).bounded(!first_item)?,
+            first_tick: h.first_tick.get(),
+            last_tick: h.last_tick.get(),
+            latest_end: h.latest_end.get(),
             tile,
         };
         head.check()?;
         // a node takes at least 4 bytes of the body
-        let nodes = file_u32(block, 12).ok_or(short)?.within(body.len())?;
+        let nodes = FromFile::new(header.count.get()).within(body.len())?;
         if u64::try_from(nodes).ok() != Some(head.node_count()) {
             return Err(SummaryError::Invalid(
                 "node count differs from the head's items",
@@ -706,9 +717,12 @@ fn tile_len(tile: &TileCoords) -> usize {
 
 /// The tile of a block of kind [BlockKind::TileSummary] at the start of `rest` (the bytes after its scale) and the bytes after it.
 fn read_tile(rest: &[u8]) -> Result<(TileCoords, &[u8]), SummaryError> {
-    let axes = file_u8(rest, 0)
-        .ok_or(SummaryError::Invalid("tile past the end"))?
-        .at_most(GRID_FIXED_AXES_MAX)?;
+    let axes = FromFile::new(
+        *rest
+            .first()
+            .ok_or(SummaryError::Invalid("tile past the end"))?,
+    )
+    .at_most(GRID_FIXED_AXES_MAX)?;
     if axes == 0 {
         return Err(SummaryError::Invalid("a tile of no fixed axes"));
     }
@@ -717,8 +731,11 @@ fn read_tile(rest: &[u8]) -> Result<(TileCoords, &[u8]), SummaryError> {
         .and_then(|r| r.split_at_checked(axes.saturating_mul(4)))
         .ok_or(SummaryError::Invalid("tile past the end"))?;
     let mut out = [0u32; GRID_FIXED_AXES_MAX];
-    for (d, c) in out.iter_mut().zip(coords.as_chunks::<4>().0) {
-        *d = u32::from_le_bytes(*c);
+    for (d, c) in out
+        .iter_mut()
+        .zip(<[U32]>::ref_from_bytes(coords).unwrap_or_default())
+    {
+        *d = c.get();
     }
     let tile = out
         .get(..axes)
@@ -786,24 +803,22 @@ impl<'b> SummaryWriter<'b> {
             reason = "a TryFromIntError says only that the number is out of range, which this error says"
         )]
         let scale_len = u16::try_from(scale.len()).map_err(|_| OWN_LAYOUT)?;
-        let tree = [head.tree.to_u8(), head.level, head.node_shift, element];
-        let written = [
-            bytes::put(buf, 28, described),
-            bytes::put_u64(buf, 32, head.track_id.get()),
-            bytes::put_u32(buf, 40, head.track_number.get()),
-            bytes::put(buf, 44, tree),
-            bytes::put_u16(buf, 48, fields),
-            bytes::put_u16(buf, 50, channels),
-            bytes::put_u16(buf, 52, scale_len),
-            bytes::put_u64(buf, 56, head.first_item.get()),
-            bytes::put_u64(buf, 64, head.items),
-            bytes::put_i64(buf, 72, head.first_tick),
-            bytes::put_i64(buf, 80, head.last_tick),
-            bytes::put_i64(buf, 88, head.latest_end),
-        ];
-        if written.contains(&None) {
-            return Err(OWN_LAYOUT);
-        }
+        let (h, _) = HeadLayout::mut_from_prefix(buf).ok().ok_or(OWN_LAYOUT)?;
+        h.described = described;
+        h.track_id = U64::new(head.track_id.get());
+        h.track_number = U32::new(head.track_number.get());
+        h.tree = head.tree.to_u8();
+        h.level = head.level;
+        h.node_shift = head.node_shift;
+        h.element = element;
+        h.fields = U16::new(fields);
+        h.channels = U16::new(channels);
+        h.scale_len = U16::new(scale_len);
+        h.first_item = U64::new(head.first_item.get());
+        h.items = U64::new(head.items);
+        h.first_tick = I64::new(head.first_tick);
+        h.last_tick = I64::new(head.last_tick);
+        h.latest_end = I64::new(head.latest_end);
         let tile_at = SCALE_AT.checked_add(scale.len()).ok_or(OWN_LAYOUT)?;
         let body_at = tile_at
             .checked_add(tile_len(&head.tile))
@@ -818,13 +833,9 @@ impl<'b> SummaryWriter<'b> {
             .and_then(|t| t.split_first_mut())
         {
             *axes = u8::try_from(head.tile.len()).map_err(|_e| OWN_LAYOUT)?;
-            for (d, c) in coords
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(head.tile.as_slice())
-            {
-                d.copy_from_slice(&c.to_le_bytes());
+            let coords = <[U32]>::mut_from_bytes(coords).map_err(|_e| OWN_LAYOUT)?;
+            for (d, c) in coords.iter_mut().zip(head.tile.as_slice()) {
+                *d = U32::new(*c);
             }
         }
         let (body, crc) = rest.split_last_chunk_mut::<CRC_LEN>().ok_or(OWN_LAYOUT)?;
