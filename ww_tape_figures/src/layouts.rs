@@ -21,9 +21,9 @@ const PAYLOAD_SHOWN: usize = 16;
 /// The numbers the captions in `docs/format.md` state: a changed recording fails here until they follow.
 const CAPTION_SAMPLES: u32 = 1500;
 const CAPTION_PAYLOAD_AT: usize = 115;
-const CAPTION_ENTRY_AT: usize = 808;
+const CAPTION_ENTRY_AT: usize = 1048;
 const CAPTION_PIECE_LEN: u64 = 8192;
-const CAPTION_CLOSE_AT: u64 = 5714;
+const CAPTION_CLOSE_AT: u64 = 5954;
 
 /// The bytes of the drive's first piece.
 fn first_piece() -> anyhow::Result<Vec<u8>> {

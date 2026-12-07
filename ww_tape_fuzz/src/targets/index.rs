@@ -68,10 +68,10 @@ fn head_lists(data: &[u8]) {
     if let Ok(len) = IndexBlock::head_len(data)
         && let Ok(head) = IndexBlock::read_head(&data[..len.min(data.len())])
     {
-        for t in head.tracks() {
-            let (from, n) = head.track_range(&t);
+        for t in head.lists() {
+            let (from, n) = head.list_range(&t);
             if let Some(bytes) = data.get(from..from.saturating_add(n))
-                && let Ok(it) = head.track_entries(&t, bytes)
+                && let Ok(it) = head.list_entries(&t, bytes)
             {
                 it.for_each(drop);
             }
@@ -112,7 +112,7 @@ fn stretch_row(data: &[u8]) {
 /// The head of `data` with its rows: every page of every list, read alone, holds what its row says.
 fn head_pages(data: &[u8]) {
     if let Ok(ix) = IndexBlock::read_head(data) {
-        for t in ix.tracks() {
+        for t in ix.lists() {
             for (k, row) in ix.pages(&t).enumerate() {
                 if let Some((at, n, count)) = ix.page_range(&t, k)
                     && let Some(bytes) = data.get(at..at.saturating_add(n))
@@ -136,14 +136,15 @@ pub(crate) fn decode(data: &[u8]) {
         if let Ok(ix) = IndexBlock::read(&b) {
             assert_eq!(ix.entries().count(), ix.entry_count());
             // a block that reads holds its stretches: each list's read
-            for t in ix.tracks() {
+            for t in ix.lists() {
                 ix.stretches(&t)
                     .expect("the block's rows read")
                     .into_iter()
                     .flatten()
                     .for_each(drop);
             }
-            let _ = ix.track(TrackId::new(0));
+            let _ = ix.list(TrackId::new(0), ww_tape::index::ListKey::SERIES);
+            ix.track_lists(TrackId::new(0)).for_each(drop);
         }
         if let Ok(f) = CloseBlock::read(&b) {
             let _ = f.close();
@@ -454,14 +455,21 @@ fn entries_valid(entries: &[IndexEntry], kind: IndexKind) -> bool {
                 _ => true,
             }
     }) && entries.iter().all(keyed_valid)
-        && (kind == IndexKind::Checkpoint
-            || entries.windows(2).all(|w| {
-                w[0].track_id != w[1].track_id
-                    || w[0].offset.saturating_add(u64::from(w[0].len)) <= w[1].offset
-                    || (w[0].offset == w[1].offset
-                        && w[0].len == w[1].len
-                        && w[0].track_id == ww_tape::index::STATE_TRACK_ID)
-            }))
+        && (kind == IndexKind::Checkpoint || track_blocks_apart(entries))
+}
+
+/// Whether the blocks of each track of `entries` don't overlap, whatever list each is in; but a state record's
+/// entry given again.
+fn track_blocks_apart(entries: &[IndexEntry]) -> bool {
+    let mut by_offset = entries.to_vec();
+    by_offset.sort_by_key(|e| (e.track_id, e.offset));
+    by_offset.windows(2).all(|w| {
+        w[0].track_id != w[1].track_id
+            || w[0].offset.saturating_add(u64::from(w[0].len)) <= w[1].offset
+            || (w[0].offset == w[1].offset
+                && w[0].len == w[1].len
+                && w[0].track_id == ww_tape::index::STATE_TRACK_ID)
+    })
 }
 
 /// Index entries made from `rest`, 9 bytes each: track u8, offset u64.
@@ -534,6 +542,8 @@ pub fn index(data: &[u8]) {
     let kind = if flag & 1 == 1 {
         entries.sort_by_key(|e| (e.track_id, e.offset));
         entries.dedup_by_key(|e| (e.track_id, e.offset));
+        // each track's lists, by kind, tree and level, each in file order
+        entries.sort_by_key(IndexEntry::list);
         IndexKind::Final
     } else {
         IndexKind::Checkpoint
@@ -569,7 +579,7 @@ pub fn index(data: &[u8]) {
         RowLens {
             dir_at: w.dir_at + 4,
             entry: w.entry + 3,
-            track: w.track + 5,
+            list: w.list + 5,
             page: w.page + 1,
             stretch: w.stretch + 7,
             fill: flag,
@@ -601,10 +611,10 @@ pub fn index(data: &[u8]) {
     let len = IndexBlock::head_len(&buf[..ww_tape::index::HEAD_LEN_PREFIX]).expect("a head");
     let only = IndexBlock::read_head(&buf[..len]).expect("a head");
     let mut again = vec![];
-    for t in only.tracks() {
-        let (from, n) = only.track_range(&t);
+    for t in only.lists() {
+        let (from, n) = only.list_range(&t);
         again.extend(
-            only.track_entries(&t, &buf[from..from + n])
+            only.list_entries(&t, &buf[from..from + n])
                 .expect("good entries"),
         );
     }
@@ -612,7 +622,7 @@ pub fn index(data: &[u8]) {
         assert_eq!(again, entries);
         // and page by page, each row holding its entries
         let mut paged = vec![];
-        for t in only.tracks() {
+        for t in only.lists() {
             let (from, n) = only.rows_range(&t);
             let rows: Vec<_> = only
                 .page_rows(&t, &buf[from..from + n])
@@ -643,7 +653,7 @@ fn stretches_read_back(
     entries: &[IndexEntry],
     stretched: &[(TrackId, Vec<StretchRow>)],
 ) {
-    for t in ix.tracks() {
+    for t in ix.lists() {
         let given = stretched.iter().find(|(id, _)| *id == t.track_id);
         let stated = ix
             .stretches(&t)
@@ -655,6 +665,11 @@ fn stretches_read_back(
             .expect("good rows")
             .map(Iterator::collect::<Vec<_>>);
         assert_eq!(stated, read);
+        // only the list of series chunks of level 0 states stretches; every other states none
+        if !t.key.is_stretched() {
+            assert_eq!(stated, Some(vec![]), "{t:?}");
+            continue;
+        }
         match given {
             Some((_, rows)) => assert_eq!(stated.as_ref(), Some(rows)),
             None => assert_eq!(

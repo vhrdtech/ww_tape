@@ -467,7 +467,8 @@ fn without_stretches(bytes: &[u8], track_id: ww_tape::TrackId) -> Vec<u8> {
     let at = (r.pieces()[0].start + r.pieces()[0].close.as_ref().unwrap().0.final_index.unwrap())
         as usize;
     let ix = ww_tape::IndexBlock::read_head(&bytes[at..]).unwrap();
-    let (from, n) = ix.stretches_range(&ix.track(track_id).unwrap());
+    let (from, n) =
+        ix.stretches_range(&ix.list(track_id, ww_tape::index::ListKey::SERIES).unwrap());
     assert!(n > 0, "the track states its stretches");
     let mut out = bytes.to_vec();
     out[at + from] ^= 1;
@@ -1086,5 +1087,95 @@ fn series_and_summaries_across_an_append_read_as_one_writer_wrote_them() {
         listed.iter().any(|(first, _)| *first >= 320),
         "summaries of the append"
     );
+    _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Listing one level of a series track's summary blocks reads the final index's head, that level's page rows and its
+/// pages, and none of the track's chunks' or other levels' rows or entries: each list has its own rows (FMT-22). Every
+/// list of the track read page by page gives the track's entries.
+#[test]
+fn one_summary_level_reads_only_its_own_pages() {
+    use ww_tape::index::{ENTRY_LEN, IndexPolicy, ListKey};
+    let dir = scratch("level-pages");
+    let path = dir.join("levels.wwt");
+    let mut w = created(&path);
+    w.set_index_policy(IndexPolicy {
+        page_entries: exact_units::Count::new(2),
+        ..IndexPolicy::default()
+    })
+    .unwrap();
+    summarized(&mut w, 0, 640);
+    w.close().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let src = Counted {
+        bytes: &bytes,
+        read: 0.into(),
+        reads: 0.into(),
+    };
+    let r = TapeReader::open(&src).unwrap();
+    let id = series_id();
+    let entries = r.track_entries(0, id).unwrap();
+    // the level of a summary tree with the most blocks
+    let count = |k: ListKey| entries.iter().filter(|e| ListKey::of(e) == k).count();
+    let key = entries
+        .iter()
+        .filter(|e| e.kind == BlockKind::Summary)
+        .map(ListKey::of)
+        .max_by_key(|k| count(*k))
+        .expect("summary blocks");
+    let level: Vec<_> = entries
+        .iter()
+        .filter(|e| ListKey::of(e) == key)
+        .copied()
+        .collect();
+    assert!(level.len() > 2, "{} blocks of {key:?}", level.len());
+    // what one call gives and the bytes it reads
+    fn cost<T>(src: &Counted<'_>, f: impl FnOnce() -> T) -> (T, u64) {
+        let before = src.read.get();
+        let out = f();
+        (out, src.read.get() - before)
+    }
+    let none = ListKey { level: 60, ..key };
+    let (empty, head) = cost(&src, || r.list_pages(0, id, none).unwrap());
+    assert_eq!(empty, vec![]);
+    let at = (r.pieces()[0].start + r.pieces()[0].close.as_ref().unwrap().0.final_index.unwrap())
+        as usize;
+    let ix = ww_tape::IndexBlock::read_head(&bytes[at..]).unwrap();
+    let rows = |k: ListKey| ix.rows_range(&ix.list(id, k).unwrap()).1 as u64;
+    let lists: Vec<_> = ix.track_lists(id).collect();
+    assert!(lists.len() > 2, "chunks and summary levels: {lists:?}");
+    let (pages, listed) = cost(&src, || r.list_pages(0, id, key).unwrap());
+    assert_eq!(listed - head, rows(key), "the head and that level's rows");
+    let all_rows: u64 = lists.iter().map(|l| rows(l.key)).sum();
+    assert!(
+        all_rows > 2 * rows(key),
+        "{all_rows} bytes of rows, {} of the level",
+        rows(key)
+    );
+    let mut got = vec![];
+    for page in &pages {
+        assert_eq!(page.key, key);
+        let (page_entries, read) = cost(&src, || r.page_entries(0, page).unwrap());
+        got.extend(page_entries);
+        assert_eq!(
+            read,
+            (page.count * ENTRY_LEN) as u64,
+            "a page reads its entries alone"
+        );
+    }
+    assert_eq!(got, level);
+    // the list read whole: the head and its entries
+    let (whole_list, whole) = cost(&src, || r.list_entries(0, id, key).unwrap());
+    assert_eq!(whole_list, level);
+    assert_eq!(whole - head, (level.len() * ENTRY_LEN) as u64);
+    // every list of the track, page by page, merged by offset: the track's entries
+    let mut merged: Vec<_> = r
+        .track_pages(0, id)
+        .unwrap()
+        .iter()
+        .flat_map(|p| r.page_entries(0, p).unwrap())
+        .collect();
+    merged.sort_by_key(|e| e.offset);
+    assert_eq!(merged, entries);
     _ = std::fs::remove_dir_all(&dir);
 }

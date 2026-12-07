@@ -1,20 +1,23 @@
-//! Pages of a track's index entries: the rows of a piece's final index, read without an entry, and a page's entries
-//! read alone; see [PageRow].
+//! Pages of a track's index entries, list by list: the rows of a piece's final index, read without an entry, and a
+//! page's entries read alone; see [PageRow] and [ListKey].
 
 use alloc::vec::Vec;
 
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
 use crate::index::{
-    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, PageRow, TrackList,
+    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey, PageRow,
+    TrackList,
 };
 use crate::{BlockError, MAX_BLOCK_LEN, TrackId};
 
-/// A page of one track's index entries in a piece: what its row says of them, and where they are.
+/// A page of one list of a track's index entries in a piece: what its row says of them, and where they are.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct IndexPage {
     /// The track whose entries the page holds.
     pub track_id: TrackId,
+    /// The list of the track the page is of: the block kind, summary tree and level of its entries.
+    pub key: ListKey,
     /// The page's CRC and the bounds of its entries' items, ticks and range.
     pub row: PageRow,
     /// Entries in the page.
@@ -27,7 +30,7 @@ pub struct IndexPage {
 enum Place {
     /// In a final index block: the offset in the piece of its first entry, and the bytes of each entry.
     Final { at: u64, entry_len: usize },
-    /// Among the entries the reader holds for the piece: the track's entry the page starts at.
+    /// Among the entries the reader holds for the piece: the list's entry the page starts at.
     Held { first: usize },
 }
 
@@ -50,7 +53,7 @@ impl IndexPage {
     ///
     /// A page of a final index is read alone and checked against its row: its CRC and every bound it states
     /// ([IndexError::BadEntries] else). Each entry is checked as [TapeReader::entries] checks it, and lies within the
-    /// piece. A page of another piece or track is refused. The range relation is checked over a whole track by
+    /// piece. A page of another piece, track or list is refused. The range relation is checked over a whole track by
     /// [TapeReader::track_entries], not within a page; [in_file_order](crate::index::in_file_order) checks the
     /// entries of several pages merged.
     pub fn read_entries<S: ByteSource + ?Sized>(
@@ -68,13 +71,13 @@ impl IndexPage {
                     return Err(ReadError::Index(IndexError::BadEntries));
                 }
                 let bytes = read_at(src, in_piece(piece, at, n)?, n)?;
-                crate::index::page_entries(self.row, entry_len, &bytes)
+                crate::index::page_entries(self.row, entry_len, &bytes, self.list())
                     .map_err(ReadError::Index)?
                     .collect()
             }
             (Place::Held { first }, Some(e)) => {
-                let track = e.iter().filter(|e| e.track_id == self.track_id);
-                let held: Vec<_> = track.skip(first).take(self.count).copied().collect();
+                let list = e.iter().filter(|e| e.list() == self.list());
+                let held: Vec<_> = list.skip(first).take(self.count).copied().collect();
                 if held.len() != self.count || PageRow::of_held(&held) != self.row {
                     return Err(bad);
                 }
@@ -82,10 +85,37 @@ impl IndexPage {
             }
             _ => return Err(bad),
         };
-        if entries.iter().any(|e| e.track_id != self.track_id) {
+        if entries.iter().any(|e| e.list() != self.list()) {
             return Err(ReadError::Index(IndexError::BadEntries));
         }
         in_order(piece, entries)
+    }
+
+    /// The page's list: its track and key.
+    pub fn list(&self) -> (TrackId, ListKey) {
+        (self.track_id, self.key)
+    }
+}
+
+/// Which lists' pages a reader lists.
+#[derive(Copy, Clone, Debug)]
+enum Lists {
+    /// Every list of the piece.
+    All,
+    /// Every list of one track.
+    Track(TrackId),
+    /// One list of one track.
+    One(TrackId, ListKey),
+}
+
+impl Lists {
+    /// Whether the lists hold entry `e`.
+    fn hold(self, e: &IndexEntry) -> bool {
+        match self {
+            Self::All => true,
+            Self::Track(id) => e.track_id == id,
+            Self::One(id, key) => e.list() == (id, key),
+        }
     }
 }
 
@@ -110,35 +140,43 @@ fn read_at<S: ByteSource + ?Sized>(
 }
 
 impl<S: ByteSource> TapeReader<S> {
-    /// The pages of track `track_id` in piece `i`: those of each final index block, its oldest block first, or of
-    /// [DEFAULT_PAGE_ENTRIES] entries each for a piece whose entries a scan or its checkpoints gave.
+    /// The pages of every list of track `track_id` in piece `i` ([ListKey]): those of each final index block, its
+    /// oldest block first and each block's lists by ascending key, or of [DEFAULT_PAGE_ENTRIES] entries each for a
+    /// piece whose entries a scan or its checkpoints gave.
     ///
     /// A closed piece reads only the heads of its final index blocks and the track's page rows in each. A range
     /// lookup keeps the pages whose rows hold it ([PageRow::holds_items], [PageRow::reaches_ticks]) and reads them
     /// with [Self::page_entries]: entries keep file order, so the rows, not the order, say where an item is.
     pub fn track_pages(&self, i: usize, track_id: TrackId) -> R<Vec<IndexPage>, S> {
-        self.pages_of(i, Some(track_id))
+        self.pages_of(i, Lists::Track(track_id))
     }
 
-    /// The pages of every track in piece `i`, as [Self::track_pages] gives each: of a final index, its oldest block
-    /// first and each block's tracks by ascending id; else by ascending track id.
+    /// The pages of one list of track `track_id` in piece `i`, the entries of one block kind, summary tree and level
+    /// (`key`), as [Self::track_pages] gives them: one level of a summary tree reads its own page rows and no other.
+    pub fn list_pages(&self, i: usize, track_id: TrackId, key: ListKey) -> R<Vec<IndexPage>, S> {
+        self.pages_of(i, Lists::One(track_id, key))
+    }
+
+    /// The pages of every list in piece `i`, as [Self::track_pages] gives each track's: of a final index, its oldest
+    /// block first and each block's lists by ascending track id, then key; else by ascending track id, then key.
     ///
     /// A closed piece reads each final index block's head and its page rows, once each, and no entry: a page row
     /// that fails its list's CRC fails the call.
     pub fn piece_pages(&self, i: usize) -> R<Vec<IndexPage>, S> {
-        self.pages_of(i, None)
+        self.pages_of(i, Lists::All)
     }
 
-    /// The pages of track `track_id` in piece `i`, or of every track for None.
-    fn pages_of(&self, i: usize, track_id: Option<TrackId>) -> R<Vec<IndexPage>, S> {
+    /// The pages of `lists` in piece `i`.
+    fn pages_of(&self, i: usize, which: Lists) -> R<Vec<IndexPage>, S> {
         let p = self.piece(i)?;
         if let Some(e) = &p.entries {
-            return Ok(held_pages(e, track_id));
+            return Ok(held_pages(e, which));
         }
         let blocks = self.final_heads(p, |off, ix| {
-            let lists: Vec<TrackList> = match track_id {
-                Some(id) => ix.track(id).into_iter().collect(),
-                None => ix.tracks().collect(),
+            let lists: Vec<TrackList> = match which {
+                Lists::All => ix.lists().collect(),
+                Lists::Track(id) => ix.track_lists(id).collect(),
+                Lists::One(id, key) => ix.list(id, key).into_iter().collect(),
             };
             self.final_pages(p, off, ix, &lists)
         })?;
@@ -184,6 +222,7 @@ impl<S: ByteSource> TapeReader<S> {
                 let entry_len = ix.entry_len();
                 pages.push(IndexPage {
                     track_id: list.track_id,
+                    key: list.key,
                     row,
                     count,
                     place: Place::Final { at, entry_len },
@@ -223,26 +262,23 @@ impl<S: ByteSource> TapeReader<S> {
     }
 }
 
-/// The pages of `entries` a piece holds, [DEFAULT_PAGE_ENTRIES] each: of track `track_id`, or of every track by
-/// ascending id for None.
-fn held_pages(entries: &[IndexEntry], track_id: Option<TrackId>) -> Vec<IndexPage> {
-    let mut held: Vec<IndexEntry> = entries
-        .iter()
-        .filter(|e| track_id.is_none_or(|id| e.track_id == id))
-        .copied()
-        .collect();
-    // a stable sort: each track's entries keep file order
-    held.sort_by_key(|e| e.track_id);
+/// The pages of `entries` a piece holds, [DEFAULT_PAGE_ENTRIES] each, of the lists `which` names, by ascending
+/// track id, then key.
+fn held_pages(entries: &[IndexEntry], which: Lists) -> Vec<IndexPage> {
+    let mut held: Vec<IndexEntry> = entries.iter().filter(|e| which.hold(e)).copied().collect();
+    // a stable sort: each list's entries keep file order
+    held.sort_by_key(IndexEntry::list);
     let per = u32_len(DEFAULT_PAGE_ENTRIES.get()).max(1);
     let mut out = Vec::new();
-    for track in held.chunk_by(|a, b| a.track_id == b.track_id) {
+    for list in held.chunk_by(|a, b| a.list() == b.list()) {
         // chunk_by gives no empty run
-        let Some(track_id) = track.first().map(|e| e.track_id) else {
+        let Some((track_id, key)) = list.first().map(IndexEntry::list) else {
             continue;
         };
-        let pages = track.chunks(per).zip((0..).step_by(per));
+        let pages = list.chunks(per).zip((0..).step_by(per));
         out.extend(pages.map(|(page, first)| IndexPage {
             track_id,
+            key,
             row: PageRow::of_held(page),
             count: page.len(),
             place: Place::Held { first },

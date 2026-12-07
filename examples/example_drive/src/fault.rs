@@ -644,8 +644,8 @@ pub struct Checked {
 pub struct VerifyCost {
     /// Blocks read, before the close records: the walk's and the final indexes'.
     pub blocks: u64,
-    /// Bytes of the final indexes, and of their entries as verify reads them again (the first `ENTRY_LEN`
-    /// bytes of each).
+    /// Bytes of the final indexes, and of their entries as verify reads them again: the first `ENTRY_LEN`
+    /// bytes of each, and its offset once more, the first 8, to place it in file order.
     pub index: u64,
     pub entries: u64,
     /// Bytes of the close records and tails, which the walk stops before.
@@ -692,7 +692,7 @@ pub fn verify_cost<S: ByteSource>(
             }
             at += b.len() as u64;
         }
-        cost.entries += reader.closed_entries(i)?.len() as u64 * ENTRY_LEN as u64;
+        cost.entries += reader.closed_entries(i)?.len() as u64 * (ENTRY_LEN as u64 + 8);
         cost.unread += bytes.len() as u64 - close;
     }
     Ok(cost)

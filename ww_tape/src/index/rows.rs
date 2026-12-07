@@ -1,10 +1,10 @@
-//! Rows of an index block whose length its head states: the directory's tracks, the page rows, the stretch rows.
+//! Rows of an index block whose length its head states: the directory's lists, the page rows, the stretch rows.
 //!
 //! A row is at least as long as this build's row of its kind, `N` bytes; a later writer's longer row holds new
 //! fields after them, and a reader reads its first `N` bytes. A head stating a shorter row is refused before any
 //! row is read ([IndexBlock::read_head](super::IndexBlock::read_head)).
 
-use super::{DIR_AT, ENTRY_LEN, PAGE_LEN, STRETCH_LEN, TRACK_LEN};
+use super::{DIR_AT, ENTRY_LEN, LIST_LEN, PAGE_LEN, STRETCH_LEN};
 use crate::CRC_LEN;
 
 /// How long an index block's fixed part and rows are, as its head states them.
@@ -17,8 +17,8 @@ pub struct RowLens {
     pub dir_at: usize,
     /// Bytes of an entry, at least [ENTRY_LEN].
     pub entry: usize,
-    /// Bytes of a directory track, at least [TRACK_LEN].
-    pub track: usize,
+    /// Bytes of a directory list, at least [LIST_LEN].
+    pub list: usize,
     /// Bytes of a page row, at least [PAGE_LEN].
     pub page: usize,
     /// Bytes of a stretch row, at least [STRETCH_LEN].
@@ -32,7 +32,7 @@ impl RowLens {
     pub const WRITTEN: Self = Self {
         dir_at: DIR_AT,
         entry: ENTRY_LEN,
-        track: TRACK_LEN,
+        list: LIST_LEN,
         page: PAGE_LEN,
         stretch: STRETCH_LEN,
         fill: 0,
@@ -45,18 +45,18 @@ impl RowLens {
             .saturating_add(entries.saturating_mul(self.entry))
     }
 
-    /// Bytes of a final index with `entries`, `tracks` directory tracks, `pages` page rows and `stretches` stretch
+    /// Bytes of a final index with `entries`, `lists` directory lists, `pages` page rows and `stretches` stretch
     /// rows; saturating.
     pub(super) const fn final_len(
         &self,
         entries: usize,
-        tracks: usize,
+        lists: usize,
         pages: usize,
         stretches: usize,
     ) -> usize {
         self.dir_at
             .saturating_add(CRC_LEN)
-            .saturating_add(tracks.saturating_mul(self.track))
+            .saturating_add(lists.saturating_mul(self.list))
             .saturating_add(pages.saturating_mul(self.page))
             .saturating_add(stretches.saturating_mul(self.stretch))
             .saturating_add(entries.saturating_mul(self.entry))

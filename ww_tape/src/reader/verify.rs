@@ -10,8 +10,8 @@
 //! its entry states, else its track's hash is incomplete.
 //!
 //! Each block walked and each entry costs a bounded number of steps; the entries of one block are compared as sorted
-//! lists. The final index is read as it is walked: its track lists, each in file order, merged into one stream in
-//! file order ([Lists]), so verify holds one entry per track list and the entries of one block, whatever the piece's
+//! lists. The final index is read as it is walked: its lists, each in file order, merged into one stream in
+//! file order ([Lists]), so verify holds a place per list and the entries of one block, whatever the piece's
 //! size. The stretches the final index states are held whole and checked against the series chunks walked
 //! ([StretchCheck](super::stretches::StretchCheck)), at most
 //! [VERIFY_STRETCHES_MAX](super::stretches::VERIFY_STRETCHES_MAX) of them.
@@ -35,11 +35,18 @@ use super::wide;
 /// A track by its id and owner.
 type Key = (TrackId, OwnerId);
 
-/// Most track lists of a final index [TapeReader::verify](super::TapeReader::verify) takes: one per track a piece takes
-/// data of ([TRACKS_PER_PIECE_MAX](crate::piece::TRACKS_PER_PIECE_MAX)), the state records' and the records of data's.
+/// Most lists of a final index [TapeReader::verify](super::TapeReader::verify) takes.
 ///
-/// Verify holds one entry per list, so this bounds what it holds whatever the piece's size.
-pub const VERIFY_LISTS_MAX: usize = crate::piece::TRACKS_PER_PIECE_MAX.saturating_add(2);
+/// That is 8 per track a piece takes data of ([TRACKS_PER_PIECE_MAX](crate::piece::TRACKS_PER_PIECE_MAX)), the state
+/// records' and the records of data's. A track's lists are one per block kind, summary tree and level
+/// ([ListKey](crate::index::ListKey)): its chunks and seven levels of overviews or summaries on average.
+///
+/// Verify holds a place and an offset per list, so this bounds what it holds whatever the piece's size.
+pub const VERIFY_LISTS_MAX: usize = crate::piece::TRACKS_PER_PIECE_MAX
+    .saturating_add(2)
+    .saturating_mul(LISTS_PER_TRACK);
+/// The lists of a track [VERIFY_LISTS_MAX] takes on average.
+const LISTS_PER_TRACK: usize = 8;
 
 /// What [TapeReader::verify](super::TapeReader::verify) found and what it cost.
 #[derive(Copy, Clone, Debug, Default)]
@@ -52,7 +59,7 @@ pub(crate) struct Verified {
     pub(crate) holds: bool,
     /// Steps the replay took: blocks walked, entries met and compared
     pub(crate) steps: u64,
-    /// Most entries held at once: one per track list, and the entries of one block; and the stretch rows and runs of
+    /// Most entries held at once: a place per list, and the entries of one block; and the stretch rows and runs of
     /// samples held
     pub(crate) held: usize,
 }
@@ -67,26 +74,31 @@ pub(super) trait Listed {
     fn good(&self) -> bool;
 }
 
-/// A track list of a final index: where its next entry is and how many are left.
+/// Bytes of an entry's offset, its first field.
+const OFFSET_LEN: usize = 8;
+
+/// A list of a final index: where its next entry is and how many are left. Its next entry's offset files it; the
+/// entry is read whole when taken, together with the offset of the one after it, so a list holds no entry.
 struct Cursor {
     /// Where its next entry starts in the source
     at: u64,
-    /// Its entries not yet read
+    /// Its entries not yet taken, the next one among them
     left: u32,
     /// Bytes from one entry to the next
     step: u64,
-    /// Its next entry, read
-    next: Option<IndexEntry>,
 }
 
-/// The entries of a final index's track lists merged into file order, read one at a time by `read` (the first
-/// [ENTRY_LEN] bytes at a place in the source): it holds one entry per list. Each entry is checked as every read of
-/// an index checks it, the merged stream must be in file order ([in_file_order]), and `fits` must take each entry
-/// (within the piece); else the stream ends and isn't [good](Listed::good).
+/// The entries of a final index's lists merged into file order, read by `read` (the bytes at a place in the source):
+/// it holds a place and an offset per list, and one entry. Taking an entry reads it and the offset of the next of its
+/// list in one read. Each entry is checked as every read of an index checks it, the merged stream must be in file
+/// order ([in_file_order]), and `fits` must take each entry (within the piece); else the stream ends and isn't
+/// [good](Listed::good).
 pub(super) struct Lists<F, G, E> {
     cursors: Vec<Cursor>,
     /// The next offset of each list, by list
     heap: BinaryHeap<Reverse<(u64, usize)>>,
+    /// An entry taken and the offset of the next, read at once
+    buf: Vec<u8>,
     read: F,
     fits: G,
     prev: Option<IndexEntry>,
@@ -96,7 +108,7 @@ pub(super) struct Lists<F, G, E> {
 
 impl<F, G, E> Lists<F, G, E>
 where
-    F: FnMut(u64, &mut [u8; ENTRY_LEN]) -> Result<(), E>,
+    F: FnMut(u64, &mut [u8]) -> Result<(), E>,
     G: Fn(&IndexEntry) -> bool,
 {
     /// A merge of no lists yet.
@@ -104,6 +116,7 @@ where
         Self {
             cursors: Vec::new(),
             heap: BinaryHeap::new(),
+            buf: Vec::new(),
             read,
             fits,
             prev: None,
@@ -112,57 +125,73 @@ where
         }
     }
 
-    /// Add the list of `count` entries from `at` in the source, `step` bytes apart.
+    /// Add the list of `count` entries from `at` in the source, `step` bytes apart, its first entry filed by its
+    /// offset.
     pub(super) fn add(&mut self, at: u64, count: u32, step: u64) {
         let i = self.cursors.len();
         self.cursors.push(Cursor {
             at,
             left: count,
             step,
-            next: None,
         });
-        self.advance(i, None);
+        if count == 0 || self.bad {
+            return;
+        }
+        match self.fill(at, OFFSET_LEN).and_then(|()| self.offset_at(0)) {
+            Some(offset) => self.heap.push(Reverse((offset, i))),
+            None => self.bad = true,
+        }
     }
 
-    /// The lists held: one entry each.
+    /// The lists held.
     pub(super) fn held(&self) -> usize {
         self.cursors.len()
+    }
+
+    /// `len` bytes at `at` in the source into the buffer; None once the read failed.
+    fn fill(&mut self, at: u64, len: usize) -> Option<()> {
+        self.buf.resize(len, 0);
+        if let Err(e) = (self.read)(at, &mut self.buf) {
+            self.error = Some(e);
+            self.bad = true;
+            return None;
+        }
+        Some(())
+    }
+
+    /// The offset field of the entry the buffer holds from `from`.
+    fn offset_at(&self, from: usize) -> Option<u64> {
+        let to = from.checked_add(OFFSET_LEN)?;
+        Some(u64::from_le_bytes(self.buf.get(from..to)?.try_into().ok()?))
+    }
+
+    /// The entry at `at` in the source, read and checked, and with `next` its distance the offset of the next one,
+    /// read at once; None once the merge is bad.
+    fn read_entry(&mut self, at: u64, next: Option<usize>) -> Option<(IndexEntry, Option<u64>)> {
+        let len = match next {
+            None => Some(ENTRY_LEN),
+            Some(step) => step.checked_add(OFFSET_LEN).map(|n| n.max(ENTRY_LEN)),
+        };
+        let got = len.and_then(|len| self.fill(at, len)).and_then(|()| {
+            let e = IndexEntry::read(self.buf.get(..ENTRY_LEN)?.try_into().ok()?).ok()?;
+            match next {
+                None => Some((e, None)),
+                Some(step) => Some((e, Some(self.offset_at(step)?))),
+            }
+        });
+        self.bad |= got.is_none();
+        got
     }
 
     /// The error of the source, if a read failed.
     pub(super) fn take_error(&mut self) -> Option<E> {
         self.error.take()
     }
-
-    /// Read list `i`'s next entry, after `prev`, and file it by its offset; an entry before `prev` is out of order.
-    fn advance(&mut self, i: usize, prev: Option<IndexEntry>) {
-        let Some(c) = self.cursors.get_mut(i) else {
-            return;
-        };
-        if c.left == 0 || self.bad {
-            return;
-        }
-        let mut b = [0u8; ENTRY_LEN];
-        if let Err(e) = (self.read)(c.at, &mut b) {
-            self.error = Some(e);
-            self.bad = true;
-            return;
-        }
-        c.left = c.left.saturating_sub(1);
-        c.at = c.at.saturating_add(c.step);
-        match IndexEntry::read(&b) {
-            Ok(e) if prev.is_none_or(|p| p.offset <= e.offset) => {
-                self.heap.push(Reverse((e.offset, i)));
-                c.next = Some(e);
-            }
-            _ => self.bad = true,
-        }
-    }
 }
 
 impl<F, G, E> Listed for Lists<F, G, E>
 where
-    F: FnMut(u64, &mut [u8; ENTRY_LEN]) -> Result<(), E>,
+    F: FnMut(u64, &mut [u8]) -> Result<(), E>,
     G: Fn(&IndexEntry) -> bool,
 {
     fn peek(&self) -> Option<u64> {
@@ -177,9 +206,36 @@ where
         if self.bad {
             return None;
         }
-        let Reverse((_, i)) = self.heap.pop()?;
-        let e = self.cursors.get_mut(i).and_then(|c| c.next.take())?;
-        self.advance(i, Some(e));
+        let Reverse((offset, i)) = self.heap.pop()?;
+        let c = self.cursors.get_mut(i)?;
+        let at = c.at;
+        c.left = c.left.saturating_sub(1);
+        c.at = c.at.saturating_add(c.step);
+        // the next entry of the list, if it has one, at `step` from this one
+        let next = match (c.left, usize::try_from(c.step)) {
+            (0, _) => None,
+            (_, Ok(step)) => Some(step),
+            (_, Err(_)) => {
+                self.bad = true;
+                return None;
+            }
+        };
+        // the entry filed by its offset, read again: bytes that changed under the read are no entry
+        let got = self
+            .read_entry(at, next)
+            .filter(|(e, _)| e.offset == offset);
+        let Some((e, after)) = got else {
+            self.bad = true;
+            return None;
+        };
+        match after {
+            Some(n) if n < e.offset => {
+                self.bad = true;
+                return None;
+            }
+            Some(n) => self.heap.push(Reverse((n, i))),
+            None => {}
+        }
         if !(self.fits)(&e) || !in_file_order(self.prev.iter().chain([&e])) {
             self.bad = true;
             return None;

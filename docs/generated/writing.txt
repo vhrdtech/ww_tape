@@ -17,8 +17,8 @@ Writing the drive's hour:
 | series chunks | the recorder | 3600 | 99617283 |
 | summary blocks | the mux | 2948 | 2176076 |
 | checkpoints | the writer | 24 | 1504944 |
-| final index | the writer | 4 | 1682176 |
-| close | the writer | 4 | 9403 |
+| final index | the writer | 4 | 1684336 |
+| close | the writer | 4 | 7243 |
 | tail | the writer | 4 | 656 |
 
 The writer's own blocks: 3207510 of 114212864 bytes, 2.81 %.
@@ -45,18 +45,18 @@ The crash at minute 37, by sync policy:
 | EveryBlocks(256) | 36 | 681959 | 78 | 21.000 s |
 | None | 4 | 13284544 | 1614 | 420.999 s |
 
-The cut after piece 0: final index 420484 bytes, close 1837 bytes (961 of them padding), tail 164 bytes.
+The cut after piece 0: final index 420996 bytes, close 1325 bytes (449 of them padding), tail 164 bytes.
 Piece 1 starts: head 636 bytes, then 2 blocks of puts, 630 bytes; at its first data 5 tracks and 3 clocks and maps are defined.
-Pieces: piece 0 29073408 bytes, padding 961; piece 1 29290496 bytes, padding 1301; piece 2 29282304 bytes, padding 1184; piece 3 26566656 bytes, padding 2453.
+Pieces: piece 0 29073408 bytes, padding 449; piece 1 29290496 bytes, padding 789; piece 2 29282304 bytes, padding 560; piece 3 26566656 bytes, padding 1941.
 
 Piece 0 deleted: 3 pieces from piece 1, 2 links linked; head cut true, whole false; 5 tracks defined at the first data.
 
 The board's own tape: 114626560 bytes, 13733 data blocks, 630 blocks of puts (82961 bytes).
-Relayed: 4 pieces, 114229248 bytes (108.94 MiB), 120 blocks of puts (13117 bytes); data blocks the board's byte for byte: true.
+Relayed: 4 pieces, 114237440 bytes (108.95 MiB), 120 blocks of puts (13117 bytes); data blocks the board's byte for byte: true.
 
 Rounded for the text:
 - the writer's own blocks: 3.2 MB of 114 MB, 2.8 %; its puts 8.3 kB
 - aligned: 129 MB against 114 MB, 13 % more; phase_a alone 110 MB against 103 MB, 6.5 % more
-- a sync after every block: about 8530 syncs; piece 0's final index 420 kB
+- a sync after every block: about 8530 syncs; piece 0's final index 421 kB
 - the board's tape: 115 MB, about 13700 data blocks, 83 kB of puts; relayed: 114 MB, 13 kB of puts
 The host's own recording: 114212864 bytes.

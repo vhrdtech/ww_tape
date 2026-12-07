@@ -7,6 +7,6 @@
 | series chunks | the recorder | 3600 | 99617283 |
 | summary blocks | the mux | 2948 | 2176076 |
 | checkpoints | the writer | 24 | 1504944 |
-| final index | the writer | 4 | 1682176 |
-| close | the writer | 4 | 9403 |
+| final index | the writer | 4 | 1684336 |
+| close | the writer | 4 | 7243 |
 | tail | the writer | 4 | 656 |

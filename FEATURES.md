@@ -225,11 +225,11 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 
 ### ✅ FMT-18 index-track-pages
 
-- A final index splits each track's entries into pages of p entries; p is stated in the block (`IndexPolicy::page_entries`,
-  64 by default).
-- Each page has a row: its entries' CRC, item and tick range, latest end and range relation. A track's rows have their
+- A final index splits each list of a track (FMT-22) into pages of p entries; p is stated in the block
+  (`IndexPolicy::page_entries`, 64 by default).
+- Each page has a row: its entries' CRC, item and tick range, latest end and range relation. A list's rows have their
   own CRC, outside the head's.
-- `TapeReader::track_pages` reads only the head and one track's rows; `TapeReader::page_entries` reads one page,
+- `TapeReader::track_pages` reads only the head and one track's rows, `TapeReader::list_pages` one list's; `TapeReader::page_entries` reads one page,
   checked by its row. Pages hold file order, so a lookup picks pages by their rows.
 - `TapeReader::piece_pages` lists every track's pages, reading each final block's head and rows once.
 - `IndexPage::read_entries` reads a page from the bytes and its `PieceInfo` alone, without a reader.
@@ -259,7 +259,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 
 ### ✅ FMT-20 index-row-lengths
 
-- An index head states how long its fixed part, an entry, a directory track, a page row and a stretch row are.
+- An index head states how long its fixed part, an entry, a directory list, a page row and a stretch row are.
 - A reader reads each row by its first bytes and skips the rest, so a later field at a row's end is an addition.
 - A head stating a length shorter than this build's is refused. A CRC covers the bytes as stored.
 - An entry flag at byte 15 must be understood: an unknown one refuses the entry. A flag a reader may ignore goes past the entry's length.
@@ -289,6 +289,21 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`, `ww_tape_summary` `tests.rs`, `head_tests.rs`,
   `index/tests.rs`; fuzz targets `tape-index-hostile`, `tape-bytes`.
 - Docs: [Versions and unknown blocks](docs/format.md#versions-and-unknown-blocks).
+
+### ✅ FMT-22 index-entry-lists
+
+- A final index splits each track's entries into lists by block kind, summary tree and level (`ListKey`), each in
+  file order. State records list at level 0.
+- Each list has its own directory row stating its kind, tree and level, its own entries' CRC, page table and rows CRC.
+- `TapeReader::list_pages` and `TapeReader::list_entries` read one list: listing one level of a summary tree reads
+  that level's rows and pages alone. `track_pages`, `piece_pages` and `page_entries` return pages that name their
+  list (`IndexPage::key`).
+- `TapeReader::entries` and `track_entries` keep file order, merging a track's lists by offset.
+- A series track's stretches (FMT-19) belong to its list of level-0 chunks (`ListKey::SERIES`).
+- Verify holds a place per list, at most `VERIFY_LISTS_MAX`, and checks each entry against the list it is filed in.
+- Lives in: `ww_tape::index` (`ListKey`, `TrackList`, `lists.rs`), `ww_tape::reader` (`pages.rs`, `verify.rs`).
+- Tested: `series.rs`, `pages.rs`, `range_hash.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [Lists of a track](docs/format.md#lists-of-a-track).
 
 ## Tracks, clocks and definitions (`TRACK`)
 

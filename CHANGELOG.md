@@ -6,6 +6,11 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- A final index lists each track's entries by kind, summary tree and level; older readers refuse it (FMT-22).
+- `IndexBlock::{tracks, track, track_range, track_entries}`, `track_count`, `TRACK_LEN` become `lists`, `track_lists`, `list_range`, `list_entries`, `list_count`, `LIST_LEN` (FMT-22).
+
 ## [0.22.1] - 2026-12-07
 
 ### Features

@@ -1332,7 +1332,7 @@ The header's count is the entry count:
 | 24 | u32 | session tag | as in every block |
 | 28 | u32 | head CRC | CRC-32C over bytes 0..28, then 32..the directory's end |
 | 32 | u32 | entries offset | from the block start |
-| 36 | u32 | tracks n | in the directory, 0 in a checkpoint |
+| 36 | u32 | lists n | in the directory, 0 in a checkpoint |
 | 40 | u64 | self offset | where this block starts in the piece |
 | 48 | u64 | previous | the previous index block of the piece, `u64::MAX` for none |
 | 56 | u8 | kind | 0 checkpoint, 1 final; another is a later kind |
@@ -1340,18 +1340,18 @@ The header's count is the entry count:
 | 58 | u16 | entry length | 120 or more |
 | 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
 | 64 | u16 | directory offset | where the directory starts: 72 or more |
-| 66 | u16 | track length | 44 or more |
+| 66 | u16 | list length | 48 or more |
 | 68 | u16 | page row length | 64 or more |
 | 70 | u16 | stretch row length | 64 or more |
-| 72 | n × track length | track directory | per track: id u64, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
-| ... | rows × page row length | page rows | per track, a row for each p of its entries, [below](#pages-of-a-track) |
+| 72 | n × list length | directory | per list: track id u64, block kind u8, summary tree u8, level u8, reserved u8 (0), first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
+| ... | rows × page row length | page rows | per list, a row for each p of its entries, [below](#pages-of-a-track) |
 | ... | stretches × stretch row length | stretch rows | per series track, a row for each run of samples on one grid and scale, [below](#stretches-of-a-series-track) |
 | ... | count × entry length | entries | one per block or state record, below |
 | len-4 | u32 | CRC | over bytes 0..len-4, as in every block |
 
 The previous index block of a checkpoint is the checkpoint before it, and that of a final block the final block before
-it. A final block is of kind 1, and a directory of tracks follows its head. Its entries are sorted by track id, then
-offset, with the state records of one block in block order.
+it. A final block is of kind 1, and a directory of lists follows its head ([Lists of a track](#lists-of-a-track)). Its
+entries are sorted by track id, then list, then offset, with the state records of one block in block order.
 
 A later writer may add a kind of index. A reader reads the kind before the rest of the head, since another kind may
 lay out its head another way. It skips an index block of a kind it doesn't know, as it skips any block of an unknown
@@ -1405,7 +1405,7 @@ field skips it with the rest of the longer entry.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 808 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1048 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1414,17 +1414,32 @@ Bytes 72..88 of an events chunk's entry hold the range of its track's range rela
 tile number there instead ([The tile number](#the-tile-number)), and a keyed state record's entry its key id ([State
 entries](#state-entries)). A series chunk of no fixed axes leaves them zero.
 
-A final index longer than `INDEX_LEN_MAX` (1 MiB) is several final blocks. Each holds whole tracks in ascending track id
-and points back at the one before.
+A final index longer than `INDEX_LEN_MAX` (1 MiB) is several final blocks. Each holds whole lists in directory order,
+a list longer than a block over several, and points back at the one before.
 
-#### 7.1.1 Pages of a track {#pages-of-a-track}
+#### 7.1.1 Lists of a track {#lists-of-a-track}
 
-A final block splits each track's entries into pages of p entries, the last page shorter. The writer takes p from
+A final block splits each track's entries into **lists**, one per block kind, summary tree and level. A series track
+with summaries has a list of its chunks of level 0. It also has one per overview level and one per level of each
+summary tree. A state entry holds its slot where another holds its level, so the state records of one block kind make one list.
+
+Each list has a row in the directory, 48 bytes as this build writes it. The row states the list's kind, tree and level,
+its entries, its pages and its stretches. Rows go up by track id, then kind, tree and level, each list once. A list's
+entries go in file order, and its blocks don't overlap another list's of the track. A reader refuses a directory out of
+order, and an entry whose track, kind, tree or level isn't its list's.
+
+A reader of one level of a summary tree reads the head, that list's page rows and its pages alone
+(`TapeReader::list_pages`, `TapeReader::list_entries`). The track's chunks and its other levels stay unread. A reader
+of every entry of a track merges its lists into file order (`TapeReader::track_entries`).
+
+#### 7.1.2 Pages of a list {#pages-of-a-track}
+
+A final block splits each list's entries into pages of p entries, the last page shorter. The writer takes p from
 `IndexPolicy::page_entries`, 64 by default, and states it at byte 60. A reader uses what each block states.
 
-Each page has a row after the directory, 64 bytes as this build writes it. A track's rows follow each other from its first page on. The
-rows of all tracks follow each other in directory order. The head CRC stops at the directory's end. Each track's rows
-have their own CRC in its directory entry, so a reader of one track reads its rows alone.
+Each page has a row after the directory, 64 bytes as this build writes it. A list's rows follow each other from its
+first page on. The rows of all lists follow each other in directory order. The head CRC stops at the directory's end.
+Each list's rows have their own CRC in its directory row, so a reader of one list reads its rows alone.
 
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
@@ -1442,23 +1457,25 @@ A checkpoint has no directory and no pages: its entries start at byte 72. A clos
 index by kind 0 at byte 33, a kind this reader doesn't read. The piece reads from its checkpoints or a scan, and
 verify checks its hashes and rows, not that index.
 
-The row reads every entry alike, whatever its kind. Entries keep file order, so items can go down from one page to
+A page holds entries of one kind, tree and level. Entries keep file order, so items can go down from one page to
 the next. A lookup keeps the pages whose rows hold its items or ticks. Then it reads those pages alone and checks each
-against its row (`TapeReader::track_pages`, `TapeReader::page_entries`).
+against its row. Each page states its list's kind, tree and level (`TapeReader::track_pages` for every list of a track,
+`TapeReader::list_pages` for one, `TapeReader::page_entries`).
 
-A reader can also list the pages of every track at once (`TapeReader::piece_pages`). It can read a page later from the
+A reader can also list the pages of every list at once (`TapeReader::piece_pages`). It can read a page later from the
 bytes alone (`IndexPage::read_entries`). A page that fails its row names its bytes as damage (`IndexPage::span`).
 
-#### 7.1.2 Stretches of a series track {#stretches-of-a-series-track}
+#### 7.1.3 Stretches of a series track {#stretches-of-a-series-track}
 
 An entry doesn't carry a chunk's grid or scale ([Grid starts](#grid-starts)). A final block states them for each track
 it lists: its **stretches**, in sample order. A stretch is a run of samples of the track's series chunks of level 0 on
 one grid at one scale. Chunks on one grid and scale whose samples touch or overlap make one stretch. A gap, a new grid, a
 new scale or lost samples start the next.
 
-The stretch rows follow all page rows, a track's after each other from its first stretch, the tracks in directory
-order. Bit 0 of a track's flags says the block states them. A track with no series chunk of level 0 states none and
-sets the bit. Each track's rows have their own CRC in its directory entry, as its page rows do.
+The stretch rows follow all page rows, a list's after each other from its first stretch, the lists in directory order.
+They belong to the list of the track's series chunks of level 0. Bit 0 of a list's flags says the block states them,
+and every other list sets it with none. A track with no series chunk of level 0 has no such list and states none. Each
+list's rows have their own CRC in its directory row, as its page rows do.
 
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
@@ -1534,9 +1551,9 @@ A piece lists at most `IndexPolicy::state_entries_max` state entries, 1 Mi by de
 
 `TapeWriter::close` ends a piece with three blocks:
 
-1. A **final index** lists every block again, sorted by track, with the state entries of one block in block order. Its
-   head holds a directory of tracks and a CRC per track's entries.
-   - A reader of one track out of thousands reads the head and that track's list.
+1. A **final index** lists every block again, sorted by track and list, with the state entries of one block in block
+   order. Its head holds a directory of lists and a CRC per list's entries.
+   - A reader of one track out of thousands reads the head and that track's lists, of one level that level's list.
 2. The **close** block (kind 8) states why the writer stopped: closed or aborted (`TapeWriter::close_as` takes the
    reason). It holds the BLAKE3 content hash of
    every byte before it and where the newest checkpoint and the final index are.
@@ -1779,7 +1796,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,714 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,954 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -2294,9 +2311,9 @@ relation's range. The reader computes the unit hash from the chunk's bytes and t
 
 #### 10.2.1 What verify holds {#what-verify-holds}
 
-Verify merges the final index's track lists in file order. It holds one entry per track list and the entries of one
-block, whatever the piece's size. A final index of more than `VERIFY_LISTS_MAX` (466,432) track lists fails. A writer
-gives a piece at most `TRACKS_PER_PIECE_MAX` track lists, a state list and a list of records of data.
+Verify merges the final index's lists in file order. It holds a place per list and the entries of one block, whatever
+the piece's size. A final index of more than `VERIFY_LISTS_MAX` (3,731,456) lists fails: 8 per track of
+`TRACKS_PER_PIECE_MAX`, the state records' and the records of data's.
 
 For check 7, verify holds each stretch row and the runs of samples the chunks cover so far. More than
 `VERIFY_STRETCHES_MAX` (1 Mi) of either fails.
@@ -3119,7 +3136,7 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `ITEMS_MAX` | 16 Mi | the items of an events chunk |
 | `INDEX_LEN_MAX` | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 | `CHECKPOINT_ENTRIES_MAX` | 8737 | entries a writer puts in a checkpoint index block |
-| `INDEX_PAGE_ENTRIES_MAX` | 65536 | the entries of one page of a final index's track list |
+| `INDEX_PAGE_ENTRIES_MAX` | 65536 | the entries of one page of a final index's list |
 | `STRETCH_SCALE_LEN_MAX` | 15 | the scale bytes of a final index's stretch row |
 | `NODE_SHIFT_MAX` | 62 | a summary node's items, as a power of 2 |
 | `LEVEL_MAX` | 15 | a summary tree's level |
@@ -3156,7 +3173,7 @@ would pass one:
 | `RELAY_GROUPS_MAX` | 16 | the producers whose groups of puts a relay holds at once |
 | `RELAY_HELD_BYTES_MAX` | 128 MiB | what the groups of puts a relay holds at once cost: each record's bytes and overhead |
 | `RELAY_RECORD_OVERHEAD` | 512 | what a record of a group a relay holds costs besides its bytes |
-| `VERIFY_LISTS_MAX` | 466432 | the track lists of a final index one verify takes |
+| `VERIFY_LISTS_MAX` | 3731456 | the lists of a final index one verify takes |
 | `VERIFY_STRETCHES_MAX` | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 | `TRACKS_PER_PIECE_MAX` | 466430 | the tracks with data in one piece, so its close fits a block |
 | `HEAD_TRACKS_MAX` | 699006 | the tracks a piece head carries over the chain, so the head fits a block |

@@ -301,9 +301,9 @@ fn with_row(bytes: &[u8], id: TrackId, change: impl FnOnce(&mut StretchRow)) -> 
     let b = &mut out[at..at + n];
     let ix = IndexBlock::read_head(b).unwrap();
     let (k, list) = ix
-        .tracks()
+        .lists()
         .enumerate()
-        .find(|(_, l)| l.track_id == id)
+        .find(|(_, l)| l.track_id == id && l.key == ww_tape::index::ListKey::SERIES)
         .unwrap();
     let (from, len) = ix.stretches_range(&list);
     let head_end = IndexBlock::head_len(b).unwrap();
@@ -311,8 +311,8 @@ fn with_row(bytes: &[u8], id: TrackId, change: impl FnOnce(&mut StretchRow)) -> 
     change(&mut row);
     b[from..from + 64].copy_from_slice(&row.encode().unwrap());
     let crc = crate::range_hash::crc32c(&[&b[from..from + len]]);
-    let d = ww_tape::HEADER_LEN + ww_tape::index::INDEX_FIXED_LEN + k * ww_tape::index::TRACK_LEN;
-    b[d + 40..d + 44].copy_from_slice(&crc.to_le_bytes());
+    let d = ww_tape::HEADER_LEN + ww_tape::index::INDEX_FIXED_LEN + k * ww_tape::index::LIST_LEN;
+    b[d + 44..d + 48].copy_from_slice(&crc.to_le_bytes());
     let crc = crate::range_hash::crc32c(&[&b[..28], &b[32..head_end]]);
     b[28..32].copy_from_slice(&crc.to_le_bytes());
     let crc = crate::range_hash::crc32c(&[&b[..n - 4]]);

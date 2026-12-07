@@ -1,13 +1,13 @@
 //! Pages of a final index's lists: one row per page ([PageRow]), and a page's entries read and checked alone.
 
-use crate::{CRC, ItemNum};
+use crate::{CRC, ItemNum, TrackId};
 
 use super::{
-    ENTRY_LEN, IndexBlock, IndexEntry, IndexError, PAGE_LEN, Rows, TrackList, in_file_order,
-    u32_len,
+    ENTRY_LEN, IndexBlock, IndexEntry, IndexError, ListKey, PAGE_LEN, Rows, TrackList,
+    in_file_order, u32_len,
 };
 
-/// One page of a track's list in a final index: the CRC of its entries and what they cover, so a reader finds the
+/// One page of a list in a final index: the CRC of its entries and what they cover, so a reader finds the
 /// pages that hold a stretch of items or ticks without reading their entries.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct PageRow {
@@ -210,14 +210,14 @@ impl<'b> IndexBlock<'b> {
         if n == 0 {
             return None;
         }
-        let (from, _) = self.track_range(list);
+        let (from, _) = self.list_range(list);
         let at = first.checked_mul(self.entry_len)?.checked_add(from)?;
         Some((at, n.checked_mul(self.entry_len)?, n))
     }
 
     /// The entries of page `page` of `list` from their bytes ([Self::page_range]), checked against the page's row: its
-    /// CRC and every bound it states. Each entry is checked as [Self::read] checks it, in file order
-    /// ([IndexError::BadEntries] else, and when the rows weren't read: [Self::read_head]).
+    /// CRC and every bound it states. Each entry is checked as [Self::read] checks it, of the list's track and key, in
+    /// file order ([IndexError::BadEntries] else, and when the rows weren't read: [Self::read_head]).
     pub fn page_entries<'e>(
         &self,
         list: &TrackList,
@@ -229,15 +229,7 @@ impl<'b> IndexBlock<'b> {
         if bytes.len() != n {
             return Err(IndexError::BadEntries);
         }
-        page_entries(row, self.entry_len, bytes)
-    }
-
-    /// The entries in `bytes`, each checked as [Self::read] checks it, in file order.
-    pub(super) fn checked_entries<'e>(
-        &self,
-        bytes: &'e [u8],
-    ) -> Result<impl Iterator<Item = IndexEntry> + 'e, IndexError> {
-        checked_entries(bytes, self.entry_len)
+        page_entries(row, self.entry_len, bytes, list.order())
     }
 
     /// Whether the rows of `list`'s pages are those of its entries `bytes`, all of them.
@@ -258,13 +250,14 @@ impl<'b> IndexBlock<'b> {
     }
 }
 
-/// The entries of a page in `bytes`, `entry_len` bytes each (as its index block states, at least [ENTRY_LEN]),
-/// checked against `row`: its CRC and every bound it states. Each entry is checked as [IndexBlock::read] checks it,
-/// in file order ([IndexError::BadEntries] else).
+/// The entries of a page of list `of` (its track and key) in `bytes`, `entry_len` bytes each (as its index block
+/// states, at least [ENTRY_LEN]), checked against `row`: its CRC and every bound it states. Each entry is checked as
+/// [IndexBlock::read] checks it, of the list, in file order ([IndexError::BadEntries] else).
 pub(crate) fn page_entries(
     row: PageRow,
     entry_len: usize,
     bytes: &[u8],
+    of: (TrackId, ListKey),
 ) -> Result<impl Iterator<Item = IndexEntry> + '_, IndexError> {
     if entry_len < ENTRY_LEN
         || bytes.len().checked_rem(entry_len) != Some(0)
@@ -272,20 +265,25 @@ pub(crate) fn page_entries(
     {
         return Err(IndexError::BadEntries);
     }
-    checked_entries(bytes, entry_len)
+    checked_entries(bytes, entry_len, of)
 }
 
-/// The entries in `bytes`, `entry_len` bytes each, each checked as [IndexBlock::read] checks it, in file order.
+/// The entries in `bytes`, `entry_len` bytes each, each checked as [IndexBlock::read] checks it, of list `of` (its
+/// track and key), in file order.
 pub(super) fn checked_entries(
     bytes: &[u8],
     entry_len: usize,
+    (track_id, key): (TrackId, ListKey),
 ) -> Result<impl Iterator<Item = IndexEntry> + '_, IndexError> {
     // an entry_len below ENTRY_LEN reads no entry: a head refuses it before
     let entry = |e: &[u8]| e.first_chunk::<ENTRY_LEN>().copied();
     let mut prev = None;
     for e in bytes.chunks_exact(entry_len.max(1)).filter_map(entry) {
         let e = IndexEntry::read(&e)?;
-        if !in_file_order(prev.iter().chain([&e])) {
+        if e.track_id != track_id
+            || ListKey::of(&e) != key
+            || !in_file_order(prev.iter().chain([&e]))
+        {
             return Err(IndexError::BadEntries);
         }
         prev = Some(e);

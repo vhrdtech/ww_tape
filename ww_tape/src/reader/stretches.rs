@@ -5,7 +5,9 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use super::{ByteSource, R, ReadError, TapeReader, in_piece, wide};
-use crate::index::{IndexBlock, IndexEntry, IndexError, StretchRow, TrackList, is_stretched};
+use crate::index::{
+    IndexBlock, IndexEntry, IndexError, ListKey, StretchRow, TrackList, is_stretched,
+};
 use crate::series::SeriesGrid;
 use crate::{BlockKind, ChunkHead, ItemNum, MAX_BLOCK_LEN, Ratio64, TrackId};
 
@@ -31,7 +33,8 @@ impl<S: ByteSource> TapeReader<S> {
             return Ok(None);
         }
         let blocks = self.final_heads(p, |off, ix| {
-            let Some(list) = ix.track(track_id) else {
+            // a block of no series chunk of level 0 of the track states its stretches: none
+            let Some(list) = ix.list(track_id, ListKey::SERIES) else {
                 return Ok(Some(Vec::new()));
             };
             let (from, n) = ix.stretches_range(&list);
@@ -114,6 +117,10 @@ impl StretchCheck {
 
     /// Take the stretches list `list` of final index block `ix`, read whole, states.
     pub(super) fn list(&mut self, ix: &IndexBlock<'_>, list: &TrackList) {
+        // only a list of series chunks of level 0 states stretches; another states none, all of them
+        if !list.key.is_stretched() {
+            return;
+        }
         let rows = match ix.stretches(list) {
             Ok(Some(rows)) => rows,
             Ok(None) => {

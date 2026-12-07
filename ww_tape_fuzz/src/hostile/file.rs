@@ -122,7 +122,9 @@ pub fn file(data: &[u8]) -> Vec<u8> {
     reseal_index(&mut b);
     place(&mut f, &mut placed, &b, BlockKind::Index);
     let mut sorted = entries.clone();
+    // by track, then list (kind, tree, level), then offset
     sorted.sort_by_key(|e| (e.track_id, e.offset));
+    sorted.sort_by_key(IndexEntry::list);
     let final_at = f.len() as u64;
     let mut b = index_block(&mut d, id, IndexKind::Final, &sorted);
     put(&mut b, 40, 8, final_at);

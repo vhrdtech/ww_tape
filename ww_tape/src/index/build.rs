@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use super::{
     CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy,
-    STATE_TRACK_ID, STRETCH_LEN, StretchRow, TrackStretches, block_len, checkpoint_len, index_len,
-    is_stretched, write_index,
+    ListKey, STATE_TRACK_ID, STRETCH_LEN, StretchRow, TrackStretches, block_len, checkpoint_len,
+    index_len, is_stretched, write_index,
 };
 use crate::bytes::le_u8;
 use crate::chunk::len_u64;
@@ -24,9 +24,9 @@ const FINAL_ENTRIES_MAX: usize = (MAX_BLOCK_LEN >> 1) / ENTRY_LEN;
 /// Most bytes of the directory, page rows, stretch rows and entries of one final index block: a block's past its
 /// head and CRC.
 const FINAL_BYTES_MAX: usize = MAX_BLOCK_LEN - block_len(0, 0, 0, 0);
-/// Fewest entries a final block takes of a track it starts with: each with a page and a stretch of its own.
+/// Fewest entries a final block takes of a list it starts with: each with a page and a stretch of its own.
 const FINAL_ENTRIES_LEAST: usize = {
-    let dense = (FINAL_BYTES_MAX - super::TRACK_LEN) / (ENTRY_LEN + super::PAGE_LEN + STRETCH_LEN);
+    let dense = (FINAL_BYTES_MAX - super::LIST_LEN) / (ENTRY_LEN + super::PAGE_LEN + STRETCH_LEN);
     if dense < FINAL_ENTRIES_MAX {
         dense
     } else {
@@ -96,6 +96,8 @@ pub(crate) struct Indexer {
     /// Stretches the chunks placed make at most: one per chunk that doesn't go on from the newest of its track and
     /// tile, at its end on its grid
     stretches_upper: usize,
+    /// Entries of each list of the final index among `all`: its track and key
+    lists: BTreeMap<(TrackId, ListKey), usize>,
 }
 
 impl Indexer {
@@ -364,6 +366,8 @@ impl Indexer {
             if e.track_id == STATE_TRACK_ID {
                 self.states = self.states.saturating_add(1);
             }
+            let n = self.lists.entry(e.list()).or_default();
+            *n = n.saturating_add(1);
             self.pending.push(*e);
             self.all.push(*e);
         }
@@ -410,6 +414,14 @@ impl Indexer {
             .count();
         self.states = self.states.saturating_sub(states);
         self.grids.remove(&offset);
+        for e in self.all.iter().filter(|e| e.offset == offset) {
+            if let Some(n) = self.lists.get_mut(&e.list()) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    self.lists.remove(&e.list());
+                }
+            }
+        }
         self.all.retain(|e| e.offset != offset);
         self.pending.retain(|e| e.offset != offset);
         if matches!(gone.kind, BlockKind::Events | BlockKind::Series)
@@ -439,20 +451,20 @@ impl Indexer {
     }
 
     /// Bytes the final index of the entries so far takes at most: the entries, and each block's head, directory, page
-    /// rows, stretch rows and CRC. It is cut into blocks of at least [FINAL_ENTRIES_LEAST] entries, a track starting a
-    /// new one at worst, and lists each track once per block, each list's last page part full and its stretches cut
-    /// once more; the tracks counted are those with a range, the state records and the records blocks.
+    /// rows, stretch rows and CRC. It is cut into blocks of at least [FINAL_ENTRIES_LEAST] entries, a list starting a
+    /// new one at worst, and states each list once per block, each list's last page part full and its stretches cut
+    /// once more.
     pub(crate) fn final_bytes_upper(&self) -> usize {
         let entries = self.all.len();
-        let tracks = self.tracks.len().saturating_add(2);
-        let blocks = entries.div_ceil(FINAL_ENTRIES_LEAST).saturating_add(tracks);
-        let rows = tracks.saturating_add(blocks);
+        let lists = self.lists.len();
+        let blocks = entries.div_ceil(FINAL_ENTRIES_LEAST).saturating_add(lists);
+        let rows = lists.saturating_add(blocks);
         let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
         let pages = entries.div_ceil(per_page).saturating_add(rows);
         let stretches = self.stretches_upper.saturating_add(rows);
         block_len(0, 0, 0, 0)
             .saturating_mul(blocks)
-            .saturating_add(rows.saturating_mul(super::TRACK_LEN))
+            .saturating_add(rows.saturating_mul(super::LIST_LEN))
             .saturating_add(pages.saturating_mul(super::PAGE_LEN))
             .saturating_add(stretches.saturating_mul(STRETCH_LEN))
             .saturating_add(entries.saturating_mul(ENTRY_LEN))
@@ -533,7 +545,7 @@ impl Indexer {
     }
 
     /// Every entry since the last close (all of them before the first), sorted for the final index, cut into the
-    /// parts one final block each holds: whole tracks while they fit, a track longer than a block over several. A part
+    /// parts one final block each holds: whole lists while they fit, a list longer than a block over several. A part
     /// holds at most [FINAL_ENTRIES_MAX] entries and [FINAL_BYTES_MAX] bytes, counting each list's row and pages and
     /// a stretch per series chunk of level 0.
     pub(crate) fn final_parts(&self) -> Vec<Vec<IndexEntry>> {
@@ -548,10 +560,10 @@ impl Indexer {
         let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
         let mut parts: Vec<Vec<IndexEntry>> = Vec::new();
         let mut bytes = 0usize;
-        for track in all.chunk_by(|a, b| a.track_id == b.track_id) {
-            let mut rest = track;
+        for list in all.chunk_by(|a, b| a.list() == b.list()) {
+            let mut rest = list;
             while !rest.is_empty() {
-                // the rest of the track joins the last part when it fits whole, else starts a part of its own
+                // the rest of the list joins the last part when it fits whole, else starts a part of its own
                 if let Some(p) = parts.last_mut() {
                     let room = FINAL_ENTRIES_MAX.saturating_sub(p.len());
                     let (n, len) = fit(rest, per_page, room, FINAL_BYTES_MAX.saturating_sub(bytes));
@@ -805,11 +817,11 @@ impl ChunkExtras {
     }
 }
 
-/// How many of a track's entries `run`, from its first, fit a final block with `entries` entries and `bytes` bytes of
+/// How many of a list's entries `run`, from its first, fit a final block with `entries` entries and `bytes` bytes of
 /// room, as one list of pages of `per_page` entries, and the bytes they take: the list's row, its page rows, the
 /// entries, and a stretch row per series chunk of level 0.
 fn fit(run: &[IndexEntry], per_page: usize, entries: usize, bytes: usize) -> (usize, usize) {
-    let mut taken = (0usize, super::TRACK_LEN);
+    let mut taken = (0usize, super::LIST_LEN);
     for e in run.iter().take(entries) {
         let (n, len) = taken;
         let page = if n.is_multiple_of(per_page) {

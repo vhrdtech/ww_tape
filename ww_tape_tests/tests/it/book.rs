@@ -928,7 +928,7 @@ fn format_page_index_rows_are_the_entries() {
     );
     for (offset, field, len) in [
         ("64", "directory offset", ww_tape::index::DIR_AT),
-        ("66", "track length", ww_tape::index::TRACK_LEN),
+        ("66", "list length", ww_tape::index::LIST_LEN),
         ("68", "page row length", ww_tape::index::PAGE_LEN),
         ("70", "stretch row length", ww_tape::index::STRETCH_LEN),
     ] {

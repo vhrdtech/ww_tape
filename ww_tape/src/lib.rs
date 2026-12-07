@@ -132,7 +132,7 @@
 //! | [REMOVED_PIECES_MAX] | 65536 | the removed pieces one close names |
 //! | [INDEX_LEN_MAX](index::INDEX_LEN_MAX) | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 //! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8737 | entries a writer puts in a checkpoint index block |
-//! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's track list |
+//! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's list |
 //! | [STRETCH_SCALE_LEN_MAX](index::STRETCH_SCALE_LEN_MAX) | 15 | the scale bytes of a final index's stretch row |
 //! | [NODE_SHIFT_MAX](summary::NODE_SHIFT_MAX) | 62 | a summary node's items, as a power of 2 |
 //! | [LEVEL_MAX](summary::LEVEL_MAX) | 15 | a summary tree's level |
@@ -155,7 +155,7 @@
 //! | [LAYOUT_READ_MAX](reader::LAYOUT_READ_MAX) | 256 MiB | the bytes of definitions blocks a reader reads to find a piece's layout |
 //! | [INDEX_STARTS_MAX](reader::INDEX_STARTS_MAX) | 16 | the piece starts of index blocks found by their magic, not of this tape, a reader checks |
 //! | [AROUND_CHECKS_MAX](reader::AROUND_CHECKS_MAX) | 4 | the blocks a reader reads whole looking for one that runs across a piece start |
-//! | [VERIFY_LISTS_MAX](reader::VERIFY_LISTS_MAX) | 466432 | the track lists of a final index one verify takes, one entry held each |
+//! | [VERIFY_LISTS_MAX](reader::VERIFY_LISTS_MAX) | 3731456 | the lists of a final index one verify takes, a place held each |
 //! | [VERIFY_STRETCHES_MAX](reader::VERIFY_STRETCHES_MAX) | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 //! | [DEFERRED_BYTES_MAX](writer::DEFERRED_BYTES_MAX) | 1 MiB | the deferred blocks a writer keeps |
 //! | [UNIT_CHUNKS_MAX](writer::UNIT_CHUNKS_MAX) | 17 | the chunks of one unit a writer writes or relays |

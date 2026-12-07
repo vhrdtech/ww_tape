@@ -7,9 +7,10 @@
 //! chunk's grid from the stretch that holds its samples, checking the chunk's ticks against it, so a timeline of a
 //! closed piece reads no chunk head ([TapeReader::series_timeline](crate::TapeReader::series_timeline)).
 //!
-//! A track's list says whether it states them (bit 0 of its flags). A writer that doesn't know a chunk's grid (a
-//! damaged chunk a resume keeps), meets two grids or scales over the same samples, or a scale longer than
-//! [STRETCH_SCALE_LEN_MAX] bytes, states none for the track: a reader reads its heads.
+//! They go on the track's list of series chunks of level 0 ([ListKey::SERIES](super::ListKey::SERIES)), which says
+//! whether it states them (bit 0 of its flags); every other list states none, all of them. A writer that doesn't
+//! know a chunk's grid (a damaged chunk a resume keeps), meets two grids or scales over the same samples, or a scale
+//! longer than [STRETCH_SCALE_LEN_MAX] bytes, states none for the track: a reader reads its heads.
 
 use crate::series::{SCALE_LEN_MAX, SeriesGrid, read_scale, scale_bytes};
 use crate::{BlockKind, ItemNum, TrackId};
@@ -20,7 +21,7 @@ use super::{CRC, IndexBlock, IndexEntry, IndexError, Rows, TrackList, u32_len};
 pub const STRETCH_LEN: usize = 64;
 /// Longest scale a stretch row holds, in its shrink_wrap bytes: a power of 10 takes 2.
 pub const STRETCH_SCALE_LEN_MAX: usize = 15;
-/// Bit 0 of a track's flags in a final index's directory: its list states the stretches of its series chunks.
+/// Bit 0 of a list's flags in a final index's directory: it states the stretches of its series chunks of level 0.
 pub(super) const TRACK_STRETCHES: u32 = 1;
 
 /// Where a row's scale length is: its bytes follow.
@@ -184,7 +185,7 @@ pub(super) fn stretch_count(stretches: &[TrackStretches<'_>]) -> usize {
 }
 
 /// Whether `stretches` may go into a final index of `entries` (sorted by track id): ascending track ids, each a track
-/// of the entries; each track's rows as a writer writes them ([StretchRow::merge]), each with a scale a row holds,
+/// with a series chunk of level 0 among the entries; each track's rows as a writer writes them ([StretchRow::merge]), each with a scale a row holds,
 /// reading back as itself, and holding the samples of each of its series chunks of level 0.
 pub(super) fn stretches_fit(entries: &[IndexEntry], stretches: &[TrackStretches<'_>]) -> bool {
     let ascending = stretches
@@ -192,11 +193,9 @@ pub(super) fn stretches_fit(entries: &[IndexEntry], stretches: &[TrackStretches<
         .all(|w| matches!(w, [a, b] if a.track_id < b.track_id));
     ascending
         && stretches.iter().all(|t| {
-            let mut track = entries
-                .iter()
-                .filter(|e| e.track_id == t.track_id)
-                .peekable();
-            let listed = track.peek().is_some();
+            let track = || entries.iter().filter(|e| e.track_id == t.track_id);
+            // the rows go on the track's list of series chunks of level 0
+            let listed = track().any(is_stretched);
             // each row reads back as itself
             let rows_fit = rows_valid(t.rows.iter().copied())
                 && t.rows.iter().all(|r| {
@@ -206,7 +205,7 @@ pub(super) fn stretches_fit(entries: &[IndexEntry], stretches: &[TrackStretches<
                 });
             listed
                 && rows_fit
-                && track
+                && track()
                     .filter(|e| is_stretched(e))
                     .all(|e| t.rows.iter().any(|r| r.holds(e.first_item, e.end_item())))
         })

@@ -30,7 +30,8 @@ use exact_units::{Bytes, Count, Ratio64};
 use crate::bytes::le_u8;
 use crate::chunk::{CHUNK_HEAD_PREFIX, ChunkHead};
 use crate::index::{
-    ENTRY_LEN, HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind,
+    HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey,
+    TrackList,
 };
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
@@ -1641,11 +1642,34 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(out)
     }
 
+    /// The blocks of one list of track `track_id` in piece `i`, the entries of one block kind, summary tree and level
+    /// (`key`), in file order: [Self::track_entries] of that list alone. A closed piece reads only the final index's
+    /// head and that list's entries.
+    pub fn list_entries(&self, i: usize, track_id: TrackId, key: ListKey) -> R<Vec<IndexEntry>, S> {
+        let p = self.piece(i)?;
+        let entries = self.entries_of(p, track_id, Some(key))?;
+        ranges_in_order(p, &entries)?;
+        Ok(entries)
+    }
+
     /// [Self::track_entries] of piece `p`, the ranges unchecked.
     fn track_entries_unordered(&self, p: &PieceInfo, track_id: TrackId) -> R<Vec<IndexEntry>, S> {
+        self.entries_of(p, track_id, None)
+    }
+
+    /// The entries of track `track_id` in piece `p`, of its list `key` or of every list for None, in file order; the
+    /// ranges unchecked. A closed piece reads the lists' entries in each final index block at once: a track's lists
+    /// lie back to back.
+    fn entries_of(
+        &self,
+        p: &PieceInfo,
+        track_id: TrackId,
+        key: Option<ListKey>,
+    ) -> R<Vec<IndexEntry>, S> {
+        let held =
+            |e: &IndexEntry| e.track_id == track_id && key.is_none_or(|k| ListKey::of(e) == k);
         if let Some(e) = &p.entries {
-            let track = e.iter().filter(|e| e.track_id == track_id).copied();
-            return in_order(p, track.collect());
+            return in_order(p, e.iter().filter(|e| held(e)).copied().collect());
         }
         let mut out = Vec::new();
         let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
@@ -1655,15 +1679,28 @@ impl<S: ByteSource> TapeReader<S> {
             if ix.kind() != IndexKind::Final || ix.self_offset() != off {
                 return Err(ReadError::Index(IndexError::BadHead));
             }
-            if let Some(list) = ix.track(track_id) {
-                let (from, n) = ix.track_range(&list);
+            let lists: Vec<TrackList> = match key {
+                Some(k) => ix.list(track_id, k).into_iter().collect(),
+                None => ix.track_lists(track_id).collect(),
+            };
+            if let (Some(first), Some(last)) = (lists.first(), lists.last()) {
+                let (from, _) = ix.list_range(first);
+                let (last_from, last_n) = ix.list_range(last);
                 // a track's entries lie in the index block
-                if n > MAX_BLOCK_LEN {
-                    return Err(ReadError::Index(IndexError::BadEntries));
+                let n = last_from
+                    .checked_add(last_n)
+                    .and_then(|end| end.checked_sub(from))
+                    .filter(|n| *n <= MAX_BLOCK_LEN)
+                    .ok_or(ReadError::Index(IndexError::BadEntries))?;
+                let bytes = self.read(in_piece(p, off.saturating_add(wide(from)), n)?, n)?;
+                for list in &lists {
+                    let (at, n) = ix.list_range(list);
+                    let part = at
+                        .checked_sub(from)
+                        .and_then(|a| bytes.get(a..a.checked_add(n)?))
+                        .ok_or(ReadError::Index(IndexError::BadEntries))?;
+                    out.extend(ix.list_entries(list, part).map_err(ReadError::Index)?);
                 }
-                let at = in_piece(p, off.saturating_add(wide(from)), n)?;
-                let bytes = self.read(at, n)?;
-                out.extend(ix.track_entries(&list, &bytes).map_err(ReadError::Index)?);
             }
             at = ix.prev().filter(|p| *p < off);
         }
@@ -1924,9 +1961,9 @@ impl<S: ByteSource> TapeReader<S> {
     /// [FLAG_GRID_START](crate::FLAG_GRID_START) exactly where its grid or scale isn't that chunk's: else
     /// [ReadError::GridStart].
     ///
-    /// The final index is read as the piece is walked, its track lists merged in file order: verify holds one entry
-    /// per track list and the entries of one block, whatever the piece's size. A final index of more than
-    /// [VERIFY_LISTS_MAX] track lists names more tracks than a writer gives a piece: it doesn't hold. The stretches
+    /// The final index is read as the piece is walked, its lists merged in file order: verify holds a place per list
+    /// and the entries of one block, whatever the piece's size. A final index of more than [VERIFY_LISTS_MAX] lists
+    /// names more than a writer gives a piece: it doesn't hold. The stretches
     /// it states ([Self::series_stretches]) must be those of the series chunks walked: each such chunk of a track
     /// whose stretches are stated lies in one, on its grid, and the chunks cover each whole. Verify holds them, at most
     /// [VERIFY_STRETCHES_MAX].
@@ -2069,7 +2106,7 @@ impl<S: ByteSource> TapeReader<S> {
         let mut pos = 0u64;
         // the close record before the stretch walked and the hash it states: an append head names them
         let mut last_close: Option<(u64, ContentHash)> = None;
-        // where each track list of the final index is: its blocks read whole and checked once, its entries read later
+        // where each list of the final index is: its blocks read whole and checked once, its entries read later
         let mut lists: Vec<(u64, u32, u64)> = Vec::new();
         let mut stated = stretches::StretchCheck::new();
         // a final index of a later kind: the blocks walked are taken as listed
@@ -2079,10 +2116,10 @@ impl<S: ByteSource> TapeReader<S> {
         } else {
             self.for_final(p, |ix| {
                 let block = p.start.saturating_add(ix.self_offset());
-                for list in ix.tracks() {
+                for list in ix.lists() {
                     stated.list(ix, &list);
                     if lists.len() <= verify::VERIFY_LISTS_MAX {
-                        let (from, _) = ix.track_range(&list);
+                        let (from, _) = ix.list_range(&list);
                         lists.push((
                             block.saturating_add(wide(from)),
                             list.count,
@@ -2101,8 +2138,7 @@ impl<S: ByteSource> TapeReader<S> {
         let fits = |e: &IndexEntry| {
             usize::try_from(e.len).is_ok_and(|len| in_piece::<S::Error>(p, e.offset, len).is_ok())
         };
-        let mut listed =
-            verify::Lists::new(|at, b: &mut [u8; ENTRY_LEN]| self.src.read_at(at, b), fits);
+        let mut listed = verify::Lists::new(|at, b: &mut [u8]| self.src.read_at(at, b), fits);
         for (at, count, step) in lists {
             listed.add(at, count, step);
         }

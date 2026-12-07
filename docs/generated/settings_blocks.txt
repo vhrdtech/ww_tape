@@ -17,6 +17,6 @@ offset    bytes  kind          count  marks
 132677    65693  Events            1
 198370     3545  Events            1
 201915      218  Events            1
-202133     3412  Index            26
-205545     3187  Close             3
+202133     3532  Index            26
+205665     3067  Close             3
 208732      164  Tail              0

@@ -210,8 +210,8 @@ pub(crate) fn crc32c(parts: &[&[u8]]) -> u32 {
     d.finalize()
 }
 
-/// The final index of piece `i` of `bytes` with every entry of track `t` replaced by `change` of it, the list's CRC,
-/// the head CRC and the block CRC made good again.
+/// The final index of piece `i` of `bytes` with every entry of track `t` replaced by `change` of it, each of the
+/// track's lists' CRCs, page rows and rows CRC, the head CRC and the block CRC made good again.
 pub(crate) fn rewrite_final_entries(
     bytes: &mut [u8],
     i: usize,
@@ -221,46 +221,62 @@ pub(crate) fn rewrite_final_entries(
     rewrite_final_entries_of(bytes, i, id_of(t), change);
 }
 
-/// [rewrite_final_entries] of the track of id `track_id`.
+/// [rewrite_final_entries] of the track of id `track_id`: `change` takes each entry's place among the track's
+/// entries, list after list.
 pub(crate) fn rewrite_final_entries_of(
     bytes: &mut [u8],
     i: usize,
     track_id: TrackId,
+    change: impl FnMut(usize, &mut [u8]),
+) {
+    rewrite_final_lists_of(bytes, i, track_id, |_| {}, change);
+}
+
+/// [rewrite_final_entries_of] with each of the track's directory rows replaced by `row` of it first.
+fn rewrite_final_lists_of(
+    bytes: &mut [u8],
+    i: usize,
+    track_id: TrackId,
+    mut row: impl FnMut(&mut [u8]),
     mut change: impl FnMut(usize, &mut [u8]),
 ) {
-    use ww_tape::index::{ENTRY_LEN, INDEX_FIXED_LEN, IndexBlock, PAGE_LEN, PageRow, TRACK_LEN};
+    use ww_tape::index::{ENTRY_LEN, INDEX_FIXED_LEN, IndexBlock, LIST_LEN, PAGE_LEN, PageRow};
     let r = TapeReader::open(&bytes[..]).unwrap();
     let p = &r.pieces()[i];
     let at = (p.start + p.close.as_ref().unwrap().0.final_index.unwrap()) as usize;
     let len = ww_tape::block_len(&bytes[at..]).unwrap();
     let block = &mut bytes[at..at + len];
     let ix = IndexBlock::read_head(block).unwrap();
-    let k = ix.tracks().position(|l| l.track_id == track_id).unwrap();
-    let list = ix.tracks().nth(k).unwrap();
-    let (from, n) = ix.track_range(&list);
+    let lists: Vec<_> = ix
+        .lists()
+        .enumerate()
+        .filter(|(_, l)| l.track_id == track_id)
+        .map(|(k, l)| (k, ix.list_range(&l), ix.rows_range(&l)))
+        .collect();
+    assert!(!lists.is_empty(), "track {track_id:?} has entries");
     let page_len = ix.entries_per_page() * ENTRY_LEN;
     let dir_end = IndexBlock::head_len(block).unwrap();
-    let (rows_at, rows_len) = ix.rows_range(&list);
-    for (j, e) in block[from..from + n]
-        .as_chunks_mut::<ENTRY_LEN>()
-        .0
-        .iter_mut()
-        .enumerate()
-    {
-        change(j, e);
+    let mut j = 0;
+    for (k, (from, n), (rows_at, rows_len)) in lists {
+        let at = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * LIST_LEN;
+        row(&mut block[at..at + LIST_LEN]);
+        for e in block[from..from + n].as_chunks_mut::<ENTRY_LEN>().0 {
+            change(j, e);
+            j += 1;
+        }
+        let crc = crc32c(&[&block[from..from + n]]);
+        let dir = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * LIST_LEN + 20;
+        block[dir..dir + 4].copy_from_slice(&crc.to_le_bytes());
+        // the list's page rows, after the directory, and their CRC
+        for (j, page) in (from..from + n).step_by(page_len).enumerate() {
+            let end = (page + page_len).min(from + n);
+            let row = PageRow::of_entries(&block[page..end], ENTRY_LEN).encode();
+            let at = rows_at + j * PAGE_LEN;
+            block[at..at + PAGE_LEN].copy_from_slice(&row);
+        }
+        let rows_crc = crc32c(&[&block[rows_at..rows_at + rows_len]]);
+        block[dir + 8..dir + 12].copy_from_slice(&rows_crc.to_le_bytes());
     }
-    let crc = crc32c(&[&block[from..from + n]]);
-    let dir = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * TRACK_LEN + 16;
-    block[dir..dir + 4].copy_from_slice(&crc.to_le_bytes());
-    // the list's page rows, after the directory, and their CRC
-    for (j, page) in (from..from + n).step_by(page_len).enumerate() {
-        let end = (page + page_len).min(from + n);
-        let row = PageRow::of_entries(&block[page..end], ENTRY_LEN).encode();
-        let at = rows_at + j * PAGE_LEN;
-        block[at..at + PAGE_LEN].copy_from_slice(&row);
-    }
-    let rows_crc = crc32c(&[&block[rows_at..rows_at + rows_len]]);
-    block[dir + 8..dir + 12].copy_from_slice(&rows_crc.to_le_bytes());
     let head = crc32c(&[&block[..28], &block[32..dir_end]]);
     block[28..32].copy_from_slice(&head.to_le_bytes());
     let crc = crc32c(&[&block[..len - 4]]);
@@ -874,8 +890,8 @@ fn verify_compares_each_entry_with_its_block() {
         let r = TapeReader::open(&bytes[..]).unwrap();
         assert!(!r.verify(i).map(|v| v.holds).unwrap(), "{name}");
     }
-    // the chunk of an entry of kind 11 is counted as skipped by the range hash, never dropped unsaid; one of a
-    // records kind, plain or coded, is records: no chunk of the track, and no bytes skipped
+    // the chunks of a list of kind 11 are counted as skipped by the range hash, never dropped unsaid; those of a
+    // records kind, plain or coded, are records: no chunk of the track, and no bytes skipped
     let good = TapeReader::open(&files[0][..]).unwrap();
     let want = good
         .range_hash(
@@ -885,16 +901,24 @@ fn verify_compares_each_entry_with_its_block() {
             TrackHash::START,
         )
         .unwrap();
+    let events = BlockKind::Events.to_u8();
     for (kind, skipped) in [(11, true), (1, false), (15, false)] {
         let mut bytes = files[0].clone();
-        let mut seen = None;
-        let mut len = 0;
-        rewrite_final_entries(&mut bytes, i, t, |_, e| {
-            if first_chunk(&mut seen, e) {
+        let (mut n, mut len) = (0, 0);
+        // the list's kind and each of its entries': an entry is in the list of its kind
+        let row = |row: &mut [u8]| {
+            if row[8] == events {
+                row[8] = kind;
+            }
+        };
+        rewrite_final_lists_of(&mut bytes, i, id_of(t), row, |_, e| {
+            if e[12] == events {
                 e[12] = kind;
-                len = u32::from_le_bytes(e[8..12].try_into().unwrap());
+                n += 1;
+                len += u64::from(u32::from_le_bytes(e[8..12].try_into().unwrap()));
             }
         });
+        assert!(n > 0, "a chunk of the track");
         let got = TapeReader::open(&bytes[..])
             .unwrap()
             .range_hash(
@@ -904,8 +928,8 @@ fn verify_compares_each_entry_with_its_block() {
                 TrackHash::START,
             )
             .unwrap();
-        assert_eq!(got.chunks + 1, want.chunks, "kind {kind}");
-        let len = if skipped { u64::from(len) } else { 0 };
+        assert_eq!(got.chunks + n, want.chunks, "kind {kind}");
+        let len = if skipped { len } else { 0 };
         assert_eq!(got.skipped, want.skipped + len, "kind {kind}");
     }
 }
