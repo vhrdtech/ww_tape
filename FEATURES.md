@@ -317,15 +317,19 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `index/kept_tests.rs`, `pages.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Group facts of a page](docs/format.md#group-facts-of-a-page).
 
-### 🚧 FMT-24 index-state-track-lists
+### ✅ FMT-24 index-state-track-lists
 
 - A final index lists the definitions apart from the puts, and each state track's puts in lists of their own.
 - A state entry holds its record's time in all three tick fields and its item hash at bytes 32..48.
 - A page row of a state track's puts therefore states their smallest and largest tick.
 - A reader refuses a state entry whose tick fields differ, as an entry of the earlier layout held its hash there.
-- Missing: the reader's lookups by state track and tick range.
-- Lives in: `ww_tape::index` (`ListKey::state_track`, `IndexBlock::state_lists`).
-- Tested: `index/tests.rs`, `definitions.rs`; golden files; fuzz targets `tape-index`, `tape-index-hostile`.
+- A lookup of a definition reads the definitions' pages only, a lookup of a state track's record that track's.
+- A lookup by tick reads only the pages whose rows reach the tick, newest first (`state_at_tick`).
+- The puts of a state track within a tick range read only the pages reaching the range (`state_entries_in`).
+- Lives in: `ww_tape::index` (`ListKey::state_track`, `IndexBlock::state_lists`); `ww_tape::reader`
+  (`definition_pages`, `state_pages`, `state_at_tick`, `state_entries_in`).
+- Tested: `index/tests.rs`, `definitions.rs`, `state_lists.rs`; golden files; fuzz targets `tape-index`,
+  `tape-index-hostile`, `tape-state-hostile`.
 - Docs: [State entries](docs/format.md#state-entries).
 
 ## Tracks, clocks and definitions (`TRACK`)

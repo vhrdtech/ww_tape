@@ -85,6 +85,7 @@ mod resume;
 mod sample_codecs;
 mod series;
 mod series_flags;
+mod state_lists;
 mod stretches;
 mod tails;
 mod track_hash;

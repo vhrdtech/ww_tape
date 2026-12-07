@@ -10,6 +10,10 @@ benchmarks, golden files and book pages.
 
 - `ListKey` gains `state_track`: definitions and each state track's puts get their own lists; 0.24.0 finals are scanned (FMT-24).
 
+### Features
+
+- `TapeReader::state_at_tick` and `state_entries_in` read only the index pages a state track's ticks can be in (FMT-24).
+
 ## [0.24.0] - 2026-12-07
 
 ### Breaking

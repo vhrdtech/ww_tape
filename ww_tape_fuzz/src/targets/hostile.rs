@@ -688,11 +688,66 @@ fn lookups(r: &TapeReader<&[u8]>, i: usize) {
             named_within_marked(r, i, &defs);
         }
     }
+    by_tick(r, i, &entries, &slots);
     for hash in hashes {
         if let Ok(found) = r.item_by_hash(i, hash)
             && let Some(item) = &found.item
         {
             assert_eq!(ItemHash::of(&item.item), hash, "the hash asked");
+        }
+    }
+}
+
+/// The lookups of piece `i` by tick, at its entries' smallest, middle and largest tick and past them: each slot's
+/// record in force is of that slot, no newer than the tick, and of an entry of the piece; each state track's puts
+/// in a range lie in it and are the track's.
+fn by_tick(
+    r: &TapeReader<&[u8]>,
+    i: usize,
+    entries: &[(ww_tape::index::IndexEntry, ww_tape::StateEntry)],
+    slots: &[Slot],
+) {
+    let mut ticks: Vec<i64> = entries.iter().map(|(_, s)| s.ticks).collect();
+    ticks.sort_unstable();
+    let n = ticks.len();
+    let at: Vec<i64> = [0, n / 2, n.saturating_sub(1)]
+        .into_iter()
+        .filter_map(|k| ticks.get(k).copied())
+        .chain([i64::MAX, i64::MIN])
+        .collect();
+    for slot in slots {
+        for &tick in &at {
+            if let Ok(found) = r.state_at_tick(i, *slot, tick)
+                && let Some(item) = &found.item
+            {
+                assert_eq!(item.slot, *slot, "the slot asked");
+                assert_eq!(
+                    ItemHash::of(&item.item),
+                    item.hash,
+                    "the item its entry names"
+                );
+                assert!(
+                    entries.iter().any(|(e, s)| e.offset == item.offset
+                        && s.slot == *slot
+                        && s.hash == item.hash
+                        && s.ticks <= tick),
+                    "an entry of the piece at or before the tick"
+                );
+            }
+        }
+        let (Slot::State { track } | Slot::Keyed { track, .. }) = *slot else {
+            continue;
+        };
+        let from = at.first().copied().unwrap_or(0);
+        let to = at.get(1).copied().unwrap_or(0);
+        if let Ok(got) = r.state_entries_in(i, track, from..=to) {
+            for (_, s) in &got {
+                assert!((from..=to).contains(&s.ticks), "within the range asked");
+                assert!(
+                    matches!(s.slot, Slot::State { track: t } | Slot::Keyed { track: t, .. } if t == track),
+                    "of the track asked"
+                );
+            }
         }
     }
 }

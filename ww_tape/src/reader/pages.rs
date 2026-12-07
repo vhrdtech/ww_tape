@@ -7,9 +7,9 @@ use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece,
 use crate::chunk::u32_len;
 use crate::index::{
     DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey, PageRow,
-    TrackList,
+    STATE_TRACK_ID, TrackList,
 };
-use crate::{BlockError, MAX_BLOCK_LEN, TrackId};
+use crate::{BlockError, MAX_BLOCK_LEN, TrackId, TrackNum};
 
 /// A page of one list of a track's index entries in a piece: what its row says of them, and where they are.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -97,24 +97,38 @@ impl IndexPage {
     }
 }
 
-/// Which lists' pages a reader lists.
+/// Which lists a reader reads.
 #[derive(Copy, Clone, Debug)]
-enum Lists {
+pub(super) enum Lists {
     /// Every list of the piece.
     All,
     /// Every list of one track.
     Track(TrackId),
     /// One list of one track.
     One(TrackId, ListKey),
+    /// The lists of the state records ([STATE_TRACK_ID]) of one state track, 0: the definitions
+    /// ([ListKey::state_track]).
+    State(u32),
 }
 
 impl Lists {
     /// Whether the lists hold entry `e`.
-    fn hold(self, e: &IndexEntry) -> bool {
+    pub(super) fn hold(self, e: &IndexEntry) -> bool {
         match self {
             Self::All => true,
             Self::Track(id) => e.track_id == id,
             Self::One(id, key) => e.list() == (id, key),
+            Self::State(n) => e.track_id == STATE_TRACK_ID && ListKey::of(e).is_state_track(n),
+        }
+    }
+
+    /// The lists of final index head `ix` these are, in directory order: back to back.
+    pub(super) fn of(self, ix: &IndexBlock<'_>) -> Vec<TrackList> {
+        match self {
+            Self::All => ix.lists().collect(),
+            Self::Track(id) => ix.track_lists(id).collect(),
+            Self::One(id, key) => ix.list(id, key).into_iter().collect(),
+            Self::State(n) => ix.state_lists(n).collect(),
         }
     }
 }
@@ -166,20 +180,26 @@ impl<S: ByteSource> TapeReader<S> {
         self.pages_of(i, Lists::All)
     }
 
+    /// The pages of the definitions in piece `i`, the state records of track 0 ([ListKey::state_track] 0), as
+    /// [Self::track_pages] gives them: what an open reads, and no page of puts.
+    pub fn definition_pages(&self, i: usize) -> R<Vec<IndexPage>, S> {
+        self.pages_of(i, Lists::State(0))
+    }
+
+    /// The pages of the puts to state track `track` in piece `i` ([ListKey::state_track]), as [Self::track_pages]
+    /// gives them. Each row states the smallest and largest tick of its puts: a lookup by tick keeps the pages whose
+    /// rows reach it ([PageRow::reaches_ticks]).
+    pub fn state_pages(&self, i: usize, track: TrackNum) -> R<Vec<IndexPage>, S> {
+        self.pages_of(i, Lists::State(track.get()))
+    }
+
     /// The pages of `lists` in piece `i`.
     fn pages_of(&self, i: usize, which: Lists) -> R<Vec<IndexPage>, S> {
         let p = self.piece(i)?;
         if let Some(e) = &p.entries {
             return Ok(held_pages(e, which));
         }
-        let blocks = self.final_heads(p, |off, ix| {
-            let lists: Vec<TrackList> = match which {
-                Lists::All => ix.lists().collect(),
-                Lists::Track(id) => ix.track_lists(id).collect(),
-                Lists::One(id, key) => ix.list(id, key).into_iter().collect(),
-            };
-            self.final_pages(p, off, ix, &lists)
-        })?;
+        let blocks = self.final_heads(p, |off, ix| self.final_pages(p, off, ix, &which.of(ix)))?;
         Ok(blocks.into_iter().flatten().collect())
     }
 

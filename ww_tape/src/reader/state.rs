@@ -3,13 +3,19 @@
 //!
 //! A lookup goes by the index's entries of state records ([StateEntry]), sorted by slot and by hash once per piece
 //! and kept in the reader's cache, at most [STATE_CACHE_MAX] entries over all pieces (a setting), the least recently
-//! used piece out first: the newest entry of the slot whose block starts before the place, then the next older
+//! used piece out first. A lookup of a definition reads the definitions' lists alone, one of a state track's records
+//! that track's lists alone ([ListKey::state_track](crate::index::ListKey::state_track)); one by hash reads every
+//! state entry, and so does a lookup whose record is of a group of puts, to find the group's blocks. A lookup goes
+//! to the newest entry of the slot whose block starts before the place, then the next older
 //! when that block doesn't read or its record isn't the one the entry names. What didn't read is listed ([Lost]), and
 //! so are the stretches between the record and the place the index doesn't cover (gaps a scan read past, what lies
 //! past a cut): a record there may be newer. Damage is never an error. A lookup reads each block once and spends at
 //! most [STATE_READ_MAX] bytes (a setting), coded, decoded and held; it keeps only the records it may return. A coded
 //! body's decoded length is charged before it is decoded. A lookup whose budget runs out stops there and says so
 //! ([Lookup::spent]): that is not damage, and no block is listed lost for it.
+//!
+//! A lookup by tick ([TapeReader::state_at_tick]) reads the pages of the state track's puts whose rows reach the
+//! tick ([TapeReader::state_pages]), newest tick first, and stops where no page left can hold a newer one.
 //!
 //! A keyed state track's keys are slots of their own ([Slot::Keyed]), sorted by [KeyId]: a key's records and a key
 //! range are found from the index ([TapeReader::key_entries], [TapeReader::key_slots]), and only the records a lookup
@@ -20,10 +26,11 @@ use crate::TrackId;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::ops::Range;
+use core::ops::{Range, RangeInclusive};
 use shrink_wrap::prelude::DeserializeShrinkWrap;
 
-use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, wide};
+use super::pages::{IndexPage, Lists};
+use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, wide};
 use crate::TrackNum;
 use crate::index::{IndexEntry, STATE_TRACK_ID, StateEntry};
 use crate::piece::TrackStart;
@@ -42,7 +49,7 @@ pub const STATE_READ_MAX: exact_units::Bytes<u64> = exact_units::Bytes::new(1 <<
 pub const STATE_CACHE_MAX: exact_units::Count<exact_units::units::Entry, u64> =
     exact_units::Count::new(1 << 21);
 
-/// A reader's sorted state entries by piece, at most `max` entries over all pieces, the least recently used piece
+/// A reader's sorted state entries by piece and scope, at most `max` entries over all pieces, the least recently used
 /// out first.
 #[derive(Debug)]
 pub(super) struct StateCache {
@@ -60,8 +67,8 @@ struct Cached {
     entries: usize,
     /// Counts lookups: a piece's last use
     uses: u64,
-    /// By piece start: its last use and its sorted entries
-    pieces: BTreeMap<u64, (u64, Arc<StateIndex>)>,
+    /// By piece start and scope: its last use and its sorted entries
+    pieces: BTreeMap<(u64, Scope), (u64, Arc<StateIndex>)>,
 }
 
 impl StateCache {
@@ -90,20 +97,20 @@ impl StateCache {
         f(&mut held)
     }
 
-    /// The sorted entries of the piece starting at `start`, if held: now its most recent use.
-    fn get(&self, start: u64) -> Option<Arc<StateIndex>> {
+    /// The sorted entries of `scope` of the piece starting at `start`, if held: now their most recent use.
+    fn get(&self, start: u64, scope: Scope) -> Option<Arc<StateIndex>> {
         self.with(|c| {
             c.uses = c.uses.wrapping_add(1);
             let uses = c.uses;
-            let (used, ix) = c.pieces.get_mut(&start)?;
+            let (used, ix) = c.pieces.get_mut(&(start, scope))?;
             *used = uses;
             Some(Arc::clone(ix))
         })
     }
 
-    /// Hold `ix` for the piece starting at `start`, the least recently used pieces out to make room; not held when
-    /// it alone is over the budget. Another thread's entries for the piece, put meanwhile, are the same.
-    fn put(&self, start: u64, ix: StateIndex) -> Arc<StateIndex> {
+    /// Hold `ix` for `scope` of the piece starting at `start`, the least recently used out to make room; not held
+    /// when it alone is over the budget. Another thread's entries for the piece, put meanwhile, are the same.
+    fn put(&self, start: u64, scope: Scope, ix: StateIndex) -> Arc<StateIndex> {
         let ix = Arc::new(ix);
         let n = ix.entries.len();
         if n > self.max {
@@ -112,7 +119,7 @@ impl StateCache {
         self.with(|c| {
             c.uses = c.uses.wrapping_add(1);
             let uses = c.uses;
-            if let Some((used, held)) = c.pieces.get_mut(&start) {
+            if let Some((used, held)) = c.pieces.get_mut(&(start, scope)) {
                 *used = uses;
                 return Arc::clone(held);
             }
@@ -130,7 +137,7 @@ impl StateCache {
                 }
             }
             c.entries = c.entries.saturating_add(n);
-            c.pieces.insert(start, (uses, Arc::clone(&ix)));
+            c.pieces.insert((start, scope), (uses, Arc::clone(&ix)));
             ix
         })
     }
@@ -138,7 +145,33 @@ impl StateCache {
     /// The entries held over all pieces, and the starts of the pieces held.
     #[cfg(test)]
     pub(super) fn held(&self) -> (usize, Vec<u64>) {
-        self.with(|c| (c.entries, c.pieces.keys().copied().collect()))
+        self.with(|c| {
+            (
+                c.entries,
+                c.pieces.keys().map(|(start, _)| *start).collect(),
+            )
+        })
+    }
+}
+
+/// Which state entries of a piece an index sorts: the lists it reads.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Scope {
+    /// Every state entry.
+    All,
+    /// The definitions, the records of track 0.
+    Definitions,
+    /// The records of one state track, keyed or not.
+    Track(TrackNum),
+}
+
+impl Scope {
+    /// The scope that lists the records of `slot`.
+    fn of(slot: Slot) -> Self {
+        match slot {
+            Slot::State { track } | Slot::Keyed { track, .. } => Self::Track(track),
+            _ => Self::Definitions,
+        }
     }
 }
 
@@ -494,16 +527,45 @@ enum Taken {
     Spent,
 }
 
+/// The records a lookup may return.
+#[derive(Copy, Clone, Debug)]
+enum Wanted<'w> {
+    /// These, by slot and hash
+    Items(&'w BTreeSet<(Slot, ItemHash)>),
+    /// Every record of one slot
+    Slot(Slot),
+}
+
+impl Wanted<'_> {
+    fn takes(&self, slot: Slot, hash: ItemHash) -> bool {
+        match self {
+            Self::Items(items) => items.contains(&(slot, hash)),
+            Self::Slot(s) => *s == slot,
+        }
+    }
+}
+
 /// What a lookup read: what it made of each block by offset.
 struct Reads<'w> {
     blocks: BTreeMap<u64, Read>,
-    /// The records the lookup may return, by slot and hash
-    wanted: &'w BTreeSet<(Slot, ItemHash)>,
+    /// The records the lookup may return
+    wanted: Wanted<'w>,
     /// What it may still spend
     left: u64,
+    /// Every state entry of the piece, sorted once a block of a group of puts asks for its group's blocks
+    all: Option<Arc<StateIndex>>,
 }
 
-impl Reads<'_> {
+impl<'w> Reads<'w> {
+    fn new(wanted: Wanted<'w>, left: u64) -> Self {
+        Self {
+            blocks: BTreeMap::new(),
+            wanted,
+            left,
+            all: None,
+        }
+    }
+
     /// Spend `n` bytes; false when they don't fit what is left.
     fn spend(&mut self, n: u64) -> bool {
         match self.left.checked_sub(n) {
@@ -519,28 +581,127 @@ impl Reads<'_> {
 impl<S: ByteSource> TapeReader<S> {
     /// The index entries of piece `i`'s state records, in file order.
     pub fn state_entries(&self, i: usize) -> R<Vec<(IndexEntry, StateEntry)>, S> {
-        Ok(self.state_index(i)?.entries.clone())
+        Ok(self.state_index(i, Scope::All)?.entries.clone())
     }
 
-    /// Piece `i`'s state entries sorted: from the reader's cache, or sorted and put there.
-    fn state_index(&self, i: usize) -> R<Arc<StateIndex>, S> {
-        let start = self.piece(i)?.start;
-        if let Some(ix) = self.states.get(start) {
+    /// Piece `i`'s state entries of `scope` sorted: from the reader's cache, or read from their lists, sorted and put
+    /// there.
+    fn state_index(&self, i: usize, scope: Scope) -> R<Arc<StateIndex>, S> {
+        let p = self.piece(i)?;
+        if let Some(ix) = self.states.get(p.start, scope) {
             return Ok(ix);
         }
-        let entries: Vec<(IndexEntry, StateEntry)> = self
-            .track_entries(i, STATE_TRACK_ID)?
+        let listed = match scope {
+            Scope::All => self.track_entries(i, STATE_TRACK_ID)?,
+            Scope::Definitions => self.entries_of(p, Lists::State(0))?,
+            Scope::Track(t) => self.entries_of(p, Lists::State(t.get()))?,
+        };
+        let entries: Vec<(IndexEntry, StateEntry)> = listed
             .into_iter()
             .filter_map(|e| Some((e, e.state()?)))
             .collect();
-        Ok(self.states.put(start, StateIndex::new(entries)))
+        Ok(self.states.put(p.start, scope, StateIndex::new(entries)))
+    }
+
+    /// The state entries of piece `i` that state track `track` holds, keyed or not, whose ticks lie in `ticks`, in
+    /// file order. Only the pages of the track's puts whose rows reach `ticks` are read ([Self::state_pages]).
+    pub fn state_entries_in(
+        &self,
+        i: usize,
+        track: TrackNum,
+        ticks: RangeInclusive<i64>,
+    ) -> R<Vec<(IndexEntry, StateEntry)>, S> {
+        let (from, to) = (*ticks.start(), *ticks.end());
+        let mut out = Vec::new();
+        for page in self.state_pages(i, track)? {
+            if page.row.reaches_ticks(from, to) {
+                out.extend(self.page_entries(i, &page)?);
+            }
+        }
+        let p = self.piece(i)?;
+        Ok(in_order(p, out)?
+            .into_iter()
+            .filter_map(|e| Some((e, e.state()?)))
+            .filter(|(_, s)| ticks.contains(&s.ticks))
+            .collect())
+    }
+
+    /// The record of `slot` in force at tick `tick` in piece `i`: of the slot's records, the one of the largest tick
+    /// at most `tick`, of those the last in the file; an older one where that block doesn't read. A record of track
+    /// 0 is at tick 0.
+    ///
+    /// Only pages whose rows reach `tick` are read ([Self::state_pages], [Self::definition_pages]), the newest
+    /// first, until no page left can hold a newer record. Its `uncovered` stretches are those of the whole piece: a
+    /// record there may be newer by tick wherever it lies.
+    pub fn state_at_tick(&self, i: usize, slot: Slot, tick: i64) -> R<Lookup, S> {
+        let pages = match Scope::of(slot) {
+            Scope::Track(t) => self.state_pages(i, t)?,
+            _ => self.definition_pages(i)?,
+        };
+        // the pages that may hold a record at or before the tick, by the newest tick they may hold
+        let newest = |p: &IndexPage| p.row.last_tick.min(tick);
+        let mut pages: Vec<IndexPage> = pages
+            .into_iter()
+            .filter(|p| p.row.first_tick <= tick)
+            .collect();
+        pages.sort_by_key(|p| core::cmp::Reverse(newest(p)));
+        let mut pages = pages.into_iter().peekable();
+        let mut candidates: Vec<(IndexEntry, StateEntry)> = Vec::new();
+        let mut reads = Reads::new(Wanted::Slot(slot), self.state_read_max);
+        let mut found = Lookup::default();
+        loop {
+            // read the pages until none left can hold a record newer than the newest candidate
+            while let Some(page) = pages.next_if(|p| {
+                candidates
+                    .iter()
+                    .map(|(_, s)| s.ticks)
+                    .max()
+                    .is_none_or(|c| newest(p) >= c)
+            }) {
+                let entries = self.page_entries(i, &page)?;
+                candidates.extend(
+                    entries
+                        .into_iter()
+                        .filter_map(|e| Some((e, e.state()?)))
+                        .filter(|(_, s)| s.slot == slot && s.ticks <= tick),
+                );
+            }
+            let Some(best) = candidates
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, (e, s))| (s.ticks, e.offset))
+                .map(|(k, _)| k)
+            else {
+                break;
+            };
+            let (e, s) = candidates.swap_remove(best);
+            match self.take(i, &e, &s, &mut reads)? {
+                Taken::Item(item) => {
+                    found.item = Some(item);
+                    break;
+                }
+                Taken::Lost => found.lost.push(Lost {
+                    offset: e.offset,
+                    slot,
+                }),
+                Taken::Spent => {
+                    found.spent = true;
+                    break;
+                }
+            }
+        }
+        found.uncovered = uncovered(self.piece(i)?, 0..u64::MAX);
+        if let Slot::Keyed { track, .. } = slot {
+            found.not_carried = self.key_not_carried(i, track, &found)?;
+        }
+        Ok(found)
     }
 
     /// The record of `slot` in force at `offset` in piece `i`: the newest one whose block starts before `offset`.
     pub fn state_at(&self, i: usize, slot: Slot, offset: u64) -> R<Lookup, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::of(slot))?;
         let candidates: Vec<&(IndexEntry, StateEntry)> = ix.of_slot(slot, offset).rev().collect();
-        let mut found = self.first_good(i, &ix, &candidates)?;
+        let mut found = self.first_good(i, &candidates)?;
         let from = found.item.as_ref().map_or(0, |s| s.offset);
         found.uncovered = uncovered(self.piece(i)?, from..offset);
         if let Slot::Keyed { track, .. } = slot {
@@ -552,16 +713,16 @@ impl<S: ByteSource> TapeReader<S> {
     /// The hash of the record of `slot` in force at `offset` in piece `i`, from the index alone: the newest one whose
     /// block starts before `offset`.
     pub(super) fn hash_at(&self, i: usize, slot: Slot, offset: u64) -> R<Option<ItemHash>, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::of(slot))?;
         Ok(ix.of_slot(slot, offset).next_back().map(|(_, s)| s.hash))
     }
 
     /// The newest record of piece `i` whose item hashes to `hash`, of any slot. Its `uncovered` stretches run from
     /// the record to the piece's end.
     pub fn item_by_hash(&self, i: usize, hash: ItemHash) -> R<Lookup, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::All)?;
         let candidates: Vec<&(IndexEntry, StateEntry)> = ix.of_hash(hash).rev().collect();
-        let mut found = self.first_good(i, &ix, &candidates)?;
+        let mut found = self.first_good(i, &candidates)?;
         let from = found.item.as_ref().map_or(0, |s| s.offset);
         found.uncovered = uncovered(self.piece(i)?, from..u64::MAX);
         Ok(found)
@@ -584,7 +745,7 @@ impl<S: ByteSource> TapeReader<S> {
         offset: u64,
         of: impl Fn(&Slot) -> bool,
     ) -> R<DefinitionsAt, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::Definitions)?;
         let slots = ix.slots(offset, |s| {
             s.is_definition() && (of(s) || *s == Slot::Producer)
         });
@@ -592,15 +753,11 @@ impl<S: ByteSource> TapeReader<S> {
             .iter()
             .flat_map(|slot| ix.of_slot(*slot, offset).map(|(_, s)| (s.slot, s.hash)))
             .collect();
-        let mut reads = Reads {
-            blocks: BTreeMap::new(),
-            wanted: &wanted,
-            left: self.state_read_max,
-        };
+        let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
         let mut out = DefinitionsAt::default();
         'slots: for slot in slots {
             for (e, s) in ix.of_slot(slot, offset).rev() {
-                match self.take(i, &ix, e, s, &mut reads)? {
+                match self.take(i, e, s, &mut reads)? {
                     Taken::Item(item) => {
                         out.items.insert(slot, item);
                         break;
@@ -652,13 +809,13 @@ impl<S: ByteSource> TapeReader<S> {
     /// The newest record of every state track in piece `i` that reads, by track number: what a chain resumed after
     /// the piece goes on from. A slot whose records don't read, or past the budget, is left out.
     pub(crate) fn states_in(&self, i: usize) -> R<Vec<StateItem>, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::All)?;
         let slots = ix.slots(u64::MAX, |s| matches!(s, Slot::State { .. }));
         let mut out = Vec::new();
         for slot in slots {
             let candidates: Vec<&(IndexEntry, StateEntry)> =
                 ix.of_slot(slot, u64::MAX).rev().collect();
-            if let Some(item) = self.first_good(i, &ix, &candidates)?.item {
+            if let Some(item) = self.first_good(i, &candidates)?.item {
                 out.push(item);
             }
         }
@@ -667,7 +824,7 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// The keyed state tracks with records in piece `i`, from the index alone.
     pub(crate) fn keyed_tracks_in(&self, i: usize) -> R<BTreeSet<TrackNum>, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::All)?;
         Ok(ix
             .slots(u64::MAX, |s| matches!(s, Slot::Keyed { .. }))
             .into_iter()
@@ -689,7 +846,7 @@ impl<S: ByteSource> TapeReader<S> {
         let Some(key) = KeyId::of(key) else {
             return Ok(Vec::new());
         };
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::Track(track))?;
         Ok(ix
             .of_slot(Slot::Keyed { track, key }, u64::MAX)
             .copied()
@@ -701,17 +858,14 @@ impl<S: ByteSource> TapeReader<S> {
     pub fn key_at(&self, i: usize, track: TrackNum, key: &[u8], offset: u64) -> R<Lookup, S> {
         let mut found = Lookup::default();
         if let Some(id) = KeyId::of(key) {
-            let ix = self.state_index(i)?;
+            let ix = self.state_index(i, Scope::Track(track))?;
             let slot = Slot::Keyed { track, key: id };
             let candidates: Vec<&(IndexEntry, StateEntry)> =
                 ix.of_slot(slot, offset).rev().collect();
-            let mut reads = Reads {
-                blocks: BTreeMap::new(),
-                wanted: &candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect(),
-                left: self.state_read_max,
-            };
+            let wanted = candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect();
+            let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
             for (e, s) in candidates {
-                match self.take(i, &ix, e, s, &mut reads)? {
+                match self.take(i, e, s, &mut reads)? {
                     Taken::Item(item) if is_key(&item, key) => {
                         found.item = Some(item);
                         break;
@@ -739,17 +893,14 @@ impl<S: ByteSource> TapeReader<S> {
     pub fn key_history(&self, i: usize, track: TrackNum, key: &[u8], before: u64) -> R<History, S> {
         let mut out = History::default();
         if let Some(id) = KeyId::of(key) {
-            let ix = self.state_index(i)?;
+            let ix = self.state_index(i, Scope::Track(track))?;
             let slot = Slot::Keyed { track, key: id };
             let candidates: Vec<&(IndexEntry, StateEntry)> =
                 ix.of_slot(slot, before).rev().collect();
-            let mut reads = Reads {
-                blocks: BTreeMap::new(),
-                wanted: &candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect(),
-                left: self.state_read_max,
-            };
+            let wanted = candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect();
+            let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
             for (e, s) in candidates {
-                match self.take(i, &ix, e, s, &mut reads)? {
+                match self.take(i, e, s, &mut reads)? {
                     Taken::Item(item) if is_key(&item, key) => out.items.push(item),
                     Taken::Item(_) => {}
                     Taken::Lost => out.lost.push(Lost {
@@ -783,7 +934,7 @@ impl<S: ByteSource> TapeReader<S> {
         prefix: &[u8],
         offset: u64,
     ) -> R<Vec<KeySlot>, S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::Track(track))?;
         Ok(ix
             .key_slots(track, prefix, offset)
             .into_iter()
@@ -813,7 +964,7 @@ impl<S: ByteSource> TapeReader<S> {
         prefix: &[u8],
         offset: u64,
     ) -> R<(KeysAt, Vec<StateItem>), S> {
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::Track(track))?;
         // the index's deletion mark is not taken: the record read decides whether the key lives
         let slots: Vec<Slot> = ix
             .key_slots(track, prefix, offset)
@@ -824,16 +975,12 @@ impl<S: ByteSource> TapeReader<S> {
             .iter()
             .flat_map(|slot| ix.of_slot(*slot, offset).map(|(_, s)| (s.slot, s.hash)))
             .collect();
-        let mut reads = Reads {
-            blocks: BTreeMap::new(),
-            wanted: &wanted,
-            left: self.state_read_max,
-        };
+        let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
         let mut out = KeysAt::default();
         let mut deleted = Vec::new();
         'slots: for slot in slots {
             for (e, s) in ix.of_slot(slot, offset).rev() {
-                match self.take(i, &ix, e, s, &mut reads)? {
+                match self.take(i, e, s, &mut reads)? {
                     Taken::Item(item) => {
                         if let Some(k) = item.keyed()
                             && k.key.starts_with(prefix)
@@ -930,7 +1077,7 @@ impl<S: ByteSource> TapeReader<S> {
             return Ok(true);
         }
         // the mark holds only with the carry it promises: torn by a crash, or never written, the keys aren't there
-        let ix = self.state_index(i)?;
+        let ix = self.state_index(i, Scope::Definitions)?;
         Ok(!self.carry_defines(i, &ix, Slot::Track { number: track })?)
     }
 
@@ -945,22 +1092,13 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The first of `candidates` (newest first) whose record reads and is the one its entry names.
-    fn first_good(
-        &self,
-        i: usize,
-        ix: &StateIndex,
-        candidates: &[&(IndexEntry, StateEntry)],
-    ) -> R<Lookup, S> {
+    fn first_good(&self, i: usize, candidates: &[&(IndexEntry, StateEntry)]) -> R<Lookup, S> {
         let wanted: BTreeSet<(Slot, ItemHash)> =
             candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect();
-        let mut reads = Reads {
-            blocks: BTreeMap::new(),
-            wanted: &wanted,
-            left: self.state_read_max,
-        };
+        let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
         let mut found = Lookup::default();
         for (e, s) in candidates {
-            match self.take(i, ix, e, s, &mut reads)? {
+            match self.take(i, e, s, &mut reads)? {
                 Taken::Item(item) => {
                     found.item = Some(item);
                     break;
@@ -981,14 +1119,7 @@ impl<S: ByteSource> TapeReader<S> {
     /// The record entry `e` (listing `s`) names, its block read once into `reads`: the first of the block's records
     /// of the entry's slot and hash. Lost when the block doesn't read or holds no such record, and when a block of
     /// its group doesn't ([Self::group_reads]).
-    fn take(
-        &self,
-        i: usize,
-        ix: &StateIndex,
-        e: &IndexEntry,
-        s: &StateEntry,
-        reads: &mut Reads<'_>,
-    ) -> R<Taken, S> {
+    fn take(&self, i: usize, e: &IndexEntry, s: &StateEntry, reads: &mut Reads<'_>) -> R<Taken, S> {
         let kept = match self.read_once(i, e, reads)? {
             Read::Kept { records, .. } => records,
             Read::Spent => return Ok(Taken::Spent),
@@ -1007,7 +1138,7 @@ impl<S: ByteSource> TapeReader<S> {
             at: *at,
             item: item.clone(),
         };
-        Ok(match self.group_reads(i, ix, e, reads)? {
+        Ok(match self.group_reads(i, e, reads)? {
             Read::Kept { .. } => Taken::Item(item),
             Read::Spent => Taken::Spent,
             Read::Bad => Taken::Lost,
@@ -1033,14 +1164,9 @@ impl<S: ByteSource> TapeReader<S> {
     /// one before by the rule a resume keeps too ([crate::group_marks]). A block of puts
     /// that doesn't read hides its marks, so before a block of a group without a start it may be of the group: Bad,
     /// as a scan drops such blocks after damage. So is a group whose first block is missing. A group of more than [RUN_BLOCKS_MAX](crate::RUN_BLOCKS_MAX) blocks
-    /// is no group a writer makes: Bad.
-    fn group_reads(
-        &self,
-        i: usize,
-        ix: &StateIndex,
-        e: &IndexEntry,
-        reads: &mut Reads<'_>,
-    ) -> R<Read, S> {
+    /// is no group a writer makes: Bad. The group's blocks are found among every state entry of the piece, sorted
+    /// once per lookup that meets a group: a group's blocks may hold puts to any state track.
+    fn group_reads(&self, i: usize, e: &IndexEntry, reads: &mut Reads<'_>) -> R<Read, S> {
         use crate::group_marks::{Link, Marks, link};
         let whole = Read::Kept {
             flags: 0,
@@ -1056,6 +1182,13 @@ impl<S: ByteSource> TapeReader<S> {
         };
         let Some(mine) = mine.filter(|m| m.group) else {
             return Ok(whole);
+        };
+        let ix = if let Some(all) = &reads.all {
+            Arc::clone(all)
+        } else {
+            let all = self.state_index(i, Scope::All)?;
+            reads.all = Some(Arc::clone(&all));
+            all
         };
         let mut steps = 0usize;
         // backwards: the blocks of the group the block goes on, back to its first
@@ -1146,7 +1279,7 @@ fn kept(block: &Block<'_>, e: &IndexEntry, reads: &mut Reads<'_>) -> Read {
             continue;
         };
         let hash = ItemHash::of(r.item);
-        if reads.wanted.contains(&(slot, hash)) {
+        if reads.wanted.takes(slot, hash) {
             if !reads.spend(wide(r.item.len())) {
                 return Read::Spent;
             }
@@ -1230,11 +1363,7 @@ mod tests {
     }
 
     fn reads(wanted: &BTreeSet<(Slot, ItemHash)>, left: u64) -> Reads<'_> {
-        Reads {
-            blocks: BTreeMap::new(),
-            wanted,
-            left,
-        }
+        Reads::new(Wanted::Items(wanted), left)
     }
 
     /// A coded block costs its decoded bytes and the records kept, not its coded length: a budget that covers the
@@ -1374,19 +1503,19 @@ mod tests {
             StateIndex::new((0..n).map(|k| entry(k, slot, b"x")).collect())
         };
         let cache = StateCache::new(10);
-        cache.put(100, index(4));
-        cache.put(200, index(4));
+        cache.put(100, Scope::All, index(4));
+        cache.put(200, Scope::All, index(4));
         assert_eq!(cache.held(), (8, alloc::vec![100, 200]));
         // piece 100 used: piece 200 is the least recently used
-        assert!(cache.get(100).is_some());
-        cache.put(300, index(4));
+        assert!(cache.get(100, Scope::All).is_some());
+        cache.put(300, Scope::All, index(4));
         assert_eq!(cache.held(), (8, alloc::vec![100, 300]));
-        assert!(cache.get(200).is_none());
+        assert!(cache.get(200, Scope::All).is_none());
         // one piece over the budget alone: returned, not held
-        assert_eq!(cache.put(400, index(11)).entries.len(), 11);
+        assert_eq!(cache.put(400, Scope::All, index(11)).entries.len(), 11);
         assert_eq!(cache.held(), (8, alloc::vec![100, 300]));
         // a piece that takes the whole budget leaves nothing else
-        cache.put(500, index(10));
+        cache.put(500, Scope::All, index(10));
         assert_eq!(cache.held(), (10, alloc::vec![500]));
     }
 

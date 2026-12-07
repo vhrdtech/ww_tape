@@ -1658,29 +1658,21 @@ impl<S: ByteSource> TapeReader<S> {
     /// head and that list's entries.
     pub fn list_entries(&self, i: usize, track_id: TrackId, key: ListKey) -> R<Vec<IndexEntry>, S> {
         let p = self.piece(i)?;
-        let entries = self.entries_of(p, track_id, Some(key))?;
+        let entries = self.entries_of(p, pages::Lists::One(track_id, key))?;
         ranges_in_order(p, &entries)?;
         Ok(entries)
     }
 
     /// [Self::track_entries] of piece `p`, the ranges unchecked.
     fn track_entries_unordered(&self, p: &PieceInfo, track_id: TrackId) -> R<Vec<IndexEntry>, S> {
-        self.entries_of(p, track_id, None)
+        self.entries_of(p, pages::Lists::Track(track_id))
     }
 
-    /// The entries of track `track_id` in piece `p`, of its list `key` or of every list for None, in file order; the
-    /// ranges unchecked. A closed piece reads the lists' entries in each final index block at once: a track's lists
-    /// lie back to back.
-    fn entries_of(
-        &self,
-        p: &PieceInfo,
-        track_id: TrackId,
-        key: Option<ListKey>,
-    ) -> R<Vec<IndexEntry>, S> {
-        let held =
-            |e: &IndexEntry| e.track_id == track_id && key.is_none_or(|k| ListKey::of(e) == k);
+    /// The entries of the lists `which` in piece `p`, in file order; the ranges unchecked. A closed piece reads the
+    /// lists' entries in each final index block at once: they lie back to back.
+    fn entries_of(&self, p: &PieceInfo, which: pages::Lists) -> R<Vec<IndexEntry>, S> {
         if let Some(e) = &p.entries {
-            return in_order(p, e.iter().filter(|e| held(e)).copied().collect());
+            return in_order(p, e.iter().filter(|e| which.hold(e)).copied().collect());
         }
         let mut out = Vec::new();
         let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
@@ -1690,10 +1682,7 @@ impl<S: ByteSource> TapeReader<S> {
             if ix.kind() != IndexKind::Final || ix.self_offset() != off {
                 return Err(ReadError::Index(IndexError::BadHead));
             }
-            let lists: Vec<TrackList> = match key {
-                Some(k) => ix.list(track_id, k).into_iter().collect(),
-                None => ix.track_lists(track_id).collect(),
-            };
+            let lists: Vec<TrackList> = which.of(&ix);
             if let (Some(first), Some(last)) = (lists.first(), lists.last()) {
                 let (from, _) = ix.list_range(first);
                 let (last_from, last_n) = ix.list_range(last);
