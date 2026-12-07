@@ -42,6 +42,7 @@ mod defs;
 pub mod fault;
 pub mod first_tape;
 pub mod handles;
+pub mod paged;
 pub mod producers;
 mod record;
 mod signals;

@@ -1080,6 +1080,16 @@ The pages in `docs/`.
 - Tested: `book_pages.rs`, `book.rs`; `just book-check`.
 - Docs: [For writers](docs/writers.md).
 
+### ✅ BOOK-9 book-reading-pages
+
+- The reading chapter reads a track through lists, pages and rows: `track_pages`, `list_pages` and `page_entries`.
+- It reads one summary level from its own list and takes group facts from page rows.
+- It builds the series timeline from stretches and looks up state by tick.
+- Its numbers come from `example_drive`'s `paged` steps, written to `docs/generated/paged.txt`.
+- Lives in: `docs/reading.md`, `docs/index_pages.md`, `docs/figures/seek.svg`, `examples/example_drive/src/paged.rs`.
+- Tested: `book_output_part_iv_finds_the_fault_and_prints_what_the_chapters_quote`; `just book-check`.
+- Refs: FMT-18, FMT-19, FMT-22, FMT-23, FMT-24.
+
 ## Example and cases (`EX`)
 
 The book's running example and its other cases: `example_drive`, `example_rf`, `example_ethernet`,

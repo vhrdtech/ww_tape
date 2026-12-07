@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- The reading chapter teaches pages, level lists, group facts, stretches and state by tick, from the drive's numbers (BOOK-9).
+
 ## [0.25.1] - 2026-12-07
 
 ### Features

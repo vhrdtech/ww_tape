@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use example_capture::about;
-use example_drive::fault::{BEFORE_US, Fault, fault_us};
+use example_drive::fault::{BEFORE_US, Fault, Read, fault_us};
 use example_drive::{Drive, EMERGENCY_ID, LIMIT_MA, Mode, grouped};
 
 #[test]
@@ -18,6 +18,7 @@ fn book_output_part_iv_finds_the_fault_and_prints_what_the_chapters_quote() {
     let recording = Drive::full().record().expect("the hour records");
     let f = Fault::find(&recording.pieces).expect("the fault is found");
     ww_tape_book_outputs::check("fault.txt", &f.to_string());
+    ww_tape_book_outputs::check("paged.txt", &f.paged.to_string());
 
     rounded_on_the_pages(&f);
     assert_eq!(f.opened.piece, 3, "the fault is in the last of four pieces");
@@ -241,7 +242,82 @@ fn rounded_on_the_pages(f: &Fault) {
                 f.same_read.reads
             ),
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(paged_phrases(f, &page("index_pages.md"), &reading))
+    {
         assert!(text.contains(&phrase), "docs/{name} says {phrase:?}");
     }
+}
+
+/// What the reading chapter says of the paged path, as the program prints it.
+fn paged_phrases<'a>(
+    f: &Fault,
+    pages: &'a String,
+    reading: &'a String,
+) -> Vec<(&'static str, &'a String, String)> {
+    use ww_tape::BlockKind;
+    let p = &f.paged;
+    let kept = &p.facts.kept;
+    let read = |r: &Read| format!("{} in {} reads", about(r.bytes), r.reads);
+    let lists = &p.lists.lists;
+    assert_eq!(lists.len(), 6, "the page says six lists");
+    assert_eq!(
+        (kept.copies, kept.gaps),
+        (0, 1),
+        "the page says no copy and one gap"
+    );
+    let chunks = lists.iter().find(|(k, ..)| k.kind == BlockKind::Series);
+    let chunks = chunks.expect("the chunks are a list");
+    let levels: Vec<String> = lists
+        .iter()
+        .filter(|(k, ..)| k.kind == BlockKind::Summary)
+        .map(|(_, _, entries)| entries.to_string())
+        .collect();
+    let (last, rest) = levels.split_last().expect("summary levels");
+    assert_eq!(p.window.taken, 1, "the page says only one page reaches");
+    let phrases = [
+        format!("Its {} chunks are one", chunks.2),
+        format!("with {} and {last} entries", rest.join(", ")),
+        format!("Listing the pages reads about {}", read(&p.lists.read)),
+        format!(
+            "Its {} blocks in the four pieces take about {}",
+            p.level.entries,
+            read(&p.level.read)
+        ),
+        format!(
+            "The whole lists of the same four pieces take about {}",
+            read(&f.overview.index_read)
+        ),
+        format!(
+            "Of the {} pages of `phase_a`'s chunks, only one reaches",
+            p.window.of
+        ),
+        format!("This takes about {}", read(&p.window.read)),
+        format!(
+            "state {} chunks of {} samples in about {} of blocks, with no copy and one gap",
+            kept.kept,
+            grouped(kept.items.get()),
+            about(kept.bytes.get())
+        ),
+        format!("Reading the rows takes about {}", read(&p.facts.read)),
+        format!(
+            "one stretch, from sample {} to {}",
+            grouped(p.stretches.samples.0),
+            grouped(p.stretches.samples.1)
+        ),
+        format!("It takes about {}", read(&p.stretches.read)),
+        format!(
+            "Its {} reads, about {}, are",
+            p.stretches.timeline_read.reads,
+            about(p.stretches.timeline_read.bytes)
+        ),
+    ];
+    let state = [
+        format!("reading about {}", read(&p.state.read)),
+        format!("by reading about {}", read(&p.state.recent_read)),
+    ];
+    let on_pages = phrases.into_iter().map(|p| ("index_pages.md", pages, p));
+    let in_reading = state.into_iter().map(|p| ("reading.md", reading, p));
+    on_pages.chain(in_reading).collect()
 }

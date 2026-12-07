@@ -246,6 +246,11 @@ short = "Puts on several state tracks or keys that a reader takes all together o
 chapter = "../state/"
 
 [[term]]
+name = "group facts"
+short = "What a reader that keeps one chunk per first item takes of a set of index entries: chunks kept, copies, items, bytes, gaps and the step."
+chapter = "../index_pages/"
+
+[[term]]
 name = "handle"
 forms = ["handles"]
 short = "What a producer holds to write through a mux: it takes one kind of data, makes finished units of it and sends them into the mux's queue."
@@ -256,6 +261,18 @@ name = "index entry"
 forms = ["index entries"]
 short = "One line of an index block: where a block lies, its kind, its track, and the items and ticks it holds."
 chapter = "../reading/"
+
+[[term]]
+name = "index list"
+forms = ["index lists"]
+short = "The index entries of one track of one block kind, summary tree and level, in file order; the final index states each list apart."
+chapter = "../index_pages/"
+
+[[term]]
+name = "index page"
+forms = ["index pages"]
+short = "Up to 64 consecutive entries of an index list, with a row that states their CRC and the items and ticks they cover."
+chapter = "../index_pages/"
 
 [[term]]
 name = "integrity level"
@@ -338,6 +355,12 @@ name = "owner id"
 forms = ["owner ids"]
 short = "A 32-byte id that the application chooses and every piece head, close and tail of its chain carries."
 chapter = "../pieces/"
+
+[[term]]
+name = "page row"
+forms = ["page rows"]
+short = "What a final index states of one page of a list: the CRC of its entries, their item and tick bounds and their group facts."
+chapter = "../index_pages/"
 
 [[term]]
 name = "part"
@@ -558,6 +581,12 @@ name = "store"
 forms = ["stores"]
 short = "A set of sinks for the pieces of a chain, such as a directory of files; any type that implements `PieceStore`; the book never uses store as a verb."
 chapter = "../writing/"
+
+[[term]]
+name = "stretch"
+forms = ["stretches"]
+short = "A run of a series track's samples on one grid at one scale, as the final index states it without a chunk head."
+chapter = "../index_pages/"
 
 [[term]]
 name = "summary"

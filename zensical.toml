@@ -49,6 +49,7 @@ nav = [
             },
             { "Reading" = [
                     "reading.md",
+                    "index_pages.md",
                     "events.md",
                     "series.md",
                     "summaries.md"

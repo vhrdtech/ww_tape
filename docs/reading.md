@@ -24,6 +24,12 @@ runs each step on that recording and counts the bytes it reads. `cargo run -p ex
     --8<-- "docs/generated/fault.txt"
     ```
 
+??? example "What the same program prints for the paged steps"
+
+    ```text
+    --8<-- "docs/generated/paged.txt"
+    ```
+
 ## Byte sources
 
 A [[reader]], [`TapeReader`], reads a [[tape]] through a [[byte source]]: anything with a length that reads bytes at an
@@ -54,7 +60,7 @@ backwards:
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/figures/seek.svg"
 <figcaption>Above, a closed piece: the reader reads the tail (1), the close (2), the final index's directory (3) and
-one track's list, then (4) only the needed blocks. Below, an unclosed piece: the newest checkpoint and its back
+one list's page rows (4), then (5) one page of entries and only the blocks it names. Below, an unclosed piece: the newest checkpoint and its back
 pointers list every earlier block, and the reader scans the blocks after it.</figcaption>
 </figure>
 
@@ -85,8 +91,8 @@ with [`TapeReader::open_with`] and [`Medium::Raw`]; [Where the data ends on a ra
 
 ## Finding blocks through the index
 
-The [[final index]] of a closed piece lists every [[block]] with an [[index entry]], and the entries of one track lie
-together. An entry says where the block is and what it holds, so a reader picks blocks before it reads any:
+The [[final index]] of a closed piece lists every [[block]] with an [[index entry]]. An entry says where the block is
+and what it holds, so a reader picks blocks before it reads any:
 
 | Field of [`IndexEntry`] | What it says |
 |---|---|
@@ -95,9 +101,11 @@ together. An entry says where the block is and what it holds, so a reader picks 
 | `first_item`, `count` | the [[item numbers]] the block holds |
 | `first_tick`, `last_tick`, `latest_end` | the ticks of its first and last item, and the latest end of any item |
 
-[`TapeReader::track_entries`] gives the entries of one track in file order. In a closed piece it reads the final
-index's directory and that track's list, each checked by its own CRC. It never walks the
-file. The example asks for `phase_a` in the second either side of the fault:
+### A track's whole list
+
+[`TapeReader::track_entries`] gives every entry of one track in file order. In a closed piece it reads the final
+index's head and that track's entries, each checked by its own CRC. It never walks the file. The example asks for
+`phase_a` in the second either side of the fault:
 
 ```rust
 --8<-- "examples/example_drive/src/fault.rs:find"
@@ -113,10 +121,10 @@ file. The example asks for `phase_a` in the second either side of the fault:
     --8<-- "examples/example_drive/src/fault.rs:found_item"
     ```
 
-`phase_a`'s list in the last piece holds 1 638 entries, its chunks and its summary blocks. The query keeps two of
-them, the chunks from 51:59.000 to 51:59.999 and from 52:00.000 to 52:00.999. It reads about 197 KB in 3 reads,
-almost all of them the track's list. A track with a chunk every second has a long list, and a reader that queries it
-often keeps the list in memory.
+`phase_a`'s entries in the last piece number 1 637, its chunks and its summary blocks. The query keeps two of them,
+the chunks from 51:59.000 to 51:59.999 and from 52:00.000 to 52:00.999. It reads about 197 KB in 3 reads, almost all
+of them the track's entries. A track with a chunk every second has a long list. [The next chapter](index_pages.md) reads
+only the part of it that a query needs.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_select.svg"
@@ -125,20 +133,6 @@ the ticks it covers, and the entries a query for the stretch around the fault re
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data, where a chunk covers a minute instead of
 a second.</figcaption>
 </figure>
-
-<figure class="ww-figure" markdown="1">
-![The fault in eventfull.](shots/fault-light.png#only-light){ width="880" loading="lazy" }
-![The fault in eventfull.](shots/fault-dark.png#only-dark){ width="880" loading="lazy" }
-<figcaption>What the query's two chunks hold, with the mode and the frames, as a viewer draws them. Above, 40 ms up to
-the fault: the current rises past its limit, and the mode turns to fault at 52:00.000. Below, 6 ms of it, where each
-frame carries its identifier: the emergency frame <code>081</code> follows the fault. A screenshot rendered by
-<code>eventfull_book_shots</code> from the recording at full rate.</figcaption>
-</figure>
-
-An entry also carries what a query by item number needs. A reader that wants item 3 120 000 of `can0` takes the
-entry whose `first_item` and `count` hold it. Item `j` of a chunk is item `first_item + j` of its track. An item number
-counts a track's items over the whole recording, across pieces. It therefore names the same item in the recording
-however its pieces are stored, in one file or in many.
 
 ## State at a place
 
@@ -176,6 +170,29 @@ and each track's definition in force at a place. The program uses it to learn `p
 samples. [`TapeReader::item_by_hash`] finds a state item by the hash of its bytes, for an application that refers to
 an item that way.
 
+### State at a tick
+
+A viewer has a time axis, not a file offset. [`TapeReader::state_at_tick`] finds the record of a slot in force at a tick:
+the record of the largest tick at most that one. The final index lists the puts of each state track in lists of their
+own, and the definitions in one more. [`TapeReader::state_pages`] gives the pages of one state track, and
+[`TapeReader::definition_pages`] those of the definitions, which an open reads. Each row states the smallest and
+largest tick of its puts:
+
+```rust
+--8<-- "examples/example_drive/src/paged.rs:state_at_tick"
+```
+
+The lookup reads the pages whose rows reach the tick, the newest first, and stops when no page left can hold a newer
+record. At the fault it finds `fault: overcurrent` from 52:00.000, reading about 1.6 KB in 5 reads, since the `mode`
+track has one page of puts. A track of many puts has many pages, and the lookup still reads only the few near the tick.
+[`TapeReader::state_entries_in`] lists the puts of a track in a range of ticks, again from the pages that reach it:
+
+```rust
+--8<-- "examples/example_drive/src/paged.rs:state_entries_in"
+```
+
+The five minutes before the fault hold one put to `mode`, found by reading about 1.5 KB in 4 reads.
+
 ### When a lookup meets damage
 
 Damage is a reason to look further back, never an error. When the newest record of a slot does not read, the lookup
@@ -191,7 +208,8 @@ both.</figcaption>
 
 A [`Lookup`] carries the record, the lost blocks, the uncovered stretches and whether its read budget ran out.
 [`Lookup::is_whole`] says that none of these happened, so no newer record can hide. Both lookups of the example are
-whole. A viewer that shows a state from a lookup that is not whole marks it as uncertain.
+whole. A lookup by tick names the uncovered stretches of the whole piece, since a record there may be newer by tick
+wherever it lies. A viewer that shows a state from a lookup that is not whole marks it as uncertain.
 
 ## Reading the items of a block
 
@@ -232,4 +250,5 @@ cut, replaced or rewritten, such as by a seal. A mapping of such a file would re
 a seal, [`MappedTape::open`] maps the sealed file again, while the old mapping lives on in its holds.
 [Mapped reads](format.md#mapped-reads) lists what a refresh compares.
 
-The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.
+The next chapter reads a track's index a page at a time. The one after reads an events chunk in place, such as the
+frames on `can0` around the fault.

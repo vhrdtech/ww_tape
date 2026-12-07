@@ -23,6 +23,7 @@ use ww_tape::{
 };
 use ww_tape_summary::{ChannelStats, SeriesSummarySpec, Summary};
 
+use crate::paged::{self, Paged};
 use crate::{EMERGENCY_ID, FAULT_MINUTE, key};
 
 // --8<-- [start:fault_consts_item]
@@ -332,7 +333,7 @@ pub struct Current {
 // --8<-- [start:series_def_item]
 /// The period and the summaries of `phase_a`, found by its key among the definitions in force at `offset` of piece
 /// `piece`.
-fn series_def<S: ByteSource>(
+pub(crate) fn series_def<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
     offset: u64,
@@ -358,7 +359,7 @@ fn series_def<S: ByteSource>(
 // --8<-- [start:number_of_item]
 /// The number of the drive's track `name` among the definitions in force at `offset` of piece `piece`: a reader
 /// finds a track by its key.
-fn number_of<S: ByteSource>(
+pub(crate) fn number_of<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
     offset: u64,
@@ -794,6 +795,8 @@ pub struct Fault {
     pub verify_cost: VerifyCost,
     pub same: SameFrames,
     pub same_read: Read,
+    /// The paged path of the reading chapter, on the fault's piece.
+    pub paged: Paged,
 }
 
 impl Fault {
@@ -823,6 +826,18 @@ impl Fault {
         _ = src.take();
         let same = same_frames(&reader, copy)?;
         let same_read = src.take();
+        let first = found.chunks.first().ok_or(FaultError::Missing("chunk"))?;
+        let (period, _) = series_def(&reader, opened.piece, first.offset)?;
+        let mode_number = number_of(&reader, opened.piece, first.offset, "mode")?;
+        _ = src.take();
+        let paged = paged::run(
+            &reader,
+            opened.piece,
+            overview.level,
+            period,
+            mode_number,
+            &src,
+        )?;
         Ok(Self {
             len: bytes.len() as u64,
             opened,
@@ -841,6 +856,7 @@ impl Fault {
             verify_cost,
             same,
             same_read,
+            paged,
         })
     }
 
