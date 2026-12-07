@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-08
+
 ### Breaking
 
 - `PieceInfo` drops `head`, `head_error`, `summary` and `integrity`: call `TapeReader::head` or `summary`; `chain` returns a `Result` (READ-12).
