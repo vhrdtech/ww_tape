@@ -332,14 +332,19 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   `tape-index-hostile`, `tape-state-hostile`.
 - Docs: [State entries](docs/format.md#state-entries).
 
-### 🚧 FMT-25 fixed-layouts-in-place
+### ✅ FMT-25 fixed-layouts-in-place
 
-- An index entry, directory list, page row and stretch row are each a struct of little-endian fields, read in place.
+- Each fixed head and row is a struct of little-endian fields, read and written in place.
+- They are the block header and the summary head; the index head, entries, lists, page rows and stretch rows.
+- The chunk head, its grid, column entries and segment CRCs are too.
+- So are the piece head, close record, tail and append head with their rows.
+- A row longer than its layout, of a length the block states, is read by its known prefix (`Rows`).
 - The layouts derive zerocopy's traits; ww_tape's own code holds no `unsafe`.
 - Bytes as written are unchanged: golden files, fuzz seeds and book outputs pin them.
-- Lives in: `ww_tape::index` (`wire`).
-- Tested: golden files; `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`; bench `index_rows`.
-- Open: the block header and the other fixed heads.
+- Lives in: `ww_tape` (`header`), `ww_tape::index` (`wire`, `rows`), `ww_tape::chunk`, `ww_tape::piece` and
+  `ww_tape::summary` (`wire` each).
+- Tested: golden files; `index/tests.rs`, `chunk/tests.rs`, `piece/tests.rs`, `summary/head_tests.rs`; fuzz targets
+  `tape-index`, `tape-chunk`, `tape-summary`, `tape-reclose` and their hostile targets; bench `index_rows`.
 
 ## Tracks, clocks and definitions (`TRACK`)
 
