@@ -36,6 +36,12 @@ impl Header {
         Self::mut_from_prefix(bytes).ok().map(|(h, _)| h)
     }
 
+    /// The bytes before the head CRC, which it covers.
+    pub(crate) fn before_crc(&self) -> &[u8; HEADER_LEN - 4] {
+        let [before @ .., _, _, _, _]: &[u8; HEADER_LEN] = zerocopy::transmute_ref!(self);
+        before
+    }
+
     /// The block's session and seq.
     pub(crate) fn id(&self) -> BlockId {
         BlockId::new(SessionTag::from_u32(self.session.get()), self.seq.get())

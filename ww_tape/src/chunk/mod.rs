@@ -85,11 +85,17 @@
 use crate::{ItemNum, TrackId};
 use core::num::NonZeroUsize;
 
-use crate::TrackNum;
-use crate::bytes::{file_u8, file_u32, le_i64, le_u8, le_u16, le_u32, le_u64};
+use zerocopy::little_endian::{I64, U16, U32, U64};
+use zerocopy::{FromBytes, IntoBytes};
+
+use crate::bytes::le_u32;
+use crate::{FromFile, Header, TrackNum};
+
+mod wire;
 use crate::grid::{GRID_FIXED_AXES_MAX, GRID_OVERVIEW_LEVELS_MAX, TileCoords};
 use crate::series::{SCALE_LEN_MAX, SeriesGrid, read_scale, scale_bytes};
 use crate::{BlockError, BlockKind, BoundError, CRC_LEN, HEADER_LEN, MAX_BLOCK_LEN, VERSION};
+use wire::{ColumnEntry, FixedLayout, GridLayout, HeadLayout, PrefixLayout};
 
 // The CRC of chunk blocks: the same CRC-32C as every block.
 use crate::CRC;
@@ -115,16 +121,8 @@ pub const MAX_COLUMNS: usize = 255;
 
 /// Bytes of the head before the column entries: the block header and the fixed part.
 const FIXED_END: usize = HEADER_LEN + CHUNK_FIXED_LEN;
-/// Where a series chunk's grid tick is: after the grid index.
-const GRID_TICK_AT: usize = FIXED_END + 8;
-/// Where a series chunk's scale length is: after the grid index and tick.
-const GRID_SCALE_LEN_AT: usize = FIXED_END + 16;
 /// Where a series chunk's scale starts.
 const GRID_SCALE_AT: usize = FIXED_END + SERIES_GRID_LEN;
-/// Where a chunk's mode byte is: an events chunk's time mode, a series chunk's count of fixed axes.
-const AXES_AT: usize = 82;
-/// Where a chunk's end byte is: an events chunk's end mode, a series chunk's overview level.
-const END_AT: usize = 83;
 
 /// Bytes of the tile coordinates of `axes` fixed axes; `axes` is at most [GRID_FIXED_AXES_MAX].
 const fn tile_coords_len(axes: usize) -> usize {
@@ -369,9 +367,16 @@ impl ChunkHead {
                 needed: CHUNK_HEAD_PREFIX,
             });
         }
-        let kind = le_u8(header, 5).map(BlockKind::from_u8);
-        if le_u8(header, 4) != Some(VERSION)
-            || !matches!(kind, Some(BlockKind::Events | BlockKind::Series))
+        let Ok((h, _)) = PrefixLayout::ref_from_prefix(header) else {
+            return Err(BlockError::Short {
+                needed: CHUNK_HEAD_PREFIX,
+            });
+        };
+        if h.header.version != VERSION
+            || !matches!(
+                BlockKind::from_u8(h.header.kind),
+                BlockKind::Events | BlockKind::Series
+            )
         {
             return Err(BlockError::NotChunk);
         }
@@ -423,7 +428,7 @@ pub fn prefix_len(head: &[u8], wanted: impl Fn(ColumnKind) -> bool) -> Result<us
         .entries
         .iter()
         .zip(ends)
-        .filter(|([kind, ..], _)| wanted(ColumnKind::from_u8(*kind)))
+        .filter(|(e, _)| wanted(ColumnKind::from_u8(e.kind)))
         .map(|(_, end)| end.saturating_add(PAYLOAD_PADDING))
         .max();
     let Some(need) = need else {
@@ -541,12 +546,15 @@ impl GridBytes {
             .ok()
             .filter(|s| *s != 0)
             .ok_or(ChunkError::Invalid("scale bytes out of range"))?;
-        let fields = g
-            .grid_index
-            .to_le_bytes()
-            .into_iter()
-            .chain(g.grid_tick.to_le_bytes())
-            .chain([s])
+        let fixed = GridLayout {
+            grid_index: U64::new(g.grid_index),
+            grid_tick: I64::new(g.grid_tick),
+            scale_len: s,
+        };
+        let fields = fixed
+            .as_bytes()
+            .iter()
+            .copied()
             .chain(scale.into_iter().take(scale_len))
             .chain(head.tile.as_slice().iter().flat_map(|c| c.to_le_bytes()));
         for (d, b) in buf.iter_mut().zip(fields) {
@@ -645,10 +653,8 @@ const PRE_CRC_LEN: usize = 28;
 /// CRCs at [Self::finish].
 pub struct ChunkWriter<'b> {
     len: usize,
-    /// Header bytes 0..28
-    pre: &'b mut [u8; PRE_CRC_LEN],
-    head_crc: &'b mut [u8; 4],
-    fixed: &'b mut [u8; CHUNK_FIXED_LEN],
+    header: &'b mut Header,
+    fixed: &'b mut FixedLayout,
     /// The grid of a series chunk, empty in an events chunk
     grid: &'b mut [u8],
     entries: &'b mut [u8],
@@ -699,11 +705,8 @@ impl<'b> ChunkWriter<'b> {
             Parts::new(grid_bytes.len, columns, padding).ok_or(ChunkError::TooLong { len })?;
         let short = ChunkError::Full { needed: len };
         let buf = buf.get_mut(..len).ok_or(short)?;
-        let (pre, rest) = buf.split_first_chunk_mut::<PRE_CRC_LEN>().ok_or(short)?;
-        let (head_crc, rest) = rest.split_first_chunk_mut::<4>().ok_or(short)?;
-        let (fixed, rest) = rest
-            .split_first_chunk_mut::<CHUNK_FIXED_LEN>()
-            .ok_or(short)?;
+        let (header, rest) = Header::mut_from_prefix(buf).ok().ok_or(short)?;
+        let (fixed, rest) = FixedLayout::mut_from_prefix(rest).ok().ok_or(short)?;
         let (grid, rest) = rest.split_at_mut_checked(parts.grid).ok_or(short)?;
         grid.copy_from_slice(grid_bytes.bytes());
         let (entries, rest) = rest.split_at_mut_checked(parts.entries).ok_or(short)?;
@@ -724,38 +727,33 @@ impl<'b> ChunkWriter<'b> {
             .and_then(|n| u32::try_from(n).ok())
             .ok_or(ChunkError::TooLong { len })?;
 
-        let mut header = [0u8; HEADER_LEN];
-        crate::put_header(&mut header, head.kind, len, head.count, id)
+        crate::put_header(header.as_mut_bytes(), head.kind, len, head.count, id)
             .ok_or(ChunkError::TooLong { len })?;
-        let [header_pre @ .., _, _, _, _] = header;
-        *pre = header_pre;
-        let fields = payload_at
-            .to_le_bytes()
-            .into_iter()
-            .chain(head.track_number.get().to_le_bytes())
-            .chain(head.track_id.get().to_le_bytes())
-            .chain(head.first_item.get().to_le_bytes())
-            .chain(head.first_tick.to_le_bytes())
-            .chain(head.last_tick.to_le_bytes())
-            .chain(head.latest_end.to_le_bytes())
-            .chain([
-                SEGMENT_SHIFT,
-                column_count,
-                mode_byte(head)?,
-                end_byte(head),
-            ]);
-        for (d, s) in fixed.iter_mut().zip(fields) {
-            *d = s;
-        }
+        *fixed = FixedLayout {
+            payload_at: U32::new(payload_at),
+            track_number: U32::new(head.track_number.get()),
+            track_id: U64::new(head.track_id.get()),
+            first_item: U64::new(head.first_item.get()),
+            first_tick: I64::new(head.first_tick),
+            last_tick: I64::new(head.last_tick),
+            latest_end: I64::new(head.latest_end),
+            shift: SEGMENT_SHIFT,
+            columns: column_count,
+            mode: mode_byte(head)?,
+            end: end_byte(head),
+        };
 
         let mut offsets = [0u32; MAX_COLUMNS + 1];
         let mut off = 0u32;
         let (entry_slots, _) = entries.as_chunks_mut::<COLUMN_ENTRY_LEN>();
         for ((slot, entry), c) in offsets.iter_mut().zip(entry_slots).zip(columns) {
             *slot = off;
-            let [p0, p1] = c.param.to_le_bytes();
-            let [o0, o1, o2, o3] = off.to_le_bytes();
-            *entry = [c.kind.to_u8(), c.codec.0, p0, p1, o0, o1, o2, o3];
+            *entry = zerocopy::transmute!(ColumnEntry {
+                kind: c.kind.to_u8(),
+                codec: c.codec.0,
+                param: U16::new(c.param),
+                offset: U32::new(off),
+            });
             // the columns sum to less than the block's length, at most MAX_BLOCK_LEN
             off = u32::try_from(c.len)
                 .ok()
@@ -767,8 +765,7 @@ impl<'b> ChunkWriter<'b> {
             .ok_or(ChunkError::Invalid("more than 255 columns"))? = off;
         Ok(ChunkWriter {
             len,
-            pre,
-            head_crc,
+            header,
             fixed,
             grid,
             entries,
@@ -795,30 +792,16 @@ impl<'b> ChunkWriter<'b> {
     /// [FLAG_PAYLOAD_UNCHECKED](crate::FLAG_PAYLOAD_UNCHECKED): a chunk of a piece of
     /// [Integrity::None](crate::Integrity::None). Returns the block's length.
     pub fn finish_unchecked(self) -> usize {
-        if let Some(f) = self.pre.get_mut(6..).and_then(|r| r.first_chunk_mut::<2>()) {
-            *f = (u16::from_le_bytes(*f) | crate::FLAG_PAYLOAD_UNCHECKED).to_le_bytes();
-        }
+        self.header.flags = U16::new(self.header.flags.get() | crate::FLAG_PAYLOAD_UNCHECKED);
         self.seg_crcs.fill(0);
         let after_crc = [
-            self.fixed.as_slice(),
+            self.fixed.as_bytes(),
             self.grid,
             self.entries,
             self.seg_crcs,
             self.padding,
         ];
-        let mut d = CRC.digest();
-        d.update(self.pre);
-        for p in after_crc {
-            d.update(p);
-        }
-        *self.head_crc = d.finalize().to_le_bytes();
-        let mut d = CRC.digest();
-        d.update(self.pre);
-        d.update(self.head_crc);
-        for p in after_crc {
-            d.update(p);
-        }
-        *self.crc = d.finalize().to_le_bytes();
+        *self.crc = seal_head(self.header, after_crc).to_le_bytes();
         self.len
     }
 
@@ -835,25 +818,13 @@ impl<'b> ChunkWriter<'b> {
             *slot = c.to_le_bytes();
         }
         let after_crc = [
-            self.fixed.as_slice(),
+            self.fixed.as_bytes(),
             self.grid,
             self.entries,
             self.seg_crcs,
             self.padding,
         ];
-        let mut d = CRC.digest();
-        d.update(self.pre);
-        for p in after_crc {
-            d.update(p);
-        }
-        *self.head_crc = d.finalize().to_le_bytes();
-        let mut d = CRC.digest();
-        d.update(self.pre);
-        d.update(self.head_crc);
-        for p in after_crc {
-            d.update(p);
-        }
-        let head_all = d.finalize();
+        let head_all = seal_head(self.header, after_crc);
         let block_crc = match payload_crc {
             Some(p) => crc32c_combine(head_all, p, len_u64(self.payload.len())),
             None => head_all,
@@ -861,6 +832,22 @@ impl<'b> ChunkWriter<'b> {
         *self.crc = block_crc.to_le_bytes();
         self.len
     }
+}
+
+/// Write the head CRC of a head whose bytes after the header are `after`; returns the CRC of the whole head.
+fn seal_head(header: &mut Header, after: [&[u8]; 5]) -> u32 {
+    let mut d = CRC.digest();
+    d.update(header.before_crc());
+    for p in after {
+        d.update(p);
+    }
+    header.head_crc = U32::new(d.finalize());
+    let mut d = CRC.digest();
+    d.update(header.as_bytes());
+    for p in after {
+        d.update(p);
+    }
+    d.finalize()
 }
 
 /// Rewrite the head CRC and the block CRC of a good chunk block whose header changed (its seq), from the segment
@@ -879,14 +866,15 @@ pub(crate) fn restamp(block: &mut [u8]) -> Result<(), ChunkHeadError> {
     let seg_crcs = block
         .get(l.table_end..l.seg_crcs_end)
         .ok_or(ChunkHeadError::BadHead)?;
-    let unchecked = le_u16(block, 6).is_some_and(|f| f & crate::FLAG_PAYLOAD_UNCHECKED != 0);
+    let unchecked =
+        Header::of(block).is_some_and(|h| h.flags.get() & crate::FLAG_PAYLOAD_UNCHECKED != 0);
     let mut payload_crc: Option<u32> = None;
     for (segment, c) in payload
         .chunks(l.seg_len.get())
-        .zip(seg_crcs.as_chunks::<SEGMENT_CRC_LEN>().0)
+        .zip(seg_crcs_of(seg_crcs))
         .filter(|_| !unchecked)
     {
-        let c = u32::from_le_bytes(*c);
+        let c = c.get();
         payload_crc = Some(match payload_crc {
             None => c,
             Some(p) => crc32c_combine(p, c, len_u64(segment.len())),
@@ -894,19 +882,15 @@ pub(crate) fn restamp(block: &mut [u8]) -> Result<(), ChunkHeadError> {
     }
     let payload_len = len_u64(payload.len());
     let h = head_crc(block, payload_at).ok_or(ChunkHeadError::BadHead)?;
-    let (pre, rest) = block
-        .split_first_chunk_mut::<PRE_CRC_LEN>()
+    let (header, rest) = Header::mut_from_prefix(block)
+        .ok()
         .ok_or(ChunkHeadError::BadHead)?;
-    let (head_crc_slot, rest) = rest
-        .split_first_chunk_mut::<4>()
-        .ok_or(ChunkHeadError::BadHead)?;
-    *head_crc_slot = h.to_le_bytes();
+    header.head_crc = U32::new(h);
     let head_rest = rest
-        .get(..payload_at.saturating_sub(PRE_CRC_LEN + 4))
+        .get(..payload_at.saturating_sub(HEADER_LEN))
         .ok_or(ChunkHeadError::BadHead)?;
     let mut d = CRC.digest();
-    d.update(pre);
-    d.update(head_crc_slot);
+    d.update(header.as_bytes());
     d.update(head_rest);
     let head_all = d.finalize();
     let crc = match payload_crc {
@@ -931,11 +915,8 @@ pub(crate) fn fill_payload_crcs(block: &mut [u8]) -> Result<(), ChunkHeadError> 
         block.get(..payload_at).ok_or(ChunkHeadError::BadHead)?,
         block.len(),
     )?;
-    let flags = le_u16(block, 6).ok_or(ChunkHeadError::BadHead)? & !crate::FLAG_PAYLOAD_UNCHECKED;
-    block
-        .get_mut(6..8)
-        .ok_or(ChunkHeadError::BadHead)?
-        .copy_from_slice(&flags.to_le_bytes());
+    let h = Header::of_mut(block).ok_or(ChunkHeadError::BadHead)?;
+    h.flags = U16::new(h.flags.get() & !crate::FLAG_PAYLOAD_UNCHECKED);
     let (head, rest) = block
         .split_at_mut_checked(payload_at)
         .ok_or(ChunkHeadError::BadHead)?;
@@ -1158,9 +1139,10 @@ fn payload_offset(header: &[u8], block_len: usize) -> Result<usize, ChunkHeadErr
     let Some(max) = block_len.checked_sub(PAYLOAD_PADDING + CRC_LEN) else {
         return Err(ChunkHeadError::BadHeadCrc);
     };
-    let Some(at) = file_u32(header, 32) else {
+    let Ok((p, _)) = PrefixLayout::ref_from_prefix(header) else {
         return Err(ChunkHeadError::BadHeadCrc);
     };
+    let at = FromFile::new(p.payload_at.get());
     match at.within(max) {
         Ok(at) if at >= FIXED_END => Ok(at),
         _ => Err(ChunkHeadError::BadHeadCrc),
@@ -1187,31 +1169,33 @@ impl Layout {
         let payload_len = payload_end
             .checked_sub(payload_at)
             .ok_or(ChunkHeadError::BadHead)?;
-        let shift = file_u8(head, 80)
-            .ok_or(ChunkHeadError::BadHead)?
+        let (h, after) = HeadLayout::ref_from_prefix(head)
+            .ok()
+            .ok_or(ChunkHeadError::BadHead)?;
+        let shift = FromFile::new(h.fixed.shift)
             .bounded(SEGMENT_SHIFT_MAX)
             .map_err(ChunkHeadError::Bound)?;
         if shift < SEGMENT_SHIFT_MIN {
             return Err(ChunkHeadError::BadHead);
         }
-        let columns = file_u8(head, 81)
-            .ok_or(ChunkHeadError::BadHead)?
+        let columns = FromFile::new(h.fixed.columns)
             .at_most(MAX_COLUMNS)
             .map_err(ChunkHeadError::Bound)?;
         if columns == 0 {
             return Err(ChunkHeadError::BadHead);
         }
-        let table_start = match BlockKind::from_u8(le_u8(head, 5).ok_or(ChunkHeadError::BadHead)?) {
+        let table_start = match BlockKind::from_u8(h.header.kind) {
             BlockKind::Series => {
-                let scale_len = file_u8(head, GRID_SCALE_LEN_AT)
-                    .ok_or(ChunkHeadError::BadHead)?
+                let (grid, _) = GridLayout::ref_from_prefix(after)
+                    .ok()
+                    .ok_or(ChunkHeadError::BadHead)?;
+                let scale_len = FromFile::new(grid.scale_len)
                     .at_most(SCALE_LEN_MAX)
                     .map_err(ChunkHeadError::Bound)?;
                 if scale_len == 0 {
                     return Err(ChunkHeadError::BadHead);
                 }
-                let axes = file_u8(head, AXES_AT)
-                    .ok_or(ChunkHeadError::BadHead)?
+                let axes = FromFile::new(h.fixed.mode)
                     .at_most(GRID_FIXED_AXES_MAX)
                     .map_err(ChunkHeadError::Bound)?;
                 FIXED_END
@@ -1251,46 +1235,51 @@ impl Layout {
 /// The fixed part of the head of `block` of `kind`, with its grid in a series chunk (its scale ending at
 /// `table_start`); None when the block is shorter, the end mode unknown or the scale not one.
 fn read_fixed(block: &[u8], kind: BlockKind, table_start: usize) -> Option<ChunkHead> {
-    let mode = le_u8(block, AXES_AT)?;
-    let end = le_u8(block, END_AT)?;
+    let (HeadLayout { header, fixed: f }, after) = HeadLayout::ref_from_prefix(block).ok()?;
     let (grid, tile, time_mode) = match kind {
         BlockKind::Series => {
             // the layout bounded the axes and put the coordinates last before the column table
-            let coords_at = table_start.checked_sub(tile_coords_len(usize::from(mode)))?;
+            let coords_at = table_start.checked_sub(tile_coords_len(usize::from(f.mode)))?;
             let mut coords = [0u32; GRID_FIXED_AXES_MAX];
-            let bytes = block.get(coords_at..table_start)?.as_chunks::<4>().0;
-            for (d, c) in coords.iter_mut().zip(bytes) {
-                *d = u32::from_le_bytes(*c);
+            let stated = <[U32]>::ref_from_bytes(block.get(coords_at..table_start)?).ok()?;
+            for (d, c) in coords.iter_mut().zip(stated) {
+                *d = c.get();
             }
+            let (g, _) = GridLayout::ref_from_prefix(after).ok()?;
             let grid = SeriesGrid {
-                grid_index: le_u64(block, FIXED_END)?,
-                grid_tick: le_i64(block, GRID_TICK_AT)?,
+                grid_index: g.grid_index.get(),
+                grid_tick: g.grid_tick.get(),
                 scale: read_scale(block.get(GRID_SCALE_AT..coords_at)?).ok()?,
             };
-            let tile = TileCoords::new(coords.get(..usize::from(mode))?)?;
+            let tile = TileCoords::new(coords.get(..usize::from(f.mode))?)?;
             (Some(grid), tile, 0)
         }
-        _ => (None, TileCoords::NONE, mode),
+        _ => (None, TileCoords::NONE, f.mode),
     };
     Some(ChunkHead {
         kind,
-        track_id: TrackId::new(le_u64(block, 40)?),
-        track_number: TrackNum::try_new(le_u32(block, 36)?)?,
-        first_item: ItemNum::new(le_u64(block, 48)?),
-        count: le_u32(block, 12)?,
-        first_tick: le_i64(block, 56)?,
-        last_tick: le_i64(block, 64)?,
-        latest_end: le_i64(block, 72)?,
+        track_id: TrackId::new(f.track_id.get()),
+        track_number: TrackNum::try_new(f.track_number.get())?,
+        first_item: ItemNum::new(f.first_item.get()),
+        count: header.count.get(),
+        first_tick: f.first_tick.get(),
+        last_tick: f.last_tick.get(),
+        latest_end: f.latest_end.get(),
         time_mode,
         // a series chunk's byte 83 is its overview level, checked with the head
         end_mode: match kind {
             BlockKind::Series => EndMode::Absent,
-            _ => EndMode::from_u8(end)?,
+            _ => EndMode::from_u8(f.end)?,
         },
-        level: if kind == BlockKind::Series { end } else { 0 },
+        level: if kind == BlockKind::Series { f.end } else { 0 },
         grid,
         tile,
     })
+}
+
+/// The segment CRCs in `bytes`, a multiple of [SEGMENT_CRC_LEN] long ([Layout]).
+fn seg_crcs_of(bytes: &[u8]) -> &[U32] {
+    <[U32]>::ref_from_bytes(bytes).unwrap_or_default()
 }
 
 /// The head of a chunk block read from its bytes up to the payload offset, checked: what [Chunk::read_head] and
@@ -1298,27 +1287,27 @@ fn read_fixed(block: &[u8], kind: BlockKind, table_start: usize) -> Option<Chunk
 struct HeadBytes<'b> {
     head: ChunkHead,
     layout: Layout,
-    entries: &'b [[u8; COLUMN_ENTRY_LEN]],
-    seg_crcs: &'b [[u8; SEGMENT_CRC_LEN]],
+    entries: &'b [ColumnEntry],
+    seg_crcs: &'b [U32],
 }
 
 impl<'b> HeadBytes<'b> {
     /// Read `bytes`, a chunk block's bytes 0..payload offset, in a block of `block_len` bytes: head CRC, ranges,
     /// column entries and their offsets within the payload, zeros between the head and the payload.
     fn read(bytes: &'b [u8], block_len: usize) -> Result<Self, ChunkHeadError> {
-        let kind = BlockKind::from_u8(le_u8(bytes, 5).ok_or(ChunkHeadError::BadHeadCrc)?);
-        if head_crc(bytes, bytes.len()) != le_u32(bytes, 28) {
+        let header = Header::of(bytes).ok_or(ChunkHeadError::BadHeadCrc)?;
+        let kind = BlockKind::from_u8(header.kind);
+        if head_crc(bytes, bytes.len()) != Some(header.head_crc.get()) {
             return Err(ChunkHeadError::BadHeadCrc);
         }
         let l = Layout::of(bytes, block_len)?;
         let head = read_fixed(bytes, kind, l.table_start).ok_or(ChunkHeadError::BadHead)?;
         let entries = bytes
             .get(l.table_start..l.table_end)
-            .ok_or(ChunkHeadError::BadHead)?
-            .as_chunks::<COLUMN_ENTRY_LEN>()
-            .0;
+            .and_then(|t| <[ColumnEntry]>::ref_from_bytes(t).ok())
+            .ok_or(ChunkHeadError::BadHead)?;
         if entries.len() != l.columns
-            || check_head(&head, entries.iter().map(|[k, ..]| ColumnKind::from_u8(*k))).is_err()
+            || check_head(&head, entries.iter().map(|e| ColumnKind::from_u8(e.kind))).is_err()
         {
             return Err(ChunkHeadError::BadHead);
         }
@@ -1333,10 +1322,11 @@ impl<'b> HeadBytes<'b> {
             }
             prev = off;
         }
-        let (seg_crcs, _) = bytes
-            .get(l.table_end..l.seg_crcs_end)
-            .ok_or(ChunkHeadError::BadHead)?
-            .as_chunks::<SEGMENT_CRC_LEN>();
+        let seg_crcs = seg_crcs_of(
+            bytes
+                .get(l.table_end..l.seg_crcs_end)
+                .ok_or(ChunkHeadError::BadHead)?,
+        );
         // padding between the head and the payload is zeros
         let gap = bytes.get(l.seg_crcs_end..).ok_or(ChunkHeadError::BadHead)?;
         if gap.iter().any(|b| *b != 0) {
@@ -1358,9 +1348,9 @@ pub struct Chunk<'b> {
     /// Bytes 0..payload offset
     head_bytes: &'b [u8],
     /// The column entries, [COLUMN_ENTRY_LEN] bytes each, offsets checked ascending within the columns
-    entries: &'b [[u8; COLUMN_ENTRY_LEN]],
+    entries: &'b [ColumnEntry],
     /// One CRC per segment of the payload
-    seg_crcs: &'b [[u8; SEGMENT_CRC_LEN]],
+    seg_crcs: &'b [U32],
     /// The columns, then [PAYLOAD_PADDING] bytes; in a chunk read from a prefix ([Self::read_prefix]), the whole
     /// segments of them the prefix holds
     payload: &'b [u8],
@@ -1412,7 +1402,8 @@ impl<'b> Chunk<'b> {
             block_crc: le_u32(bytes, payload_end),
             seg_len: h.layout.seg_len,
             table_end: h.layout.table_end,
-            unchecked: le_u16(bytes, 6).is_some_and(|f| f & crate::FLAG_PAYLOAD_UNCHECKED != 0),
+            unchecked: Header::of(bytes)
+                .is_some_and(|h| h.flags.get() & crate::FLAG_PAYLOAD_UNCHECKED != 0),
         })
     }
 
@@ -1477,11 +1468,15 @@ impl<'b> Chunk<'b> {
         self.head
     }
 
+    /// The header's flags.
+    fn flags(&self) -> u16 {
+        Header::of(self.head_bytes).map_or(0, |h| h.flags.get())
+    }
+
     /// Whether the chunk is an events chunk whose track's monotone relations start again
     /// ([FLAG_RELATION_BREAK](crate::FLAG_RELATION_BREAK)).
     pub fn relation_break(&self) -> bool {
-        self.head.kind == BlockKind::Events
-            && le_u16(self.head_bytes, 6).is_some_and(|f| f & crate::FLAG_RELATION_BREAK != 0)
+        self.head.kind == BlockKind::Events && self.flags() & crate::FLAG_RELATION_BREAK != 0
     }
 
     /// Whether the chunk is a series chunk of level 0 whose grid or scale starts here
@@ -1489,7 +1484,7 @@ impl<'b> Chunk<'b> {
     pub fn grid_start(&self) -> bool {
         self.head.kind == BlockKind::Series
             && self.head.level == 0
-            && le_u16(self.head_bytes, 6).is_some_and(|f| f & crate::FLAG_GRID_START != 0)
+            && self.flags() & crate::FLAG_GRID_START != 0
     }
 
     /// Where the payload starts in the block.
@@ -1518,11 +1513,10 @@ impl<'b> Chunk<'b> {
             Some(next) => column_offset(next).within(columns_len).ok()?,
             None => columns_len,
         };
-        let [kind, codec, p0, p1, ..] = *entry;
         Some(Column {
-            kind: ColumnKind::from_u8(kind),
-            codec: Codec(codec),
-            param: u16::from_le_bytes([p0, p1]),
+            kind: ColumnKind::from_u8(entry.kind),
+            codec: Codec(entry.codec),
+            param: entry.param.get(),
             offset,
             bytes: self
                 .payload
@@ -1566,14 +1560,14 @@ impl<'b> Chunk<'b> {
     /// segment once and keeps the answer compares it with the segment's bytes, [Self::segment_len] of them from
     /// `i` × that length (fewer in the last). Zero in a chunk [unchecked](Self::is_unchecked).
     pub fn segment_crc(&self, i: usize) -> Option<u32> {
-        self.seg_crcs.get(i).map(|c| u32::from_le_bytes(*c))
+        self.seg_crcs.get(i).map(|c| c.get())
     }
 
     /// The segments with their CRCs, in order.
     fn segments(&self) -> impl Iterator<Item = (&'b [u8], u32)> + '_ {
         self.payload
             .chunks(self.seg_len.get())
-            .zip(self.seg_crcs.iter().map(|c| u32::from_le_bytes(*c)))
+            .zip(self.seg_crcs.iter().map(|c| c.get()))
     }
 
     /// Segment `i` of the payload, None past the last.
@@ -1587,7 +1581,7 @@ impl<'b> Chunk<'b> {
             return false;
         }
         match (self.segment(i), self.seg_crcs.get(i)) {
-            (Some(s), Some(c)) => CRC.checksum(s) != u32::from_le_bytes(*c),
+            (Some(s), Some(c)) => CRC.checksum(s) != c.get(),
             _ => false,
         }
     }
@@ -1602,7 +1596,7 @@ impl<'b> Chunk<'b> {
         let mut combined = CRC.checksum(self.head_bytes);
         if self.unchecked {
             return combined == block_crc
-                && self.seg_crcs.iter().all(|c| *c == [0; SEGMENT_CRC_LEN])
+                && self.seg_crcs.iter().all(|c| c.get() == 0)
                 && self
                     .payload
                     .last_chunk::<PAYLOAD_PADDING>()
@@ -1695,12 +1689,11 @@ pub(crate) fn head_columns(
                 .map_err(ChunkHeadError::Bound)?,
             None => columns_len,
         };
-        let [kind, codec, ..] = *e;
         // offsets are within the columns and ascending (HeadBytes::read), the columns within the block
         let range = payload_at.saturating_add(start)..payload_at.saturating_add(end);
         out.push(ColumnPlace {
-            kind: ColumnKind::from_u8(kind),
-            codec: Codec(codec),
+            kind: ColumnKind::from_u8(e.kind),
+            codec: Codec(e.codec),
             range,
         });
     }
@@ -1708,9 +1701,8 @@ pub(crate) fn head_columns(
 }
 
 /// The offset field of a column entry.
-fn column_offset(entry: &[u8; COLUMN_ENTRY_LEN]) -> crate::FromFile<u32> {
-    let [.., o0, o1, o2, o3] = *entry;
-    crate::FromFile::new(u32::from_le_bytes([o0, o1, o2, o3]))
+fn column_offset(entry: &ColumnEntry) -> FromFile<u32> {
+    FromFile::new(entry.offset.get())
 }
 
 #[cfg(test)]
