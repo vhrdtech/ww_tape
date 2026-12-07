@@ -55,7 +55,8 @@
 //!          holds its entries k·p.. of its list, p of them, the last page the rest. A row (PageRow), over its entries:
 //!            0 u32 CRC-32C of their bytes            4 u32 flags: bit 0 an entry has a range (bytes 48..64),
 //!                                                        bit 1 group facts stated (bytes 64..104), bit 2 sane,
-//!                                                        bit 3 one track number (bytes 104..108)
+//!                                                        bit 3 one track number (bytes 104..108),
+//!                                                        bit 4 puts stated (bytes 108..112), bit 5 first put a copy
 //!            8 u64 smallest first item              16 u64 largest end item (first item + items, saturating)
 //!           24 i64 smallest first tick              32 i64 largest last tick
 //!           40 i64 largest latest end
@@ -67,6 +68,10 @@
 //!           80 u64 items kept                       88 u64 block bytes kept (saturating)
 //!           96 u64 step: items of each kept entry when equal and abutting, else 0
 //!          104 u32 track number of every entry (flag bit 3), else 0
+//!          108 u32 puts not a copy (flag bit 4), else 0: of a page of a state track's puts. A put is a copy when
+//!              its tick and item hash (bytes 32..48) equal those of the put before it in its list; the put before
+//!              a page's first is the last of the page before, before a list's first page that of flag bit 5
+//!              (PagePuts)
 //!  ...     stretch rows: each series list's back to back in directory order, ascending and
 //!          apart, two rows of one grid and scale never touching. A row (StretchRow):
 //!            0 u64 first item                      8 u64 end item
@@ -158,7 +163,7 @@ pub const LIST_LEN: usize = 52;
 /// Bytes of the fixed part of an index head (32..72), what this build writes and the fewest it reads.
 pub const INDEX_FIXED_LEN: usize = 40;
 /// Bytes of one page row of a final index ([PageRow]) this build writes, and the fewest it reads.
-pub const PAGE_LEN: usize = 108;
+pub const PAGE_LEN: usize = 112;
 /// Most entries in one page of a final index ([IndexPolicy::page_entries]): a reader refuses an index whose head says
 /// more. A page of [ENTRY_LEN]-byte entries is then at most 7.5 MiB.
 pub const INDEX_PAGE_ENTRIES_MAX: u32 = 1 << 16;
@@ -394,11 +399,8 @@ impl IndexEntry {
             && self.count == u64::from(head.count)
     }
 
-    /// The state record this entry lists, None for an entry of a block.
-    pub fn state(&self) -> Option<StateEntry> {
-        if self.track_id != STATE_TRACK_ID || !self.kind.holds_records() {
-            return None;
-        }
+    /// The item hash a state record's entry holds where another holds its first item and count (bytes 32..48).
+    pub(crate) fn item_hash(&self) -> ItemHash {
         let mut hash = [0u8; crate::state::ITEM_HASH_LEN];
         let halves = self
             .first_item
@@ -409,7 +411,15 @@ impl IndexEntry {
         for (d, s) in hash.iter_mut().zip(halves) {
             *d = s;
         }
-        let hash = ItemHash(hash);
+        ItemHash(hash)
+    }
+
+    /// The state record this entry lists, None for an entry of a block.
+    pub fn state(&self) -> Option<StateEntry> {
+        if self.track_id != STATE_TRACK_ID || !self.kind.holds_records() {
+            return None;
+        }
+        let hash = self.item_hash();
         Some(StateEntry {
             slot: Slot::from_code(self.level, self.number, self.second, hash, self.key)?,
             hash,
@@ -1039,15 +1049,17 @@ fn fixed_part(b: &[u8]) -> Option<&HeadLayout> {
 /// block in block order, and its head's entries per page within 1 to [INDEX_PAGE_ENTRIES_MAX]. Its stretches go by
 /// ascending track id, each track's as [StretchRow::merge] joins its chunks, on its list of [ListKey::SERIES]: a track
 /// of series chunks of level 0 not among them states none ([TrackList::stretches_known]). A checkpoint states no
-/// stretches.
+/// stretches. `before` holds the put before the first of each state track's list ([PagePuts]), by ascending key: a
+/// list it doesn't name has none, and a `before` not by ascending key is refused ([IndexError::Invalid]).
 pub fn write_index(
     buf: &mut [u8],
     id: BlockId,
     head: &IndexHead,
     entries: &[IndexEntry],
     stretches: &[TrackStretches<'_>],
+    before: &[(ListKey, PutKey)],
 ) -> Result<usize, IndexError> {
-    write_index_as(buf, id, head, entries, stretches, &RowLens::WRITTEN)
+    write_index_as(buf, id, head, entries, stretches, before, &RowLens::WRITTEN)
 }
 
 /// [write_index] with rows `lens` long: a later writer's index, to test a reader with.
@@ -1059,6 +1071,7 @@ pub fn write_index_as(
     head: &IndexHead,
     entries: &[IndexEntry],
     stretches: &[TrackStretches<'_>],
+    before: &[(ListKey, PutKey)],
     lens: &RowLens,
 ) -> Result<usize, IndexError> {
     if lens.dir_at < DIR_AT
@@ -1068,6 +1081,9 @@ pub fn write_index_as(
         || lens.stretch < STRETCH_LEN
     {
         return Err(IndexError::Invalid("rows shorter than this build writes"));
+    }
+    if !before.is_sorted_by(|a, b| a.0 < b.0) {
+        return Err(IndexError::Invalid("puts before not by ascending key"));
     }
     let lists = match head.kind {
         IndexKind::Checkpoint => 0,
@@ -1181,19 +1197,23 @@ pub fn write_index_as(
         let count = u32::try_from(list.len()).ok().ok_or(too_long)?;
         let mut rows = CRC.digest();
         let mut pages = 0u32;
-        for page in bytes.chunks(page_len) {
-            let slot = page_slots.next().ok_or(short)?;
-            put_row(
-                slot,
-                PageRow::of_entries(page, lens.entry).layout().as_bytes(),
-                lens.fill,
-            );
-            rows.update(slot);
-            pages = pages.checked_add(1).ok_or(too_long)?;
-        }
         let (track_id, key) = list
             .first()
             .map_or((RECORDS_TRACK_ID, ListKey::SERIES), IndexEntry::list);
+        let mut put = before
+            .binary_search_by_key(&key, |(k, _)| *k)
+            .ok()
+            .and_then(|i| before.get(i))
+            .filter(|_| track_id == STATE_TRACK_ID)
+            .map(|(_, p)| *p);
+        for page in bytes.chunks(page_len) {
+            let slot = page_slots.next().ok_or(short)?;
+            let row = PageRow::of_entries_after(page, lens.entry, put);
+            put_row(slot, row.layout().as_bytes(), lens.fill);
+            put = pages::last_put(page, lens.entry);
+            rows.update(slot);
+            pages = pages.checked_add(1).ok_or(too_long)?;
+        }
         // a track's stretches go on its list of series chunks of level 0
         let given = stretches
             .binary_search_by_key(&track_id, |t| t.track_id)
@@ -1625,7 +1645,7 @@ pub const DEFAULT_CHECKPOINT_BYTES: exact_units::Bytes<u64> = exact_units::Bytes
 #[cfg(feature = "alloc")]
 mod build;
 #[cfg(feature = "alloc")]
-pub(crate) use build::{ChunkExtras, Indexer, TrackIdent, next_starts};
+pub(crate) use build::{ChunkExtras, FinalPart, Indexer, TrackIdent, newest_puts, next_starts};
 
 mod lists;
 pub use lists::{ListKey, TrackList};
@@ -1633,7 +1653,7 @@ pub use lists::{ListKey, TrackList};
 mod pages;
 #[cfg(feature = "alloc")]
 pub(crate) use pages::page_entries;
-pub use pages::{KeptFacts, PageRow};
+pub use pages::{KeptFacts, PagePuts, PageRow, PutKey};
 use pages::{checked_entries, pages_of};
 
 mod rows;

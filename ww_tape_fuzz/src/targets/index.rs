@@ -629,6 +629,7 @@ pub fn index(data: &[u8]) {
         &head,
         &entries,
         &stretches,
+        &[],
         &lens,
     ) {
         Ok(n) if valid => n,

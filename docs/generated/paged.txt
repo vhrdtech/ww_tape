@@ -2,12 +2,12 @@ Finding the fault in the last piece through pages:
 
 | Step | Finds | Reads |
 |---|---|---:|
-| track_pages | 30 pages of phase_a; chunks: 900 entries in 15 pages; summary level 0: 688 entries in 11 pages; summary level 1: 44 entries in 1 pages; summary level 2: 3 entries in 1 pages; summary level 3: 1 entries in 1 pages; summary level 4: 1 entries in 1 pages | 3904 bytes in 3 reads |
-| window | 1 of 15 pages of the chunks reach the second either side, 64 entries read: 51:59.000 to 51:59.999, 52:00.000 to 52:00.999 | 9964 bytes in 4 reads |
-| group facts | 900 chunks kept, 22500000 samples, 23138472 bytes of blocks, 1 gaps, 0 copies | 2284 bytes in 3 reads |
-| level 1 | 175 entries in the four pieces | 36776 bytes in 16 reads |
+| track_pages | 30 pages of phase_a; chunks: 900 entries in 15 pages; summary level 0: 688 entries in 11 pages; summary level 1: 44 entries in 1 pages; summary level 2: 3 entries in 1 pages; summary level 3: 1 entries in 1 pages; summary level 4: 1 entries in 1 pages | 4024 bytes in 3 reads |
+| window | 1 of 15 pages of the chunks reach the second either side, 64 entries read: 51:59.000 to 51:59.999, 52:00.000 to 52:00.999 | 10024 bytes in 4 reads |
+| group facts | 900 chunks kept, 22500000 samples, 23138472 bytes of blocks, 1 gaps, 0 copies | 2344 bytes in 3 reads |
+| level 1 | 175 entries in the four pieces | 37260 bytes in 16 reads |
 | series_stretches | 1 stretch of samples 67500000..90000000 | 728 bytes in 3 reads |
 | series_timeline | 1 stretch of the timeline | 197832 bytes in 6 reads |
 | state_pages, definition_pages | 1 pages of puts to mode; 1 of definitions | |
-| state_at_tick | "fault: overcurrent" from 52:00.000, whole true | 1555 bytes in 5 reads |
-| state_entries_in | 1 puts to mode in the five minutes before the fault | 1492 bytes in 4 reads |
+| state_at_tick | "fault: overcurrent" from 52:00.000, whole true | 1559 bytes in 5 reads |
+| state_entries_in | 1 puts to mode in the five minutes before the fault | 1496 bytes in 4 reads |

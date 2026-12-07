@@ -10,8 +10,8 @@ use alloc::vec::Vec;
 
 use super::{
     CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy,
-    ListKey, STATE_TRACK_ID, STRETCH_LEN, StretchRow, TrackStretches, block_len, checkpoint_len,
-    index_len, is_stretched, write_index,
+    ListKey, PutKey, STATE_TRACK_ID, STRETCH_LEN, StretchRow, TrackStretches, block_len,
+    checkpoint_len, index_len, is_stretched, write_index,
 };
 use crate::bytes::le_u8;
 use crate::chunk::len_u64;
@@ -98,6 +98,17 @@ pub(crate) struct Indexer {
     stretches_upper: usize,
     /// Entries of each list of the final index among `all`: its track and key
     lists: BTreeMap<(TrackId, ListKey), usize>,
+    /// The put before the first of each state track's list among `all`: the newest of its track before the piece,
+    /// or before the close the writer went on after when `all` holds no entry before it ([PutKey])
+    puts_before: BTreeMap<ListKey, PutKey>,
+}
+
+/// The entries of one final index block, and the put before the first of each state track's list among them, by
+/// ascending key ([write_index]).
+#[derive(Debug, Default)]
+pub(crate) struct FinalPart {
+    pub(crate) entries: Vec<IndexEntry>,
+    pub(crate) before: Vec<(ListKey, PutKey)>,
 }
 
 impl Indexer {
@@ -133,6 +144,19 @@ impl Indexer {
     /// Entries per page of the final index ([IndexPolicy::page_entries]).
     pub(crate) fn page_entries(&self) -> u32 {
         self.policy.page_entries.get()
+    }
+
+    /// Take `puts` as the newest put of each state track's list before the entries placed: each list's first page
+    /// takes its first put as a copy of it ([PagePuts](super::PagePuts)).
+    pub(crate) fn puts_before(&mut self, puts: impl IntoIterator<Item = (ListKey, PutKey)>) {
+        self.puts_before.extend(puts);
+    }
+
+    /// The newest put of each state track's list: of those placed, else of [Self::puts_before].
+    pub(crate) fn newest_puts(&self) -> BTreeMap<ListKey, PutKey> {
+        let mut out = self.puts_before.clone();
+        out.extend(newest_puts(&self.all));
+        out
     }
 
     /// Start from the tracks the piece head carries over: their hashes go on.
@@ -505,7 +529,7 @@ impl Indexer {
         let n = self.pending.len().min(CHECKPOINT_ENTRIES_MAX);
         let listed = self.pending.get(..n).unwrap_or_default();
         let mut buf = vec![0u8; index_len(&head, listed, &[])];
-        write_index(&mut buf, id, &head, listed, &[])?;
+        write_index(&mut buf, id, &head, listed, &[], &[])?;
         self.pending.drain(..n);
         self.since = 0;
         self.chained = Some(offset);
@@ -547,28 +571,34 @@ impl Indexer {
     /// Every entry since the last close (all of them before the first), sorted for the final index, cut into the
     /// parts one final block each holds: whole lists while they fit, a list longer than a block over several. A part
     /// holds at most [FINAL_ENTRIES_MAX] entries and [FINAL_BYTES_MAX] bytes, counting each list's row and pages and
-    /// a stretch per series chunk of level 0.
-    pub(crate) fn final_parts(&self) -> Vec<Vec<IndexEntry>> {
+    /// a stretch per series chunk of level 0. Each part names the put before the first of each state track's list
+    /// in it: the last of the list in the part before, before the close the writer went on after, or before the
+    /// piece.
+    pub(crate) fn final_parts(&self) -> Vec<FinalPart> {
         let after = self.closed.map(|(at, _)| at);
-        let mut all: Vec<IndexEntry> = self
+        let (mut all, before_close): (Vec<IndexEntry>, Vec<IndexEntry>) = self
             .all
             .iter()
-            .filter(|e| after.is_none_or(|at| e.offset > at))
-            .copied()
-            .collect();
+            .partition(|e| after.is_none_or(|at| e.offset > at));
         all.sort_by_key(IndexEntry::order);
+        let mut prior = self.puts_before.clone();
+        prior.extend(newest_puts(&before_close));
         let per_page = crate::chunk::u32_len(self.page_entries()).max(1);
-        let mut parts: Vec<Vec<IndexEntry>> = Vec::new();
+        let mut parts: Vec<FinalPart> = Vec::new();
         let mut bytes = 0usize;
         for list in all.chunk_by(|a, b| a.list() == b.list()) {
             let mut rest = list;
+            let key = list.first().map_or(ListKey::SERIES, ListKey::of);
+            let state = list.first().is_some_and(|e| e.track_id == STATE_TRACK_ID);
+            let mut put = prior.get(&key).copied().filter(|_| state);
             while !rest.is_empty() {
                 // the rest of the list joins the last part when it fits whole, else starts a part of its own
                 if let Some(p) = parts.last_mut() {
-                    let room = FINAL_ENTRIES_MAX.saturating_sub(p.len());
+                    let room = FINAL_ENTRIES_MAX.saturating_sub(p.entries.len());
                     let (n, len) = fit(rest, per_page, room, FINAL_BYTES_MAX.saturating_sub(bytes));
                     if n == rest.len() {
-                        p.extend_from_slice(rest);
+                        p.before.extend(put.map(|put| (key, put)));
+                        p.entries.extend_from_slice(rest);
                         bytes = bytes.saturating_add(len);
                         break;
                     }
@@ -577,7 +607,11 @@ impl Indexer {
                 debug_assert!(n > 0, "a part of its own takes FINAL_ENTRIES_LEAST entries");
                 // at least one entry a part, so the cut ends
                 let (run, tail) = rest.split_at(n.clamp(1, rest.len()));
-                parts.push(run.to_vec());
+                parts.push(FinalPart {
+                    entries: run.to_vec(),
+                    before: put.map(|put| (key, put)).into_iter().collect(),
+                });
+                put = run.last().and_then(PutKey::of);
                 bytes = len;
                 rest = tail;
             }
@@ -614,7 +648,10 @@ impl Indexer {
     /// The final index block of `part`, placed at `offset` as block `id`, after the one at `prev`.
     pub(crate) fn final_block(
         &self,
-        part: &[IndexEntry],
+        FinalPart {
+            entries: part,
+            before,
+        }: &FinalPart,
         offset: u64,
         prev: Option<u64>,
         id: crate::BlockId,
@@ -634,7 +671,7 @@ impl Indexer {
             })
             .collect();
         let mut buf = vec![0u8; index_len(&head, part, &stretches)];
-        write_index(&mut buf, id, &head, part, &stretches)?;
+        write_index(&mut buf, id, &head, part, &stretches, before)?;
         Ok(buf)
     }
 
@@ -815,6 +852,14 @@ impl ChunkExtras {
         }
         entries
     }
+}
+
+/// The last put of each state track's list among `entries`, each list's in file order ([PutKey]).
+pub(crate) fn newest_puts(entries: &[IndexEntry]) -> BTreeMap<ListKey, PutKey> {
+    entries
+        .iter()
+        .filter_map(|e| Some((ListKey::of(e), PutKey::of(e)?)))
+        .collect()
 }
 
 /// How many of a list's entries `run`, from its first, fit a final block with `entries` entries and `bytes` bytes of

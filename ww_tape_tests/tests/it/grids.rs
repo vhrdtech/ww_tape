@@ -521,6 +521,7 @@ fn a_tile_number_outside_the_fields_falls_back_to_the_head() {
         &head,
         &entries,
         &[],
+        &[],
     )
     .unwrap();
     bytes.extend_from_slice(&buf[..n]);

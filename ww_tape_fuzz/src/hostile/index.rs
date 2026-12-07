@@ -380,7 +380,8 @@ fn index_block_as(
         })
         .collect();
     let mut buf = vec![0u8; index_len_as(&head, entries, &stretches, lens)];
-    let n = write_index_as(&mut buf, id, &head, entries, &stretches, lens).expect("a valid index");
+    let n =
+        write_index_as(&mut buf, id, &head, entries, &stretches, &[], lens).expect("a valid index");
     buf.truncate(n);
     buf
 }

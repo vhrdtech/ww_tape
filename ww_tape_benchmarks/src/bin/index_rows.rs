@@ -120,7 +120,7 @@ fn rows(bench: &Bench, args: &Args) -> anyhow::Result<Measure> {
     };
     let id = BlockId::new(SessionTag::writable(1), 1);
     let mut buf = vec![0u8; index_len(&head, &entries, &stretches)];
-    write_index(&mut buf, id, &head, &entries, &stretches).map_err(ie)?;
+    write_index(&mut buf, id, &head, &entries, &stretches, &[]).map_err(ie)?;
     let block = Block::read(&buf).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let ix = IndexBlock::read(&block).map_err(ie)?;
     let lists: Vec<TrackList> = ix.lists().collect();
@@ -203,7 +203,7 @@ fn rows(bench: &Bench, args: &Args) -> anyhow::Result<Measure> {
     );
 
     let ns = ns_per_try(args.rounds, 1, |_| {
-        black_box(write_index(&mut buf, id, &head, &entries, &stretches).map_err(ie)?);
+        black_box(write_index(&mut buf, id, &head, &entries, &stretches, &[]).map_err(ie)?);
         Ok(())
     })?;
     add("write_index", "entry", n, ns / n as f64);

@@ -48,7 +48,8 @@ use core::time::Duration;
 
 use crate::clock::ClockRef;
 use crate::index::{
-    INDEX_PAGE_ENTRIES_MAX, IndexPolicy, Indexer, RECORDS_TRACK_ID, STATE_TRACK_ID, TrackIdent,
+    FinalPart, INDEX_PAGE_ENTRIES_MAX, IndexPolicy, Indexer, RECORDS_TRACK_ID, STATE_TRACK_ID,
+    TrackIdent,
 };
 use crate::open::{RecordRef, write_blocks_of};
 use crate::piece::{
@@ -4123,6 +4124,8 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         let options = self.options();
         let kept = self.kept.clone();
+        // the newest puts before the close: the final index after it goes on from them
+        let puts = self.indexer.newest_puts();
         let newest = self.relations.newest().clone();
         let grids = self.grids.clone();
         let relay_groups = self.relay_groups.clone();
@@ -4133,6 +4136,7 @@ impl<S: TapeSink> TapeWriter<S> {
         w.carried = carried;
         w.carried_for = carried_for;
         w.keep_after(kept);
+        w.indexer.puts_before(puts);
         w.take_newest(&newest);
         w.grids = grids;
         w.relay_groups = relay_groups;
@@ -4203,7 +4207,8 @@ impl<S: TapeSink> TapeWriter<S> {
         let options = w.options();
         let newest = w.relations.newest().clone();
         let grids = core::mem::take(&mut w.grids);
-        let kept = core::mem::take(&mut w.kept);
+        let mut kept = core::mem::take(&mut w.kept);
+        kept.set_puts(w.indexer.newest_puts());
         let unlisted = w.unlisted.is_some();
         let relay_groups = core::mem::take(&mut w.relay_groups);
         let wanted = core::mem::take(&mut w.wanted);
@@ -4315,7 +4320,8 @@ impl<S: TapeSink> TapeWriter<S> {
         let options = w.options();
         let newest = w.relations.newest().clone();
         let grids = core::mem::take(&mut w.grids);
-        let kept = core::mem::take(&mut w.kept);
+        let mut kept = core::mem::take(&mut w.kept);
+        kept.set_puts(w.indexer.newest_puts());
         let unlisted = w.unlisted.is_some();
         let relay_groups = core::mem::take(&mut w.relay_groups);
         let wanted = core::mem::take(&mut w.wanted);
@@ -4402,6 +4408,7 @@ impl<S: TapeSink> TapeWriter<S> {
             .map(|t| (t.track_number, (t.track_id, t.owner)))
             .collect();
         older.retain(&rows);
+        self.indexer.puts_before(older.take_puts());
         if let Some((_, _, inherited)) = &mut self.keys_base {
             // older than the keys of the closed piece, which are read later: kept apart until then
             inherited.keys_after(older.take_keys());
@@ -4485,7 +4492,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut parts = self.indexer.final_parts();
         // a close after an append follows a final index block of its own, an empty one when no block came since
         if parts.is_empty() && self.closed_at.is_some() {
-            parts.push(Vec::new());
+            parts.push(FinalPart::default());
         }
         // the final index blocks, each pointing back at the one before, placed after the summary
         let summary_len = summary.as_ref().map_or(0, Vec::len);

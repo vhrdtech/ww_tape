@@ -51,7 +51,7 @@ fn rows_of(entries: &[IndexEntry], p: u32) -> Vec<PageRow> {
         page_entries: p,
     };
     let mut buf = vec![0u8; index_len(&head, entries, &[])];
-    write_index(&mut buf, id(5), &head, entries, &[]).unwrap();
+    write_index(&mut buf, id(5), &head, entries, &[], &[]).unwrap();
     let block = Block::read(&buf).unwrap();
     let ix = IndexBlock::read(&block).unwrap();
     let list = ix.lists().next().unwrap();
@@ -233,7 +233,7 @@ fn a_forged_group_fact_is_refused() {
         page_entries: 4,
     };
     let mut good = vec![0u8; index_len(&head, &e, &[])];
-    write_index(&mut good, id(5), &head, &e, &[]).unwrap();
+    write_index(&mut good, id(5), &head, &e, &[], &[]).unwrap();
     let ix = IndexBlock::read_head(&good).unwrap();
     let list = ix.lists().next().unwrap();
     let (row_at, rows_len) = ix.rows_range(&list);

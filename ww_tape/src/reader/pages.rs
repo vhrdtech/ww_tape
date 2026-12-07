@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
 use crate::index::{
-    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey, PageRow,
+    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey, PageRow, PutKey,
     STATE_TRACK_ID, TrackList,
 };
 use crate::{BlockError, MAX_BLOCK_LEN, TrackId, TrackNum};
@@ -77,8 +77,13 @@ impl IndexPage {
             }
             (Place::Held { first }, Some(e)) => {
                 let list = e.iter().filter(|e| e.list() == self.list());
+                // the put before the page's first, the last of the page before
+                let before = first
+                    .checked_sub(1)
+                    .and_then(|k| list.clone().nth(k))
+                    .and_then(PutKey::of);
                 let held: Vec<_> = list.skip(first).take(self.count).copied().collect();
-                if held.len() != self.count || PageRow::of_held(&held) != self.row {
+                if held.len() != self.count || PageRow::of_held(&held, before) != self.row {
                     return Err(bad);
                 }
                 held
@@ -283,7 +288,8 @@ impl<S: ByteSource> TapeReader<S> {
 }
 
 /// The pages of `entries` a piece holds, [DEFAULT_PAGE_ENTRIES] each, of the lists `which` names, by ascending
-/// track id, then key.
+/// track id, then key. A list's first page takes its first put as a copy of nothing ([PagePuts](crate::PagePuts)):
+/// the reader doesn't know the pieces before.
 fn held_pages(entries: &[IndexEntry], which: Lists) -> Vec<IndexPage> {
     let mut held: Vec<IndexEntry> = entries.iter().filter(|e| which.hold(e)).copied().collect();
     // a stable sort: each list's entries keep file order
@@ -295,13 +301,19 @@ fn held_pages(entries: &[IndexEntry], which: Lists) -> Vec<IndexPage> {
         let Some((track_id, key)) = list.first().map(IndexEntry::list) else {
             continue;
         };
-        let pages = list.chunks(per).zip((0..).step_by(per));
-        out.extend(pages.map(|(page, first)| IndexPage {
-            track_id,
-            key,
-            row: PageRow::of_held(page),
-            count: page.len(),
-            place: Place::Held { first },
+        let pages = list.chunks(per).zip((0usize..).step_by(per));
+        out.extend(pages.map(|(page, first)| {
+            let before = first
+                .checked_sub(1)
+                .and_then(|k| list.get(k))
+                .and_then(PutKey::of);
+            IndexPage {
+                track_id,
+                key,
+                row: PageRow::of_held(page, before),
+                count: page.len(),
+                place: Place::Held { first },
+            }
         }));
     }
     out

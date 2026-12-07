@@ -1,5 +1,6 @@
 //! Pages of a final index's lists: one row per page ([PageRow]), and a page's entries read and checked alone.
 
+use crate::state::ItemHash;
 use crate::{CRC, ItemNum, TrackId};
 use exact_units::units::Item;
 use exact_units::{Bytes, Count};
@@ -7,8 +8,8 @@ use zerocopy::little_endian::{I64, U32, U64};
 
 use super::wire::{EntryLayout, PageLayout};
 use super::{
-    ENTRY_LEN, IndexBlock, IndexEntry, IndexError, ListKey, PAGE_LEN, Rows, TrackList,
-    in_file_order, u32_len,
+    ENTRY_LEN, IndexBlock, IndexEntry, IndexError, ListKey, PAGE_LEN, Rows, STATE_TRACK_ID,
+    TrackList, in_file_order, u32_len,
 };
 
 /// One page of a list in a final index: the CRC of its entries and what they cover.
@@ -37,6 +38,44 @@ pub struct PageRow {
     pub kept: Option<KeptFacts>,
     /// The track number of every entry of the page ([IndexEntry::number]); None when they differ.
     pub number: Option<u32>,
+    /// Of a page of a state track's puts, those that are not a copy ([PagePuts]); None for any other page.
+    pub puts: Option<PagePuts>,
+}
+
+/// A state track's put as the rule of copies compares it: its tick and its item's hash.
+///
+/// A put is a copy when its tick and item hash equal those of the put before it in its list, as a reader showing a
+/// state track's puts drops a record equal to its slot's previous one. A keyed put's item holds its key.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct PutKey {
+    /// The put's tick ([StateEntry::ticks](super::StateEntry::ticks)).
+    pub ticks: i64,
+    /// Its item's hash.
+    pub hash: ItemHash,
+}
+
+impl PutKey {
+    /// The put entry `e` lists; None unless it is a state track's put, in a list of [ListKey::state_track] past 0.
+    pub fn of(e: &IndexEntry) -> Option<Self> {
+        (e.track_id == STATE_TRACK_ID && ListKey::of(e).state_track != 0).then(|| Self {
+            ticks: e.latest_end,
+            hash: e.item_hash(),
+        })
+    }
+}
+
+/// The puts of a page of a state track's puts that are not a copy of the put before them ([PutKey]).
+///
+/// The put before a page's first is the last of the page before. Before a list's first page in an index block it is
+/// the last put of the list in an index block before it in the piece, else the newest put of its state track in the
+/// pieces before, as the writer knows it: a page read alone takes [Self::first_copy] as the row states it. Summed
+/// over a list's pages, the counts give the puts a reader keeps without reading a page.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct PagePuts {
+    /// Puts of the page that are not a copy.
+    pub fresh: u32,
+    /// The page's first put is a copy of the put before it.
+    pub first_copy: bool,
 }
 
 /// What a reader keeps of entries taken by first item, as a directory of chunks does.
@@ -87,6 +126,10 @@ const PAGE_KEPT: u32 = 1 << 1;
 const PAGE_SANE: u32 = 1 << 2;
 /// Bit 3 of a page row's flags: its entries are of one track number, the one it states.
 const PAGE_NUMBER: u32 = 1 << 3;
+/// Bit 4 of a page row's flags: its entries are a state track's puts, and it states those that are not a copy.
+const PAGE_PUTS: u32 = 1 << 4;
+/// Bit 5 of a page row's flags: its first put is a copy of the put before it ([PagePuts::first_copy]).
+const PAGE_FIRST_COPY: u32 = 1 << 5;
 
 impl KeptFacts {
     /// Nothing taken yet.
@@ -208,8 +251,14 @@ impl PageRow {
     /// The row of the entries in `bytes`, `entry_len` bytes each (at least [ENTRY_LEN], else none is read): their
     /// CRC, and their smallest and largest items, ticks and range values, each entry read alike whatever its kind,
     /// and their group facts when they come in order of first item. No entry gives the bounds a range can't have:
-    /// first item [ItemNum::MAX], end item 0.
+    /// first item [ItemNum::MAX], end item 0. Of a page of a state track's puts it counts those that are not a copy,
+    /// its first one a copy of nothing ([Self::of_entries_after]).
     pub fn of_entries(bytes: &[u8], entry_len: usize) -> Self {
+        Self::of_entries_after(bytes, entry_len, None)
+    }
+
+    /// [Self::of_entries] of a page whose put before its first is `before` ([PagePuts]).
+    pub fn of_entries_after(bytes: &[u8], entry_len: usize, before: Option<PutKey>) -> Self {
         let mut row = Self {
             crc: CRC.checksum(bytes),
             first_item: ItemNum::MAX,
@@ -220,13 +269,22 @@ impl PageRow {
             range: None,
             kept: Some(KeptFacts::NONE),
             number: None,
+            puts: None,
         };
         // an entry_len below ENTRY_LEN reads no entry
         let entries = Rows::<EntryLayout>::new(bytes, entry_len)
             .iter()
             .map(IndexEntry::of_layout);
         let (mut prev_first, mut numbers) = (ItemNum::ZERO, None);
-        for e in entries {
+        // the puts not a copy, and the put before the next; None after an entry of no put
+        let mut puts = Some((
+            PagePuts {
+                fresh: 0,
+                first_copy: false,
+            },
+            before,
+        ));
+        for (k, e) in entries.enumerate() {
             row.first_item = row.first_item.min(e.first_item);
             row.end_item = row.end_item.max(e.end_item());
             row.first_tick = row.first_tick.min(e.first_tick);
@@ -246,7 +304,19 @@ impl PageRow {
             if let Some(k) = &mut row.kept {
                 k.push(&e);
             }
+            puts = puts.and_then(|(mut p, prev)| {
+                let put = PutKey::of(&e)?;
+                if prev == Some(put) {
+                    p.first_copy |= k == 0;
+                } else {
+                    // a page holds at most INDEX_PAGE_ENTRIES_MAX entries
+                    p.fresh = p.fresh.saturating_add(1);
+                }
+                Some((p, Some(put)))
+            });
         }
+        // a page of no entry is no page of puts
+        row.puts = puts.filter(|_| numbers.is_some()).map(|(p, _)| p);
         row.number = numbers.flatten();
         if let Some(k) = &mut row.kept {
             (k.end_item, k.last_tick) = (row.end_item, row.last_tick);
@@ -265,14 +335,24 @@ impl PageRow {
         self.first_tick <= last && self.last_tick.max(self.latest_end) >= first
     }
 
-    /// The row of `entries` as a final index writes them: pages of entries a reader holds read like a final index's.
+    /// The row of `entries`, after the put `before`, as a final index writes them: pages of entries a reader holds
+    /// read like a final index's.
     #[cfg(feature = "alloc")]
-    pub(crate) fn of_held(entries: &[IndexEntry]) -> Self {
+    pub(crate) fn of_held(entries: &[IndexEntry], before: Option<PutKey>) -> Self {
         let mut bytes = alloc::vec::Vec::with_capacity(entries.len().saturating_mul(ENTRY_LEN));
         for e in entries {
             bytes.extend_from_slice(&e.encode());
         }
-        Self::of_entries(&bytes, ENTRY_LEN)
+        Self::of_entries_after(&bytes, ENTRY_LEN, before)
+    }
+
+    /// The put before the first of the page `bytes`, `entry_len` bytes an entry, as this row states it: that first
+    /// put itself when the row takes it as a copy, else none. A page read alone is checked with it.
+    pub(crate) fn stated_before(&self, bytes: &[u8], entry_len: usize) -> Option<PutKey> {
+        self.puts
+            .filter(|p| p.first_copy)
+            .and_then(|_| Rows::<EntryLayout>::new(bytes, entry_len).get(0))
+            .and_then(|e| PutKey::of(&IndexEntry::of_layout(e)))
     }
 
     pub(super) fn of_layout(b: &PageLayout) -> Self {
@@ -299,6 +379,10 @@ impl PageRow {
             range: (flags & PAGE_RANGE != 0).then(|| (b.range_low.get(), b.range_high.get())),
             kept,
             number: (flags & PAGE_NUMBER != 0).then(|| b.number.get()),
+            puts: (flags & PAGE_PUTS != 0).then(|| PagePuts {
+                fresh: b.puts.get(),
+                first_copy: flags & PAGE_FIRST_COPY != 0,
+            }),
         }
     }
 
@@ -318,6 +402,8 @@ impl PageRow {
             (self.kept.is_some(), PAGE_KEPT),
             (self.kept.is_some() && k.sane, PAGE_SANE),
             (self.number.is_some(), PAGE_NUMBER),
+            (self.puts.is_some(), PAGE_PUTS),
+            (self.puts.is_some_and(|p| p.first_copy), PAGE_FIRST_COPY),
         ]
         .into_iter()
         .filter(|(on, _)| *on)
@@ -342,6 +428,7 @@ impl PageRow {
             bytes: U64::new(k.bytes.get()),
             step: U64::new(k.step.unwrap_or(0)),
             number: U32::new(self.number.unwrap_or(0)),
+            puts: U32::new(self.puts.map_or(0, |p| p.fresh)),
         }
     }
 }
@@ -440,15 +527,22 @@ impl<'b> IndexBlock<'b> {
         page_entries(row, self.entry_len, bytes, list.order())
     }
 
-    /// Whether the rows of `list`'s pages are those of its entries `bytes`, all of them.
+    /// Whether the rows of `list`'s pages are those of its entries `bytes`, all of them: each page's puts after the
+    /// last of the page before, the first page's as its row states them ([PagePuts]).
     pub(super) fn check_pages(&self, list: &TrackList, bytes: &[u8]) -> Result<(), IndexError> {
         let page_len = self.page_entries.saturating_mul(self.entry_len);
         let mut rows = self.pages(list);
         if page_len > 0 {
-            for page in bytes.chunks(page_len) {
-                if rows.next() != Some(PageRow::of_entries(page, self.entry_len)) {
+            let mut before = None;
+            for (k, page) in bytes.chunks(page_len).enumerate() {
+                let row = rows.next().ok_or(IndexError::BadEntries)?;
+                if k == 0 {
+                    before = row.stated_before(page, self.entry_len);
+                }
+                if row != PageRow::of_entries_after(page, self.entry_len, before) {
                     return Err(IndexError::BadEntries);
                 }
+                before = last_put(page, self.entry_len);
             }
         }
         match rows.next() {
@@ -469,11 +563,18 @@ pub(crate) fn page_entries(
 ) -> Result<impl Iterator<Item = IndexEntry> + '_, IndexError> {
     if entry_len < ENTRY_LEN
         || bytes.len().checked_rem(entry_len) != Some(0)
-        || PageRow::of_entries(bytes, entry_len) != row
+        || PageRow::of_entries_after(bytes, entry_len, row.stated_before(bytes, entry_len)) != row
     {
         return Err(IndexError::BadEntries);
     }
     checked_entries(bytes, entry_len, of)
+}
+
+/// The put the last entry in `bytes`, `entry_len` bytes each, lists; None when it lists none.
+pub(super) fn last_put(bytes: &[u8], entry_len: usize) -> Option<PutKey> {
+    let rows = Rows::<EntryLayout>::new(bytes, entry_len);
+    let last = rows.count().checked_sub(1)?;
+    PutKey::of(&IndexEntry::of_layout(rows.get(last)?))
 }
 
 /// The entries in `bytes`, `entry_len` bytes each, each checked as [IndexBlock::read] checks it, of list `of` (its

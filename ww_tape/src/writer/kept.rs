@@ -25,7 +25,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use crate::ClockTime;
-use crate::index::TrackIdent;
+use crate::index::{ListKey, PutKey, TrackIdent};
 use crate::state::{ItemHash, KeyId, KeyedItem};
 
 /// Bytes of state items a writer keeps for its cuts by default ([NearPolicy::kept_bytes_max](super::NearPolicy)):
@@ -204,6 +204,9 @@ pub(crate) struct Kept {
     /// The tracks whose keys are doubted for bytes no block explains: those the writer knew then, also when first
     /// seen later or brought by older keys ([Self::all_keys_doubted])
     doubted: BTreeSet<TrackIdent>,
+    /// The newest put of each state track's list of the pieces before, for the next piece's index
+    /// ([PagePuts](crate::PagePuts)): set at a cut or read from a closed piece, never learned from a record
+    puts: BTreeMap<ListKey, PutKey>,
 }
 
 impl Kept {
@@ -434,8 +437,20 @@ impl Kept {
         }
     }
 
+    /// Take `puts` as the newest put of each state track's list ([Self::take_puts]).
+    pub(crate) fn set_puts(&mut self, puts: BTreeMap<ListKey, PutKey>) {
+        self.puts = puts;
+    }
+
+    /// The newest put of each state track's list of the pieces before, taken out.
+    pub(crate) fn take_puts(&mut self) -> BTreeMap<ListKey, PutKey> {
+        core::mem::take(&mut self.puts)
+    }
+
     /// Keep only the items of the tracks `keep` holds by number and key: those a next piece's head carries.
     pub(crate) fn retain(&mut self, keep: &BTreeMap<TrackNum, TrackIdent>) {
+        self.puts
+            .retain(|k, _| TrackNum::try_new(k.state_track).is_some_and(|n| keep.contains_key(&n)));
         let gone: alloc::vec::Vec<TrackNum> = self
             .states
             .iter()

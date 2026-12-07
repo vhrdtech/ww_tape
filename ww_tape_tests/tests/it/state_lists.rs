@@ -5,9 +5,9 @@
 use std::cell::RefCell;
 
 use ww_tape::reader::{ByteSource, IndexPage};
-use ww_tape::{Layout, Slot, TapeReader, TrackNum};
+use ww_tape::{Layout, MemSink, PutKey, Slot, TapeReader, TrackNum};
 
-use crate::definitions::{begin_numbered, define_all, options, state};
+use crate::definitions::{Rig, begin_numbered, define_all, options, state, write_records};
 
 const FIVE: TrackNum = TrackNum::new(5);
 const SIX: TrackNum = TrackNum::new(6);
@@ -170,4 +170,147 @@ fn the_puts_in_a_tick_range_read_only_their_pages() {
         .collect();
     assert!(reaching.len() < pages.len() / 2);
     assert_eq!(touched(start, &pages, &reads), reaching);
+}
+
+/// The puts of track `track` piece `i` holds and a reader keeps: in file order, each whose tick and item hash differ
+/// from the last kept of the track, `last` going on from the pieces before.
+fn kept_puts(r: &TapeReader<&[u8]>, i: usize, track: TrackNum, last: &mut Option<PutKey>) -> u64 {
+    let mut puts: Vec<_> = r
+        .state_entries(i)
+        .unwrap()
+        .into_iter()
+        .filter(|(_, s)| s.slot == Slot::State { track })
+        .collect();
+    puts.sort_by_key(|(e, _)| e.offset);
+    let mut kept = 0;
+    for (_, s) in puts {
+        let put = Some(PutKey {
+            ticks: s.ticks,
+            hash: s.hash,
+        });
+        if put != *last {
+            kept += 1;
+            *last = put;
+        }
+    }
+    kept
+}
+
+/// The rows of each state track's pages count the puts a reader keeps: a chain of three pieces whose puts are
+/// copied at uses, by the first copies and by the carry at each cut sums the rows' counts of each piece to the puts
+/// kept, and each later piece's first page takes its first put, the carried one, as a copy.
+#[test]
+fn page_rows_count_the_puts_a_reader_keeps() {
+    let states = [state(5), state(6)];
+    let mut o = options(512);
+    o.index.page_entries = exact_units::Count::new(2);
+    let mut w = begin_numbered(&o, Layout::UNALIGNED, &states);
+    define_all(&mut w, &states);
+    let mut tapes = vec![w.sink().tape()];
+    let pieces: [&[(i64, &str)]; 3] = [
+        &[
+            (0, "A"),
+            (0, "A"),
+            (10, "B"),
+            (10, "B"),
+            (20, "B"),
+            (30, "A"),
+        ],
+        &[(30, "A"), (40, "C"), (40, "C"), (50, "D")],
+        &[(60, "D"), (70, "E")],
+    ];
+    for (k, puts) in pieces.iter().enumerate() {
+        if k > 0 {
+            let Rig { w: done, defs } = w;
+            let (_, next) = done.cut_on(&defs, MemSink::new()).unwrap();
+            w = Rig { w: next, defs };
+            tapes.push(w.sink().tape());
+        }
+        for &(t, item) in *puts {
+            w.put(5, t, item.as_bytes()).unwrap();
+            w.put(6, t + 1, format!("six {}", t / 20).as_bytes())
+                .unwrap();
+            write_records(&mut w, t, 30);
+        }
+    }
+    w.close_piece().unwrap();
+    for track in [FIVE, SIX] {
+        let (mut last, mut entries, mut kept, mut counted) = (None, 0, 0, 0);
+        for (k, tape) in tapes.iter().enumerate() {
+            let bytes = tape.to_vec().unwrap();
+            let r = TapeReader::open(&bytes[..]).unwrap();
+            let pages = r.state_pages(0, track).unwrap();
+            assert!(pages.len() >= 2, "piece {k}: {} pages", pages.len());
+            let rows: Vec<_> = pages.iter().map(|p| p.row.puts.unwrap()).collect();
+            // the carry at the cut is the first put of each later piece, a copy of the last of the piece before
+            assert_eq!(rows[0].first_copy, k > 0, "piece {k}");
+            if k == 0 {
+                // a page that starts with a copy of the last put of the page before
+                assert!(rows[1..].iter().any(|p| p.first_copy), "{rows:?}");
+            }
+            for page in &pages {
+                assert_eq!(r.page_entries(0, page).unwrap().len(), page.count);
+                entries += page.count;
+            }
+            let piece_kept = kept_puts(&r, 0, track, &mut last);
+            let piece_counted: u64 = rows.iter().map(|p| u64::from(p.fresh)).sum();
+            assert_eq!(piece_counted, piece_kept, "track {track:?} piece {k}");
+            assert!(r.verify(0).unwrap().holds, "piece {k} verifies");
+            kept += piece_kept;
+            counted += piece_counted;
+        }
+        assert_eq!(counted, kept, "track {track:?}");
+        assert!(entries as u64 > kept + 3, "{entries} entries, {kept} kept");
+    }
+}
+
+/// A state track the cut's definitions leave out isn't carried, but the next piece's head still names it, so its
+/// newest put comes before the next piece's: a put there of the same item at the same tick is a copy.
+#[test]
+fn a_put_of_a_track_not_carried_repeating_the_last_is_a_copy() {
+    let states = [state(5), state(6)];
+    let mut w = begin_numbered(&options(u64::MAX), Layout::UNALIGNED, &states);
+    define_all(&mut w, &states);
+    w.put(5, 0, b"A").unwrap();
+    w.put(6, 1, b"x").unwrap();
+    let five_only = crate::definitions::held(&[
+        crate::definitions::clock(crate::definitions::CLOCK),
+        state(5),
+    ]);
+    let Rig { w: done, defs } = w;
+    let (_, next) = done.cut_on(&five_only, MemSink::new()).unwrap();
+    let mut w = Rig { w: next, defs };
+    let tape = w.sink().tape();
+    w.put(6, 1, b"x").unwrap();
+    w.put(6, 2, b"y").unwrap();
+    w.close_piece().unwrap();
+    let bytes = tape.to_vec().unwrap();
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let of = |track| {
+        r.state_entries(0)
+            .unwrap()
+            .into_iter()
+            .filter(|(_, s)| s.slot == Slot::State { track })
+            .count()
+    };
+    assert_eq!(of(FIVE), 1, "track 5 carried");
+    assert_eq!(of(SIX), 2, "track 6 not carried: only its two puts");
+    let head = &r.pieces()[0].head.as_ref().unwrap().1;
+    assert!(
+        head.iter().any(|t| t.track_number == SIX),
+        "the head names track 6"
+    );
+    let rows: Vec<_> = r
+        .state_pages(0, SIX)
+        .unwrap()
+        .iter()
+        .map(|p| p.row.puts.unwrap())
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(
+        rows[0].first_copy,
+        "x at tick 1 repeats the last put before the cut"
+    );
+    assert_eq!(rows[0].fresh, 1, "y");
+    assert!(r.verify(0).unwrap().holds, "the piece verifies");
 }

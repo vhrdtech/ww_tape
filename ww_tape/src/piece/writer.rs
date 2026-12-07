@@ -1275,6 +1275,8 @@ type ClosedIn<K> = (Vec<Done<K>>, ChainNumbers);
 type LastChunks = BTreeMap<TrackIdent, IndexEntry>;
 /// A piece's last series chunk of level 0 of each track and tile number, by its entry.
 type LastSeries = BTreeMap<(crate::TrackId, Option<u128>), IndexEntry>;
+/// The newest put of each state track's list ([crate::PutKey]).
+type Puts = BTreeMap<crate::index::ListKey, crate::PutKey>;
 
 /// What the piece after a closed one starts from.
 struct LastPiece {
@@ -1369,8 +1371,9 @@ fn read_closed_at<B: ByteSource>(
         id.seq.wrapping_add(1)
     };
     let next_tracks = crate::index::next_starts(starts, ranges);
-    let (newest, last_chunks, last_series) = last_chunks_of(reader, i, ranges)?;
-    let kept = kept_of(reader, i, &next_tracks)?;
+    let (newest, last_chunks, last_series, puts) = last_chunks_of(reader, i, ranges)?;
+    let mut kept = kept_of(reader, i, &next_tracks)?;
+    kept.set_puts(puts);
     Ok((
         Closed {
             hash: close.hash,
@@ -1497,13 +1500,15 @@ fn kept_of<B: ByteSource>(
 
 /// The tops of the chunks' ranges of the tracks of piece `i` of `reader`, whose close lists `rows`, from each
 /// track's last break on ([FLAG_RELATION_BREAK](crate::FLAG_RELATION_BREAK)), each track's last chunk in the
-/// piece, by its entry, unread, and each series track's last chunk of level 0 per tile.
+/// piece, by its entry, unread, each series track's last chunk of level 0 per tile, and the newest put of each
+/// state track's list.
 fn last_chunks_of<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
     rows: &[crate::piece::TrackRange],
-) -> Result<(Newest, LastChunks, LastSeries), WriteError<B::Error>> {
+) -> Result<(Newest, LastChunks, LastSeries, Puts), WriteError<B::Error>> {
     let entries = reader.entries(i).map_err(WriteError::Read)?;
+    let puts = crate::index::newest_puts(&entries);
     let (newest, last) = last_chunks_in(&entries, rows);
     let mut series = LastSeries::new();
     for &e in entries
@@ -1515,7 +1520,7 @@ fn last_chunks_of<B: ByteSource>(
             series.insert(key, e);
         }
     }
-    Ok((newest, last, series))
+    Ok((newest, last, series, puts))
 }
 
 /// [last_chunks_of] the index entries `entries` of a piece.

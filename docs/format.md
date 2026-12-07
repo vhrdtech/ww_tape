@@ -1341,7 +1341,7 @@ The header's count is the entry count:
 | 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
 | 64 | u16 | directory offset | where the directory starts: 72 or more |
 | 66 | u16 | list length | 52 or more |
-| 68 | u16 | page row length | 108 or more |
+| 68 | u16 | page row length | 112 or more |
 | 70 | u16 | stretch row length | 64 or more |
 | 72 | n × list length | directory | per list: track id u64, block kind u8, summary tree u8, level u8, reserved u8 (0), state track u32, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
 | ... | rows × page row length | page rows | per list, a row for each p of its entries, [below](#pages-of-a-track) |
@@ -1405,7 +1405,7 @@ field skips it with the rest of the longer entry.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1496 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1524 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1444,14 +1444,14 @@ of every entry of a track merges its lists into file order (`TapeReader::track_e
 A final block splits each list's entries into pages of p entries, the last page shorter. The writer takes p from
 `IndexPolicy::page_entries`, 64 by default, and states it at byte 60. A reader uses what each block states.
 
-Each page has a row after the directory, 108 bytes as this build writes it. A list's rows follow each other from its
+Each page has a row after the directory, 112 bytes as this build writes it. A list's rows follow each other from its
 first page on. The rows of all lists follow each other in directory order. The head CRC stops at the directory's end.
 Each list's rows have their own CRC in its directory row, so a reader of one list reads its rows alone.
 
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
 | 0 | u32 | CRC | CRC-32C of the page's entries |
-| 4 | u32 | flags | bit 0: a range at 48; bit 1: group facts at 64; bit 2: sane; bit 3: a track number at 104 |
+| 4 | u32 | flags | bit 0: a range at 48; bit 1: group facts at 64; bit 2: sane; bit 3: a track number at 104; bit 4: puts at 108; bit 5: first put a copy |
 | 8 | u64 | first item | the smallest first item number of its entries |
 | 16 | u64 | end item | the largest end of their items, at most `u64::MAX` |
 | 24 | i64 | first tick | the smallest first tick |
@@ -1467,6 +1467,7 @@ Each list's rows have their own CRC in its directory row, so a reader of one lis
 | 88 | u64 | bytes | the block bytes of the entries kept, at most `u64::MAX` |
 | 96 | u64 | step | the items of each entry kept when equal and abutting, else 0 |
 | 104 | u32 | track number | of every entry of the page (flag bit 3), else 0 |
+| 108 | u32 | puts | of a page of a state track's puts (flag bit 4), those not a copy, [below](#puts-that-are-not-a-copy), else 0 |
 
 A checkpoint has no directory and no pages: its entries start at byte 72. A close written before pages names its final
 index by kind 0 at byte 33, a kind this reader doesn't read. The piece reads from its checkpoints or a scan, and
@@ -1561,6 +1562,8 @@ record of slot 0, else 0. A block of puts to several state tracks therefore has 
   (`TapeReader::state_pages`).
 - A reader refuses a state entry whose three tick fields differ. An entry of the earlier layout held its item hash at
   bytes 48..64 and is refused.
+- A page row of puts counts those that are not a copy. A reader so numbers a state track's puts from the rows alone
+  ([Puts that are not a copy](#puts-that-are-not-a-copy)).
 
 Beside the block's offset, length and kind, a state entry holds:
 
@@ -1598,6 +1601,42 @@ Byte 14 is 0, and bytes 16..24 hold `STATE_TRACK_ID`.
 
 A piece lists at most `IndexPolicy::state_entries_max` state entries, 1 Mi by default. A write past that is refused
 (`IndexError::StateEntries`), and `PieceChain` then cuts to a new piece and writes it there.
+
+#### 7.2.1 Puts that are not a copy {#puts-that-are-not-a-copy}
+
+A state track's item often lies in a file more than once. The writer copies it at a use and writes a first copy when
+one is due. It also carries the item into the next piece at a cut ([Puts and copies](#puts-and-copies)). Each copy
+keeps the time of the record it copies.
+
+A reader that shows a state track's puts drops each one that repeats the put before it. So its count of puts differs
+from the entry count of the track's list. The page rows state the count that reader keeps.
+
+A put is a **copy** when its time and item hash equal those of the put before it in its list. These are bytes 32..56
+of its entry. A keyed put's item holds its key, so a put of another key is never a copy. A record a reader keeps equals
+the last one it kept, or the reader would have kept it. So the rule drops exactly what a reader drops when it compares
+each record with the last one it kept of its track.
+
+Each page row of a state track's puts sets flag bit 4. At byte 108 it states how many of its puts are not a copy
+(`PageRow::puts`, `PagePuts`). The put before a page's first put is the last put of the page before.
+
+A list's first page has no page before it in the block. Its first put compares with a put outside the block, and flag
+bit 5 states whether it is a copy. The put before it is, in order:
+
+| Where the list's first page lies | The put before its first put |
+|---|---|
+| a final block that goes on with a list of the block before | the last put of that list there |
+| after a close the writer went on after | the last put of the list before that close |
+| the start of a piece after a cut or a resume | the newest put of the list in the piece before |
+| the start of a chain, or a resume that finds no piece before | none, so bit 5 is clear |
+
+A reader numbers a state track's puts from the rows alone. The sum of the counts of the pages before a page is the
+number of the first put the page keeps. For example, a piece holds a put of A at tick 0, two copies of it and a put of
+B at tick 10. Its rows count 2 puts over 4 entries. The next piece starts with the carried copy of B. Its first page
+sets bit 5 and doesn't count that copy.
+
+A reader checks the counts as it checks the rest of a row ([Pages of a list](#pages-of-a-track)). It checks each page
+after a list's first against the last put of the page before. A page read alone, and a list's first page, take bit 5
+as the row states it. The pages a reader builds from checkpoints start each list with bit 5 clear.
 
 ### 7.3 Close and tail {#close-and-tail}
 
@@ -1848,7 +1887,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,402 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,430 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>

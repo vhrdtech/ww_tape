@@ -269,8 +269,8 @@ pub use series::{SeriesStretch, SeriesTimeline};
 
 pub mod index;
 pub use index::{
-    IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, KeptFacts, PageRow,
-    StateEntry, StretchRow,
+    IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, KeptFacts, PagePuts,
+    PageRow, PutKey, StateEntry, StretchRow,
 };
 pub mod piece;
 #[cfg(feature = "alloc")]

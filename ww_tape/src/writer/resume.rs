@@ -1139,6 +1139,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.set_level(head.integrity);
         self.indexer.start(tracks);
         self.indexer.seed_close(&b.rows);
+        self.indexer.puts_before(b.puts.clone());
         self.head = Some((*head, tracks.clone()));
         // the close says whether its writer met bytes it couldn't read, which the writer here doesn't read again
         self.unlisted_from_head(head.unlisted_keys_unknown || b.close.unlisted_keys_unknown);
@@ -1334,6 +1335,9 @@ pub(crate) struct Base {
     newest: super::relations::Newest,
     /// The newest series chunks up to the close, for the grid start marks of the chunks after it
     grids: super::grids::Grids,
+    /// The newest put of each state track's list before the close, of the entries listed: the final index after it
+    /// goes on from them ([PagePuts](crate::PagePuts))
+    puts: BTreeMap<crate::index::ListKey, crate::PutKey>,
 }
 
 /// What [read_layout] finds: the piece's blocks, where a scan was cut, and its state at its close in force.
@@ -1412,6 +1416,13 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
             )?;
             let grids =
                 crate::piece::writer::grids_of_piece(&SinkSource(sink), 0, listed.as_deref())?;
+            let before_close: Vec<IndexEntry> = listed
+                .iter()
+                .flatten()
+                .filter(|e| e.offset < close_at)
+                .copied()
+                .collect();
+            let puts = crate::index::newest_puts(&before_close);
             Some(Base {
                 close_at,
                 tail_at: closed_end.saturating_sub(wide(TAIL_LEN)),
@@ -1424,6 +1435,7 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
                 id,
                 newest,
                 grids,
+                puts,
             })
         }
         None => None,

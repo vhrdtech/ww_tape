@@ -39,7 +39,7 @@ fn entry(track_id: u64, offset: u64) -> IndexEntry {
 
 fn write(head: &IndexHead, entries: &[IndexEntry]) -> Vec<u8> {
     let mut buf = vec![0u8; index_len(head, entries, &[])];
-    let n = write_index(&mut buf, id(5), head, entries, &[]).unwrap();
+    let n = write_index(&mut buf, id(5), head, entries, &[], &[]).unwrap();
     assert_eq!(n, buf.len());
     buf
 }
@@ -159,12 +159,12 @@ fn final_index_must_be_sorted() {
     };
     let mut buf = vec![0u8; 4096];
     assert!(matches!(
-        write_index(&mut buf, id(0), &head, &entries, &[]),
+        write_index(&mut buf, id(0), &head, &entries, &[], &[]),
         Err(IndexError::Invalid(_))
     ));
     let short = &mut [0u8; 40][..];
     assert!(matches!(
-        write_index(short, id(0), &head, &[], &[]),
+        write_index(short, id(0), &head, &[], &[], &[]),
         Err(IndexError::Full { .. })
     ));
 }
@@ -188,11 +188,19 @@ fn final_index_refuses_overlapping_blocks() {
         entry(1, 64),
     ];
     assert_eq!(
-        write_index(&mut buf, id(0), &head, &overlap, &[]),
+        write_index(&mut buf, id(0), &head, &overlap, &[], &[]),
         Err(IndexError::Invalid("a track's blocks overlap"))
     );
     // blocks of different tracks are listed apart, each track in file order
-    let n = write_index(&mut buf, id(0), &head, &[entry(1, 0), entry(2, 64)], &[]).unwrap();
+    let n = write_index(
+        &mut buf,
+        id(0),
+        &head,
+        &[entry(1, 0), entry(2, 64)],
+        &[],
+        &[],
+    )
+    .unwrap();
     let ix = IndexBlock::read(&Block::read(&buf[..n]).unwrap()).unwrap();
     for t in ix.lists() {
         let (from, len) = ix.list_range(&t);
@@ -444,7 +452,14 @@ fn entries_naming_no_block_are_refused() {
         for bad in bad_entries {
             let mut buf = vec![0u8; bytes.len()];
             assert!(matches!(
-                write_index(&mut buf, id(5), &head, &[entries[0], bad, entries[2]], &[]),
+                write_index(
+                    &mut buf,
+                    id(5),
+                    &head,
+                    &[entries[0], bad, entries[2]],
+                    &[],
+                    &[]
+                ),
                 Err(IndexError::Invalid(_))
             ));
             // the bad entry patched in, every CRC over it made good again
@@ -853,7 +868,7 @@ fn overview_levels_of_entries_are_checked() {
         let mut buf = vec![0u8; index_len(&head, &[e], &[])];
         assert!(
             matches!(
-                write_index(&mut buf, id(5), &head, &[e], &[]),
+                write_index(&mut buf, id(5), &head, &[e], &[], &[]),
                 Err(IndexError::Invalid(_))
             ),
             "{e:?}"
@@ -1179,7 +1194,7 @@ fn pages_of_a_head_are_checked() {
             page_entries,
         };
         assert!(matches!(
-            write_index(&mut buf, id(5), &head, &[entry(1, 0)], &[]),
+            write_index(&mut buf, id(5), &head, &[entry(1, 0)], &[], &[]),
             Err(IndexError::Invalid(_))
         ));
     }
@@ -1261,7 +1276,7 @@ fn stretched_as(lens: &RowLens) -> (Vec<IndexEntry>, Vec<u8>) {
         page_entries: 3,
     };
     let mut buf = vec![0u8; index_len_as(&head, &entries, &stretches, lens)];
-    let n = write_index_as(&mut buf, id(5), &head, &entries, &stretches, lens).unwrap();
+    let n = write_index_as(&mut buf, id(5), &head, &entries, &stretches, &[], lens).unwrap();
     assert_eq!(n, buf.len());
     (entries, buf)
 }
@@ -1350,6 +1365,124 @@ fn rows_shorter_than_this_build_reads_are_refused() {
             IndexBlock::read_head(&short).err(),
             Some(IndexError::BadHead),
             "byte {at}"
+        );
+    }
+}
+
+/// Puts to state track 3, each `(tick, item)` an entry whose item hash its item gives, 64 bytes apart.
+fn puts(ticks_items: &[(i64, u64)]) -> Vec<IndexEntry> {
+    (0u64..)
+        .zip(ticks_items)
+        .map(|(i, &(t, item))| IndexEntry {
+            kind: BlockKind::Records,
+            track_id: STATE_TRACK_ID,
+            number: 3,
+            repeat: true,
+            range: None,
+            first_item: ItemNum::new(item),
+            count: 1,
+            first_tick: t,
+            last_tick: t,
+            latest_end: t,
+            ..entry(1, i * 64)
+        })
+        .collect()
+}
+
+/// A final index of `entries` in pages of 2, the put before them `before`.
+fn puts_index(entries: &[IndexEntry], before: Option<PutKey>) -> Vec<u8> {
+    let head = IndexHead {
+        kind: IndexKind::Final,
+        self_offset: 9000,
+        prev: None,
+        page_entries: 2,
+    };
+    let before: Vec<_> = before
+        .map(|p| (ListKey::of(&entries[0]), p))
+        .into_iter()
+        .collect();
+    let mut buf = vec![0u8; index_len(&head, entries, &[])];
+    let n = write_index(&mut buf, id(5), &head, entries, &[], &before).unwrap();
+    assert_eq!(n, buf.len());
+    buf
+}
+
+/// Each page row of puts counts those not a copy of the put before, the first against the last of the page before
+/// or the put before the block; a row with another count or first flag is refused, by the block's read and the
+/// page's alike.
+#[test]
+fn page_rows_count_the_puts_not_a_copy() {
+    let entries = puts(&[(0, 1), (0, 1), (10, 2), (10, 2), (10, 2), (20, 3), (20, 3)]);
+    // the same item at another tick is not a copy
+    let moved = puts(&[(5, 1)]);
+    let a = PutKey::of(&entries[0]).expect("a put");
+    assert_ne!(PutKey::of(&moved[0]), Some(a), "another tick");
+    let counts = |bytes: &[u8]| -> Vec<(u32, bool)> {
+        let ix = IndexBlock::read(&Block::read(bytes).unwrap()).unwrap();
+        let list = ix.lists().next().unwrap();
+        assert_eq!(list.key.state_track, 3, "the list of state track 3");
+        ix.pages(&list)
+            .map(|r| r.puts.expect("a page of puts states its count"))
+            .map(|p| (p.fresh, p.first_copy))
+            .collect()
+    };
+    let alone = puts_index(&entries, None);
+    let want = vec![(1, false), (1, false), (1, true), (0, true)];
+    assert_eq!(counts(&alone), want);
+    let key = ListKey::of(&entries[0]);
+    let head = IndexHead {
+        kind: IndexKind::Final,
+        self_offset: 9000,
+        prev: None,
+        page_entries: 2,
+    };
+    let mut buf = vec![0u8; index_len(&head, &entries, &[])];
+    assert_eq!(
+        write_index(&mut buf, id(5), &head, &entries, &[], &[(key, a), (key, a)]),
+        Err(IndexError::Invalid("puts before not by ascending key")),
+        "a list named twice"
+    );
+    let after = puts_index(&entries, Some(a));
+    assert_eq!(
+        counts(&after)[0],
+        (0, true),
+        "the first put a copy of the put before"
+    );
+    assert_eq!(counts(&after)[1..], want[1..]);
+    let head = IndexBlock::read_head(&alone).unwrap();
+    let list = head.lists().next().unwrap();
+    let (row_at, rows_len) = head.rows_range(&list);
+    let rows_crc_at = DIR_AT + LIST_LEN + 32;
+    for (page, at, flip) in [
+        (2usize, 108usize, 1u8),
+        (2, 4, 1 << 5),
+        (0, 4, 1 << 5),
+        (1, 4, 1 << 4),
+    ] {
+        let mut bytes = alone.clone();
+        let field = row_at + page * PAGE_LEN + at;
+        bytes[field] ^= flip;
+        let rows = &bytes[row_at..row_at + rows_len];
+        let rows_crc = crate::CRC.checksum(rows);
+        bytes[rows_crc_at..rows_crc_at + 4].copy_from_slice(&rows_crc.to_le_bytes());
+        restamp_head(&mut bytes);
+        seal(&mut bytes);
+        let block = Block::read(&bytes).expect("a good block");
+        assert_eq!(
+            IndexBlock::read(&block).err(),
+            Some(IndexError::BadEntries),
+            "page {page} byte {at}"
+        );
+        // a row that states puts without its flag is refused by the head's read already
+        let alone = IndexBlock::read_head(&bytes).and_then(|ix| {
+            let (from, n, _) = ix.page_range(&list, page).ok_or(IndexError::BadEntries)?;
+            ix.page_entries(&list, page, &bytes[from..from + n])
+                .map(|_| ())
+        });
+        assert_eq!(
+            alone,
+            Err(IndexError::BadEntries),
+            "page {page} byte {at} read alone"
         );
     }
 }

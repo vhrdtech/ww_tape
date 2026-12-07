@@ -100,6 +100,7 @@ pub(super) struct PageLayout {
     pub(super) bytes: U64,
     pub(super) step: U64,
     pub(super) number: U32,
+    pub(super) puts: U32,
 }
 
 /// The first [STRETCH_LEN] bytes of a stretch row of a final index.
@@ -129,7 +130,7 @@ const _: () = {
     assert!(size_of::<ListLayout>() == LIST_LEN, "a list is 52 bytes");
     assert!(
         size_of::<PageLayout>() == PAGE_LEN,
-        "a page row is 108 bytes"
+        "a page row is 112 bytes"
     );
     assert!(
         size_of::<StretchLayout>() == STRETCH_LEN,

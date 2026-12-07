@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- State page rows count puts not a copy; rows grow to 112 bytes; older final indexes are refused (FMT-26).
+
 ### Features
 
 - The reading chapter teaches pages, level lists, group facts, stretches and state by tick, from the drive's numbers (BOOK-9).

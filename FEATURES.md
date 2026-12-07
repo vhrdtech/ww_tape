@@ -346,6 +346,21 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: golden files; `index/tests.rs`, `chunk/tests.rs`, `piece/tests.rs`, `summary/head_tests.rs`; fuzz targets
   `tape-index`, `tape-chunk`, `tape-summary`, `tape-reclose` and their hostile targets; bench `index_rows`.
 
+### ✅ FMT-26 index-page-put-counts
+
+- Each page row of a state track's puts states how many are not a copy, in a u32 at byte 108 (flag bit 4).
+- A put is a copy when its time and item hash equal those of the put before it in its list.
+- That is what a reader drops when it compares each record with the last one it kept of its track.
+- The first put of a page compares with the last of the page before; flag bit 5 says it is a copy.
+- A list's first page compares with the list's last put in an earlier final block or before a close.
+- At a cut or a resume, it compares with the newest put of the piece before.
+- A reader numbers a state track's puts from the rows alone; verify checks each count against the entries.
+- A page row is 112 bytes, its length stated in the head (FMT-20).
+- Lives in: `ww_tape::index` (`PagePuts`, `PutKey`, `PageRow::puts`), the writer's indexer and kept state.
+- Tested: `index/tests.rs`, `state_lists.rs` (copies at uses, first copies and cuts over a chain); golden files; fuzz
+  targets `tape-index`, `tape-index-hostile`.
+- Docs: [Puts that are not a copy](docs/format.md#puts-that-are-not-a-copy).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

@@ -33,7 +33,7 @@ kind, summary tree and level of the track's [[summary]]. A reader that wants one
 ```
 
 In the last piece, `phase_a` has six lists. Its 900 chunks are one, and the five levels of its summary tree are the
-others, with 688, 44, 3, 1 and 1 entries. Listing the pages reads about 3.9 KB in 3 reads. A viewer that draws the
+others, with 688, 44, 3, 1 and 1 entries. Listing the pages reads about 4 KB in 3 reads. A viewer that draws the
 whole hour from the summaries needs one level, and [`TapeReader::list_entries`] reads that level's list in every piece:
 
 ```rust

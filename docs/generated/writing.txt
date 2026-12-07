@@ -17,8 +17,8 @@ Writing the drive's hour:
 | series chunks | the recorder | 3600 | 99617283 |
 | summary blocks | the mux | 2948 | 2176076 |
 | checkpoints | the writer | 24 | 1504944 |
-| final index | the writer | 4 | 1695904 |
-| close | the writer | 4 | 12059 |
+| final index | the writer | 4 | 1696900 |
+| close | the writer | 4 | 11063 |
 | tail | the writer | 4 | 656 |
 
 The writer's own blocks: 3223894 of 114229248 bytes, 2.82 %.
@@ -45,13 +45,13 @@ The crash at minute 37, by sync policy:
 | EveryBlocks(256) | 36 | 681959 | 78 | 21.000 s |
 | None | 4 | 13284544 | 1614 | 420.999 s |
 
-The cut after piece 0: final index 423876 bytes, close 2541 bytes (1665 of them padding), tail 164 bytes.
+The cut after piece 0: final index 424124 bytes, close 2293 bytes (1417 of them padding), tail 164 bytes.
 Piece 1 starts: head 636 bytes, then 2 blocks of puts, 630 bytes; at its first data 5 tracks and 3 clocks and maps are defined.
-Pieces: piece 0 29077504 bytes, padding 1665; piece 1 29294592 bytes, padding 2005; piece 2 29286400 bytes, padding 1728; piece 3 26570752 bytes, padding 3157.
+Pieces: piece 0 29077504 bytes, padding 1417; piece 1 29294592 bytes, padding 1757; piece 2 29286400 bytes, padding 1476; piece 3 26570752 bytes, padding 2909.
 
 Piece 0 deleted: 3 pieces from piece 1, 2 links linked; head cut true, whole false; 5 tracks defined at the first data.
 
-The board's own tape: 114634752 bytes, 13733 data blocks, 630 blocks of puts (82961 bytes).
+The board's own tape: 114638848 bytes, 13733 data blocks, 630 blocks of puts (82961 bytes).
 Relayed: 4 pieces, 114245632 bytes (108.95 MiB), 120 blocks of puts (13117 bytes); data blocks the board's byte for byte: true.
 
 Rounded for the text:

@@ -47,9 +47,9 @@
 <rect x="285.0" y="324.0" width="390.7" height="30.0" rx="1.5" class="tint-amber"/>
 <text x="480.3" y="343.5" text-anchor="middle" class="small">final index</text>
 <rect x="76.3" y="362.0" width="599.4" height="30.0" rx="1.5" class="tint-amber"/>
-<rect x="76.3" y="400.0" width="226.1" height="30.0" rx="1.5" class="tint-amber"/>
-<rect x="303.0" y="400.0" width="31.3" height="30.0" rx="1.5" class="tint-green"/>
-<rect x="334.9" y="400.0" width="34.6" height="30.0" rx="1.5" class="faint hatch"/>
+<rect x="76.3" y="400.0" width="227.4" height="30.0" rx="1.5" class="tint-amber"/>
+<rect x="304.3" y="400.0" width="31.3" height="30.0" rx="1.5" class="tint-green"/>
+<rect x="336.2" y="400.0" width="33.3" height="30.0" rx="1.5" class="faint hatch"/>
 <rect x="370.1" y="400.0" width="0.8" height="30.0" rx="1.5" class="tint-green"/>
 <rect x="370.3" y="400.0" width="5.4" height="30.0" rx="1.5" class="tint-green"/>
 <text x="68.0" y="49.5" text-anchor="end" class="small soft">first KiB</text>
