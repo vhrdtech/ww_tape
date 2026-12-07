@@ -82,6 +82,16 @@ pub const FIXED_INPUTS: &[(&str, &str, &str)] = &[
     ),
     (
         "tape-reclose",
+        "flipped-append-keeps-the-close-before",
+        "60ff608b8b8bff",
+    ),
+    (
+        "tape-reclose",
+        "torn-append-keeps-the-close-before",
+        "002d1ad11a3760870827",
+    ),
+    (
+        "tape-reclose",
         "append-head-length-rotted-past-the-end-refuses",
         "311153f13812a04bfbdebbcd005294adbc7be1ea0f0f6d4d257fbb7ab45500047f78bb7ab40d31a4064b6b09f3d400",
     ),

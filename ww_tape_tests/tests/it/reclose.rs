@@ -517,6 +517,41 @@ fn a_damaged_append_head_keeps_the_close_before_it() {
     }
 }
 
+/// A torn append whose first index block and final index are damaged: the chain of index blocks breaks before it
+/// reaches the close before the append. The reader scans the stretch before the break and takes that close, whole
+/// there, as the close in force.
+#[test]
+fn a_broken_index_chain_after_an_append_keeps_the_close_before_it() {
+    let mut w = begin(0);
+    write(&mut w, 0..6);
+    let old = close(w);
+    let (mut w, _) = reopen(&old, 0);
+    write(&mut w, 6..60);
+    let whole = close(w);
+    let mut index_at = vec![];
+    let mut rd = FileBlocks::with_recovery(&whole[..], Recovery::Prefix);
+    while let Some(Ok(b)) = rd.next_block() {
+        let (kind, len) = (b.kind, b.len() as u64);
+        if kind == BlockKind::Index && rd.offset() >= old.len() as u64 {
+            index_at.push((rd.offset(), len));
+        }
+    }
+    assert!(
+        index_at.len() >= 3,
+        "checkpoints and a final index: {index_at:?}"
+    );
+    let mut torn = whole[..whole.len() - 10].to_vec();
+    for (at, len) in [index_at[0], index_at[index_at.len() - 1]] {
+        torn[(at + len / 2) as usize] ^= 0x60;
+    }
+    let r = TapeReader::open(&torn[..]).unwrap();
+    let p = &r.pieces()[0];
+    let (close, _) = p.close.as_ref().expect("a close in force");
+    assert_eq!(close.hash, close_hash(&old), "the close before the append");
+    assert_eq!(p.closed_end(), Some(old.len() as u64));
+    assert!(!p.is_closed());
+}
+
 /// A flipped bit in the last close record or its tail: the close before it is in force for a reader. A resume takes
 /// the flip as damage, never as a torn append: it refuses and every byte stays, the close record a reader took before
 /// the flip among them.

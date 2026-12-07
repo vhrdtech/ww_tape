@@ -1211,6 +1211,17 @@ impl<S: ByteSource> TapeReader<S> {
                 newest_at,
                 PieceInfo::new(start, Found::Scan { scanned: 0 }),
             )?;
+            // no final index in the good chain names a whole close: the newest whole close the scan met is in force
+            if piece.close.is_none()
+                && let Some(p) = scanned.iter().rev().find(|p| p.start == start)
+                && p.closed_end().is_some()
+            {
+                piece.close.clone_from(&p.close);
+                piece.removed.clone_from(&p.removed);
+                piece.close_error = None;
+                piece.close_offset = p.close_offset;
+                piece.tail = p.tail;
+            }
             let mut early: Vec<IndexEntry> = scanned
                 .into_iter()
                 .flat_map(|p| p.entries.unwrap_or_default())

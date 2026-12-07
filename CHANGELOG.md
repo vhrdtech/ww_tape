@@ -10,6 +10,10 @@ benchmarks, golden files and book pages.
 
 - `PageRow` gains `kept` (`KeptFacts`, a page's group facts) and `number`; 0.23.0 final indexes are scanned (FMT-23).
 
+### Fixes
+
+- A reclosed piece whose checkpoint chain breaks after a torn append keeps its last whole close in force (WRITE-7).
+
 ## [0.23.0] - 2026-12-07
 
 ### Breaking
