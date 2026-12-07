@@ -64,10 +64,10 @@ one list's page rows (4), then (5) one page of entries and only the blocks it na
 pointers list every earlier block, and the reader scans the blocks after it.</figcaption>
 </figure>
 
-For the drive's chain, opening reads about 16 KB in 28 reads, and [`TapeReader::pieces`] lists four pieces. Each
-[`PieceInfo`] holds the piece's start and end, its head and its close with a row per track. The row of `phase_a` says
-which ticks the track's [[chunks]] cover in that piece. The program picks the piece whose row reaches 52:00, without
-another read:
+For the drive's chain, opening reads about 12 KB in 12 reads, and [`TapeReader::pieces`] lists four pieces. Each
+[`PieceInfo`] holds the piece's start and end and its close with a row per track. A close names its piece, so the
+piece's head waits until a read needs it ([`TapeReader::head`]). The row of `phase_a` says which ticks the track's
+[[chunks]] cover in that piece. The program picks the piece whose row reaches 52:00, without another read:
 
 ```rust
 --8<-- "examples/example_drive/src/fault.rs:open"
@@ -122,7 +122,7 @@ index's head and that track's entries, each checked by its own CRC. It never wal
     ```
 
 `phase_a`'s entries in the last piece number 1 637, its chunks and its summary blocks. The query keeps two of them,
-the chunks from 51:59.000 to 51:59.999 and from 52:00.000 to 52:00.999. It reads about 197 KB in 3 reads, almost all
+the chunks from 51:59.000 to 51:59.999 and from 52:00.000 to 52:00.999. It reads about 198 KB in 4 reads, almost all
 of them the track's entries. A track with a chunk every second has a long list. [The next chapter](index_pages.md) reads
 only the part of it that a query needs.
 

@@ -128,7 +128,7 @@ impl FollowFrom {
         let Some(defs) = held(reader, i, in_piece)? else {
             return Ok(None);
         };
-        let owner = info.head.as_ref().map(|(h, _)| h.ident.owner);
+        let owner = reader.head(i)?.head.as_ref().map(|(h, _)| h.ident.owner);
         Ok(Some(Self {
             piece: seq,
             point,
@@ -159,7 +159,7 @@ impl FollowFrom {
             piece: 0,
             point,
             defs,
-            owner: info.head.as_ref().map(|(h, _)| h.ident.owner),
+            owner: reader.head(i)?.head.as_ref().map(|(h, _)| h.ident.owner),
             closed: info.tail.as_ref().is_some_and(|t| t.next.is_none()),
         }))
     }

@@ -875,6 +875,18 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - Tested: `embedded.rs`; seeds `fix-2ca1992a3309-carried-tape*` of `tape-reader` and `tape-index`.
 - Docs: [How a reader finds the end](docs/crashes.md#how-a-reader-finds-the-end).
 
+### ✅ READ-12 lazy-piece-open
+
+- An open by tails reads 3 blocks of a closed piece: its tail, the close it names, and its first block's header.
+- That header decides whether the piece follows an append head, as reading the whole block did: only an append head
+  is read whole.
+- A piece head whose piece the close names waits until a read needs it (`TapeReader::head`), and is kept.
+- A lookup, `summary`, `chain` and `verify` read it then; a head of an integrity level this build refuses still
+  refuses every lookup.
+- Lives in: `ww_tape::reader` (`TapeReader::head`, `HeadRead`).
+- Tested: `open_reads.rs` counts the reads of an open, the first head reads and the lookups after.
+- Docs: [Reading](docs/reading.md), [Reading by position](docs/format.md#reading-by-position).
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

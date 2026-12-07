@@ -470,9 +470,9 @@ pub fn reader_hostile(data: &[u8]) {
 /// doesn't list. Which rows it names, the writer's tests check against the writer.
 fn named_within_marked(r: &TapeReader<&[u8]>, i: usize, defs: &ww_tape::reader::DefinitionsAt) {
     let (after_another, rows) = r
-        .pieces()
-        .get(i)
-        .and_then(|p| p.head.as_ref())
+        .head(i)
+        .ok()
+        .and_then(|h| h.head.as_ref())
         .map_or((false, &[][..]), |(h, rows)| {
             (h.prev.is_some(), rows.as_slice())
         });

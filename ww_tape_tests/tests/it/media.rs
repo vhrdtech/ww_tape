@@ -337,7 +337,7 @@ fn a_raw_medium_opens_forward_and_never_takes_a_stale_tail() {
     );
     assert!(p.tail.is_none());
     assert_eq!(
-        p.head.as_ref().unwrap().0.ident.id,
+        r.head(0).unwrap().head.as_ref().unwrap().0.ident.id,
         PieceId([NEW.get() as u8; 16])
     );
     // from a hint: the walk starts there

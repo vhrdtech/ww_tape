@@ -71,15 +71,14 @@ impl Card {
             .map(|p| piece_id(p))
             .collect::<Result<_, _>>()?;
         let file = TapeReader::open(&self.bytes[..])?;
-        let file_earlier = file
-            .pieces()
-            .iter()
-            .filter(|p| {
-                p.head
-                    .as_ref()
-                    .is_some_and(|(h, _)| earlier_ids.contains(&Some(h.ident.id)))
-            })
-            .count();
+        let mut file_earlier = 0;
+        for i in 0..file.pieces().len() {
+            if let Some((h, _)) = &file.head(i)?.head
+                && earlier_ids.contains(&Some(h.ident.id))
+            {
+                file_earlier += 1;
+            }
+        }
         Ok(CardRead {
             raw_pieces: raw.pieces().len(),
             raw_end,
@@ -93,8 +92,8 @@ impl Card {
 /// The id a piece's head names.
 fn piece_id(piece: &[u8]) -> Result<Option<ww_tape::PieceId>, Error> {
     let r = TapeReader::open(piece)?;
-    Ok(r.pieces()
-        .first()
-        .and_then(|p| p.head.as_ref())
-        .map(|(h, _)| h.ident.id))
+    if r.pieces().is_empty() {
+        return Ok(None);
+    }
+    Ok(r.head(0)?.head.as_ref().map(|(h, _)| h.ident.id))
 }

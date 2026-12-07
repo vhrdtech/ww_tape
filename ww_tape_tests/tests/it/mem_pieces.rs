@@ -49,7 +49,7 @@ fn dropped_pieces_leave_the_rest_where_it_was() {
 
     let r = TapeReader::open(tape.clone()).unwrap();
     assert_eq!(r.pieces(), &full.pieces()[2..]);
-    let chain = r.chain();
+    let chain = r.chain().unwrap();
     assert!(chain.head_cut, "{chain:?}");
     // the kept pieces read as before: their range hashes are those of the bytes from piece 2 on
     let rest = TapeReader::open(&bytes[0][p2.start as usize..]).unwrap();

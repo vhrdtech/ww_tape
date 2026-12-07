@@ -797,7 +797,9 @@ fn an_incomplete_track_hash_stays_marked_in_later_pieces() {
             .1
             .iter()
             .find(|t| t.track_id == t9.id());
-        let head = p
+        let head = r
+            .head(0)
+            .unwrap()
             .head
             .as_ref()
             .unwrap()
@@ -870,7 +872,7 @@ fn a_chain_in_memory_reads_and_matches_files() {
         all.extend(bytes);
     }
     let r = TapeReader::open(&all[..]).unwrap();
-    assert!(r.chain().is_whole(), "{:?}", r.chain());
+    assert!(r.chain().unwrap().is_whole(), "{:?}", r.chain().unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -1207,7 +1209,11 @@ fn one_file_is_its_pieces<P: OneFile>(place: &P, scratch_dir: &Path) {
     }
     // the same items whether read from the one file or from each piece's file
     let one = TapeReader::open(&got[..]).unwrap();
-    assert!(one.chain().is_whole(), "{:?}", one.chain());
+    assert!(
+        one.chain().unwrap().is_whole(),
+        "{:?}",
+        one.chain().unwrap()
+    );
     assert_eq!(one.pieces().len(), paths.len());
     let mut buf = vec![];
     for (i, p) in paths.iter().enumerate() {
@@ -1325,7 +1331,7 @@ fn one_file_reopened<P: OneFile>(place: &P) {
     let bytes = place.bytes(&f, path);
     assert_eq!(bytes[..before.len()], before[..], "every byte before stays");
     let r = TapeReader::open(&bytes[..]).unwrap();
-    let chain = r.chain();
+    let chain = r.chain().unwrap();
     assert!(chain.is_whole(), "{chain:?}");
     assert_eq!(r.pieces().len(), b.len());
     // the piece closed first is written on: its first close is named by the one after
@@ -1460,7 +1466,7 @@ fn a_second_writer_of_one_file_is_refused() {
     b.close().unwrap();
     let bytes = std::fs::read(&path).unwrap();
     let r = TapeReader::open(&bytes[..]).unwrap();
-    assert!(r.chain().is_whole(), "{:?}", r.chain());
+    assert!(r.chain().unwrap().is_whole(), "{:?}", r.chain().unwrap());
 
     let mem = MemPieces::new();
     let mut a = PieceChain::create_on(mem.clone(), owner, 0, &[], options()).unwrap();
@@ -2020,9 +2026,8 @@ fn a_piece_of_an_unknown_integrity_level_is_refused_everywhere() {
         for (level, error) in levels {
             let bytes = with_head_level(&good, level);
             let r = TapeReader::open(&bytes[..]).unwrap();
-            let p = &r.pieces()[0];
-            assert!(p.head.is_none(), "{level}");
-            assert_eq!(p.head_error, Some(error), "{level}");
+            assert!(r.head(0).unwrap().head.is_none(), "{level}");
+            assert_eq!(r.head(0).unwrap().error, Some(error), "{level}");
             let refused =
                 |e: Result<_, ReadError<_>>| matches!(e, Err(ReadError::Index(e)) if e == error);
             assert!(
@@ -2039,7 +2044,7 @@ fn a_piece_of_an_unknown_integrity_level_is_refused_everywhere() {
                 )
                 .map(|_| ())
             ));
-            let chain = r.chain();
+            let chain = r.chain().unwrap();
             assert_eq!(chain.refused, [0], "{level}: {chain:?}");
             assert!(!chain.is_whole());
             let mut sink = MemSink::new();

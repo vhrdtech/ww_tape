@@ -45,9 +45,9 @@ fn closed_pieces() -> Vec<u8> {
         .concat()
 }
 
-/// Reads an open makes of each closed piece found by its tail: the tail, the close record it names, the first block's
-/// header, and that block whole as the piece's head.
-const OPEN_READS: u64 = 4;
+/// Reads an open makes of each closed piece found by its tail: the tail, the close record it names, and the first
+/// block's header. The close names the piece, so its head is read when first needed.
+const OPEN_READS: u64 = 3;
 
 #[test]
 fn an_open_by_tails_reads_each_closed_piece_in_few_reads() {
@@ -58,4 +58,40 @@ fn an_open_by_tails_reads_each_closed_piece_in_few_reads() {
     assert!(n >= 4, "{n} pieces");
     assert!(r.pieces().iter().all(|p| p.found == Found::Tail));
     assert_eq!(src.reads.get(), n * OPEN_READS, "reads for {n} pieces");
+}
+
+#[test]
+fn a_piece_head_is_read_once_when_first_needed() {
+    let bytes = closed_pieces();
+    let src = Counted::new(&bytes);
+    let r = TapeReader::open(&src).unwrap();
+    let n = r.pieces().len() as u64;
+    let opened = src.reads.get();
+    let chain = r.chain().unwrap();
+    assert!(chain.is_whole(), "{chain:?}");
+    assert_eq!(src.reads.get(), opened + n, "one read a head");
+    // a head once read is kept: summaries, lookups and the chain again read none
+    for i in 0..r.pieces().len() {
+        assert!(r.summary(i).unwrap().is_some());
+        assert!(r.head(i).unwrap().head.is_some());
+    }
+    r.chain().unwrap();
+    assert_eq!(src.reads.get(), opened + n, "heads kept");
+}
+
+#[test]
+fn a_lookup_reads_its_piece_head_once() {
+    let bytes = closed_pieces();
+    let src = Counted::new(&bytes);
+    let r = TapeReader::open(&src).unwrap();
+    let opened = src.reads.get();
+    let first = r.entries(0).unwrap();
+    let one = src.reads.get() - opened;
+    let again = r.entries(0).unwrap();
+    assert_eq!(first, again);
+    let two = src.reads.get() - opened - one;
+    // the second lookup reads what the first did but the head
+    assert_eq!(one, two + 1, "{one} reads, then {two}");
+    assert_eq!(r.summary(0).unwrap(), r.summary(0).unwrap());
+    assert_eq!(src.reads.get() - opened, one + two, "the head kept");
 }

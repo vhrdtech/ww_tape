@@ -265,7 +265,7 @@ fn ends_before<S: ByteSource>(
     i: usize,
     track: TrackId,
     value: ItemNum,
-) -> bool {
+) -> Result<bool, ReadError<S::Error>> {
     let infos = reader.pieces();
     let closed = infos
         .get(i)
@@ -274,7 +274,10 @@ fn ends_before<S: ByteSource>(
             rows.iter()
                 .any(|t| t.track_id == track && t.chunks > 0 && t.end_item() <= value)
         });
-    closed || next_item_at(reader, i.saturating_add(1), track).is_some_and(|n| n <= value)
+    if closed || i.saturating_add(1) >= infos.len() {
+        return Ok(closed);
+    }
+    Ok(next_item_at(reader, i.saturating_add(1), track)?.is_some_and(|n| n <= value))
 }
 
 /// Where piece `i`'s head says track `track`'s items go on; None without a head or a row of the track.
@@ -282,11 +285,14 @@ fn next_item_at<S: ByteSource>(
     reader: &TapeReader<S>,
     i: usize,
     track: TrackId,
-) -> Option<ItemNum> {
-    let (_, rows) = reader.pieces().get(i)?.head.as_ref()?;
-    rows.iter()
+) -> Result<Option<ItemNum>, ReadError<S::Error>> {
+    let Some((_, rows)) = reader.head(i)?.head.as_ref() else {
+        return Ok(None);
+    };
+    Ok(rows
+        .iter()
         .find(|t| t.track_id == track)
-        .map(|t| t.next_item)
+        .map(|t| t.next_item))
 }
 
 /// Read part `f` whole, its CRCs checked: what it is to its value. A part that decides an absence is read so, since
@@ -334,12 +340,17 @@ fn find_parts<S: ByteSource, K>(
     let mut expected = value.0;
     for (r, reader) in pieces.iter().enumerate() {
         for i in 0..reader.pieces().len() {
-            if first.is_none() && ends_before(reader, i, track, value.0) {
+            let index = |error| ValueError::Index {
+                reader: r,
+                piece: i,
+                error,
+            };
+            if first.is_none() && ends_before(reader, i, track, value.0).map_err(index)? {
                 continue;
             }
             // the head says the track went on past the parts read: they lie in pieces not given
             if first.is_some()
-                && let Some(next) = next_item_at(reader, i, track)
+                && let Some(next) = next_item_at(reader, i, track).map_err(index)?
                 && next > expected
             {
                 return Err(absent(Absence::Gap {

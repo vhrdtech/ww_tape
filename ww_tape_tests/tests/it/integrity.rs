@@ -45,7 +45,7 @@ fn check_piece<S: ww_tape::reader::ByteSource>(
 ) where
     S::Error: core::fmt::Debug,
 {
-    assert_eq!(r.pieces()[i].integrity(), level);
+    assert_eq!(r.head(i).unwrap().integrity(), level);
     let v = r.verify(i).unwrap();
     assert!(v.holds, "{level:?} piece {i}");
     assert_eq!(v.integrity, level);
@@ -125,10 +125,10 @@ fn a_chain_of_each_level_is_full_without_its_hashes() {
                     check_piece(&r, i, e, level);
                 }
                 if tapes == PieceTapes::One {
-                    let chain = r.chain();
+                    let chain = r.chain().unwrap();
                     assert!(chain.is_whole() && !chain.is_proven(), "{chain:?}");
                     assert!(chain.links.iter().all(|l| *l == ChainLink::Unproven));
-                    assert!(fr.chain().is_proven());
+                    assert!(fr.chain().unwrap().is_proven());
                 }
                 check_ranges(&r, &fr, level);
             }
@@ -326,7 +326,11 @@ fn files_seal_in_place_to_the_chain_written_at_full() {
             let mut crashed = full[0].clone();
             crashed[..head_len].copy_from_slice(&bytes[0][..head_len]);
             assert_eq!(
-                TapeReader::open(&crashed[..]).unwrap().pieces()[0].integrity(),
+                TapeReader::open(&crashed[..])
+                    .unwrap()
+                    .head(0)
+                    .unwrap()
+                    .integrity(),
                 level
             );
             std::fs::write(&paths[0], &crashed).unwrap();

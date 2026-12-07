@@ -2053,7 +2053,7 @@ reads as removed, not head cut ([Pieces removed on purpose](old_pieces.md#pieces
 
 ### 8.1 The chain report {#the-chain-report}
 
-`check_chain` takes a `PieceSummary` of each piece at hand (`PieceInfo::summary` gives one) and returns a
+`check_chain` takes a `PieceSummary` of each piece at hand (`TapeReader::summary` gives one) and returns a
 `ChainReport`:
 
 - each link between neighbours (`ChainLink`): linked, broken, a gap, removed pieces, or `HeadLost`, a link checked from
@@ -2331,10 +2331,12 @@ A `PieceInfo` also lists what a scan met:
 - `cut`: where the bytes stopped being good blocks, when a scan stopped before the end of the piece's stretch;
 - `gaps`: the blank or bad stretches the session's data goes on after, as offset and length;
 - `replaced`: the blocks a later copy with the same session and seq but other bytes replaced ([Duplicates](#duplicates));
-- `version`: the format version of a piece of another version, which every lookup refuses ([below](#versions-and-unknown-blocks));
-- `head_error`: why a good piece head did not read as the head, as an integrity level this reader does not know.
+- `version`: the format version of a piece of another version, which every lookup refuses ([below](#versions-and-unknown-blocks)).
 
-Every lookup in a piece whose head is of such a level returns that error (`ReadError::Index`).
+`TapeReader::head` gives how the block at a piece's start read as its head (`HeadRead`). A piece found by its tail
+whose close names it has its head read when first needed, and kept. `HeadRead::error` says why a good piece head did
+not read as the head: an integrity level this reader does not know. Every lookup in a piece whose head is of such a
+level returns that error (`ReadError::Index`).
 
 | Method | Gives |
 |---|---|

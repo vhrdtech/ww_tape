@@ -95,7 +95,7 @@ pub(crate) fn piece_bytes(mem: &MemPieces, key: u64) -> Vec<u8> {
 /// The head row of [KEYED] in the only piece of `bytes`.
 fn keyed_row(bytes: &[u8]) -> Option<TrackStart> {
     let r = TapeReader::open(bytes).unwrap();
-    let (_, rows) = r.pieces()[0].head.as_ref().unwrap();
+    let (_, rows) = r.head(0).unwrap().head.as_ref().unwrap();
     rows.iter().find(|t| t.track_number == KEYED).copied()
 }
 
@@ -576,7 +576,7 @@ fn a_keyed_track_defined_after_junk_is_doubted() {
     assert_eq!(pieces[0].piece.keys_unknown, 2, "both keyed tracks");
     let next = piece_bytes(&mem, pieces[1].tape);
     let r = TapeReader::open(&next[..]).unwrap();
-    let (head, rows) = r.pieces()[0].head.as_ref().unwrap();
+    let (head, rows) = r.head(0).unwrap().head.as_ref().unwrap();
     assert!(head.unlisted_keys_unknown);
     let row = |n| rows.iter().find(|t| t.track_number == n).unwrap();
     assert!(!row(later).keys_carried);
@@ -627,7 +627,10 @@ fn cut_head(with_key: bool) -> (MemPieces, Vec<u8>, Vec<TrackStart>) {
     drop(chain);
     let bytes = piece_bytes(&mem, 1);
     let head = bytes[..boundaries(&bytes)[1]].to_vec();
-    let rows = TapeReader::open(&head[..]).unwrap().pieces()[0]
+    let rows = TapeReader::open(&head[..])
+        .unwrap()
+        .head(0)
+        .unwrap()
         .head
         .clone()
         .unwrap()
@@ -655,7 +658,7 @@ fn a_keys_carried_mark_on_a_plain_row_is_passed_over() {
     assert!(!rows[i].keys_carried);
     mark_row(&mut head, i);
     let r = TapeReader::open(&head[..]).unwrap();
-    assert!(r.pieces()[0].head.as_ref().unwrap().1[i].keys_carried);
+    assert!(r.head(0).unwrap().head.as_ref().unwrap().1[i].keys_carried);
     let mut sink = MemSink::new();
     sink.write_all(&head).unwrap();
     let (mut w, _) = TapeWriter::resume_on(sink, wide_options().writer).unwrap();
@@ -1084,7 +1087,7 @@ fn definition_damaged() -> MemPieces {
 /// The head of the only piece of `bytes`, and whether the reader holds the keys of [KEYED] whole.
 fn head_and_whole(bytes: &[u8]) -> (ww_tape::PieceHead, bool) {
     let r = TapeReader::open(bytes).unwrap();
-    let head = r.pieces()[0].head.as_ref().unwrap().0;
+    let head = r.head(0).unwrap().head.as_ref().unwrap().0;
     (head, r.keys_at(0, KEYED, b"", u64::MAX).unwrap().is_whole())
 }
 

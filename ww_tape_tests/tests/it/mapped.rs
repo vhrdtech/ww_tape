@@ -385,7 +385,7 @@ fn a_sealed_piece_is_refused_as_rewritten() {
     let path = dir.join("piece.wwt");
     std::fs::write(&path, &bytes[0]).unwrap();
     let mut m = MappedTape::open(&path).unwrap();
-    assert_eq!(m.reader().pieces()[0].integrity(), Integrity::None);
+    assert_eq!(m.reader().head(0).unwrap().integrity(), Integrity::None);
     let chunk = m
         .reader()
         .entries(0)
@@ -409,7 +409,10 @@ fn a_sealed_piece_is_refused_as_rewritten() {
 
     // a new tape maps the sealed file while the old mapping lives in `c`, and checks its payload CRCs now
     let mut sealed = MappedTape::open(&path).unwrap();
-    assert_eq!(sealed.reader().pieces()[0].integrity(), Integrity::Full);
+    assert_eq!(
+        sealed.reader().head(0).unwrap().integrity(),
+        Integrity::Full
+    );
     let chunk = sealed
         .reader()
         .entries(0)

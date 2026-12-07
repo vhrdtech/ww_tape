@@ -430,12 +430,11 @@ impl<K: Ord + Clone> MemPieces<K> {
             return Err(refused(MemError::Unclosed(key.clone())));
         }
         let reader = TapeReader::open(tape.clone()).map_err(WriteError::Read)?;
-        if after.is_none()
-            && reader
-                .pieces()
-                .iter()
-                .all(|p| p.integrity() == crate::Integrity::Full)
-        {
+        let mut full = true;
+        for i in 0..reader.pieces().len() {
+            full &= reader.head(i).map_err(WriteError::Read)?.integrity() == crate::Integrity::Full;
+        }
+        if after.is_none() && full {
             return Ok(Some(Vec::new()));
         }
         let pieces: Vec<(u64, u64)> = reader

@@ -728,13 +728,20 @@ impl MappedTape {
             error,
         })?;
         let before = core::mem::replace(&mut self.reader, reader);
-        for p in before.pieces() {
-            let same = self
-                .reader
-                .pieces()
-                .iter()
-                .find(|q| q.start == p.start)
-                .is_some_and(|q| q.head == p.head && q.end >= p.end.min(self.sealed));
+        let read = |error| MapError::Read {
+            path: Arc::clone(&self.path),
+            error,
+        };
+        for (i, p) in before.pieces().iter().enumerate() {
+            let q = self.reader.pieces().iter().position(|q| q.start == p.start);
+            let same = match q {
+                Some(j) => {
+                    let q = self.reader.pieces().get(j);
+                    q.is_some_and(|q| q.end >= p.end.min(self.sealed))
+                        && self.reader.head(j).map_err(read)? == before.head(i).map_err(read)?
+                }
+                None => false,
+            };
             if !same {
                 return Err(MapError::Rewritten {
                     path: Arc::clone(&self.path),

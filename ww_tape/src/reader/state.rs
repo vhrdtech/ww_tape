@@ -788,7 +788,8 @@ impl<S: ByteSource> TapeReader<S> {
         }
         let piece = self.piece(i)?;
         out.uncovered = uncovered(piece, 0..offset);
-        let (after_another, rows) = piece.head.as_ref().map_or((false, &[][..]), |(h, rows)| {
+        let head = self.head_of(piece)?;
+        let (after_another, rows) = head.head.as_ref().map_or((false, &[][..]), |(h, rows)| {
             (h.prev.is_some(), rows.as_slice())
         });
         for r in rows {
@@ -1061,10 +1062,11 @@ impl<S: ByteSource> TapeReader<S> {
     /// couldn't read ([PieceHead::unlisted_keys_unknown](crate::piece::PieceHead::unlisted_keys_unknown)).
     fn keys_not_carried(&self, i: usize, track: TrackNum) -> R<bool, S> {
         let piece = self.piece(i)?;
-        if piece.head_error.is_some() {
+        let head = self.head_of(piece)?;
+        if head.error.is_some() {
             return Ok(true);
         }
-        let Some((head, rows)) = &piece.head else {
+        let Some((head, rows)) = &head.head else {
             return Ok(false);
         };
         if head.prev.is_none() {

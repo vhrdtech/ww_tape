@@ -41,7 +41,7 @@ whole hour from the summaries needs one level, and [`TapeReader::list_entries`] 
 ```
 
 The overview of [Summaries](summaries.md) takes level 1. Its 175 blocks in the four pieces take about 37 KB in
-16 reads from their own lists. The whole lists of the same four pieces take about 793 KB in 19 reads.
+16 reads from their own lists. The whole lists of the same four pieces take about 795 KB in 22 reads.
 
 ## Pages of a list
 
@@ -55,7 +55,7 @@ first and last tick and their latest end. A reader keeps the pages whose rows re
 
 Of the 15 pages of `phase_a`'s chunks, only one reaches the second either side of the fault. The query reads its 64
 entries, checks them against the row and keeps the same two chunks. This takes about 10 KB in 4 reads, where the
-whole list took about 197 KB. [Pages of a list](format.md#pages-of-a-track) gives the row's bytes.
+whole list took about 198 KB. [Pages of a list](format.md#pages-of-a-track) gives the row's bytes.
 
 A row also answers a query by item number. A reader that wants item 3 120 000 of `can0` keeps the pages whose rows
 hold it with [`PageRow::holds_items`], then takes the entry whose `first_item` and `count` hold it. Item `j` of a

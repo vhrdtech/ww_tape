@@ -122,7 +122,7 @@ fn torn_append_reads_the_old_close(torn: &[u8], old: &[u8], new: &[u8]) {
     let (in_force, _) = p.close.as_ref().expect("a close is in force");
     assert_eq!(in_force.hash, close_hash(if whole { new } else { old }));
     assert!(
-        p.head_error.is_none() && p.close_error.is_none(),
+        r.head(0).unwrap().error.is_none() && p.close_error.is_none(),
         "cut at {cut}"
     );
     assert!(
