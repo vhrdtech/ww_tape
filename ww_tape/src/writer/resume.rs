@@ -1366,7 +1366,8 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
         )));
     }
     let end = p.end;
-    let closed = match (p.closed_end(), &p.close, p.close_offset, &p.head) {
+    let head = reader.head(0).map_err(WriteError::Read)?;
+    let closed = match (p.closed_end(), &p.close, p.close_offset, &head.head) {
         (Some(closed_end), Some((close, rows)), Some(close_at), Some(head))
             if close.next.is_none() =>
         {

@@ -704,8 +704,13 @@ pub fn cut() -> anyhow::Result<String> {
     let (close, ranges) = i0.close.as_ref().context("piece 0's close")?;
     let pad = u64::try_from(close_padding(close_at, ranges.len(), i0.removed.len()))?;
     let r1 = TapeReader::open(&p1[..]).or_debug()?;
-    let i1 = r1.pieces().first().context("piece 1 read")?;
-    let (h1, _) = i1.head.as_ref().context("piece 1's head")?;
+    ensure!(!r1.pieces().is_empty(), "piece 1 read");
+    let (h1, _) = r1
+        .head(0)
+        .or_debug()?
+        .head
+        .as_ref()
+        .context("piece 1's head")?;
     ensure!(
         close.next == Some(h1.ident.id),
         "piece 0's close names piece 1's id"

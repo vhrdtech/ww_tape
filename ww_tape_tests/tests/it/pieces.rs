@@ -506,7 +506,10 @@ fn chains_of_one_result_are_apart() {
     );
     let r = TapeReader::open(&a[..]).unwrap();
     let head = |bytes: &[u8]| {
-        TapeReader::open(bytes).unwrap().pieces()[0]
+        TapeReader::open(bytes)
+            .unwrap()
+            .head(0)
+            .unwrap()
             .head
             .clone()
             .unwrap()
@@ -568,7 +571,7 @@ fn piece_reads_alone_and_links(i: usize, f: &[u8], has_next: bool) -> ww_tape::p
     assert_eq!(r.pieces().len(), 1, "piece {i} reads alone");
     assert!(r.verify(0).map(|v| v.holds).unwrap());
     let p = &r.pieces()[0];
-    let (head, starts) = p.head.as_ref().unwrap();
+    let (head, starts) = r.head(0).unwrap().head.as_ref().unwrap();
     assert_eq!(head.ident.seq, i as u64);
     // every piece carries the definitions
     assert_ne!(
@@ -589,7 +592,7 @@ fn piece_reads_alone_and_links(i: usize, f: &[u8], has_next: bool) -> ww_tape::p
         assert_eq!(close.next, Some(next));
         assert_eq!(p.tail.as_ref().unwrap().next, Some(next));
     }
-    p.summary().unwrap()
+    r.summary(0).unwrap().unwrap()
 }
 
 /// Concatenated, the pieces of a chain are one tape: found by their tails, one small read each.
@@ -599,7 +602,7 @@ fn concatenated_pieces_read_as_one(files: &[Vec<u8>]) {
     let r = TapeReader::open(&all[..]).unwrap();
     assert_eq!(r.pieces().len(), 3);
     assert!(r.pieces().iter().all(|p| p.found == Found::Tail));
-    assert!(r.chain().is_whole());
+    assert!(r.chain().unwrap().is_whole());
     assert!((0..3).all(|i| r.verify(i).map(|v| v.holds).unwrap()));
     let t0: usize = (0..3)
         .map(|i| r.track_entries(i, chunk_id(0)).unwrap().len())
@@ -620,7 +623,7 @@ fn lost_pieces_and_tails_leave_the_rest(files: &[Vec<u8>]) {
     // the first piece deleted (retention): head cut, not damage
     let rest = files[1..].concat();
     let r = TapeReader::open(&rest[..]).unwrap();
-    let c = r.chain();
+    let c = r.chain().unwrap();
     assert!(c.head_cut);
     assert_eq!(c.links, [ChainLink::Linked]);
     assert_eq!(
@@ -635,7 +638,7 @@ fn lost_pieces_and_tails_leave_the_rest(files: &[Vec<u8>]) {
     cut.truncate(cut.len() - 300);
     let r = TapeReader::open(&cut[..]).unwrap();
     assert_eq!(r.pieces().len(), 3);
-    assert_eq!(r.chain().end, ChainEnd::Unclosed);
+    assert_eq!(r.chain().unwrap().end, ChainEnd::Unclosed);
     assert!(
         r.entries(2)
             .unwrap()
@@ -655,8 +658,8 @@ fn a_chain_keeps_a_piece_whose_head_is_lost() {
     all[files[0].len() + 100] ^= 0x10;
     let r = TapeReader::open(&all[..]).unwrap();
     assert_eq!(r.pieces().len(), 3);
-    assert!(r.pieces()[1].head.is_none());
-    let c = r.chain();
+    assert!(r.head(1).unwrap().head.is_none());
+    let c = r.chain().unwrap();
     assert_eq!(c.order, [0, 1, 2]);
     assert_eq!(c.links, [ChainLink::HeadLost, ChainLink::Linked]);
     assert_eq!(
@@ -693,7 +696,7 @@ fn closed_pieces_clone_back_to_back() {
         starts
     );
     assert!(r.pieces().iter().all(|p| p.found == Found::Tail));
-    assert!(r.chain().is_whole());
+    assert!(r.chain().unwrap().is_whole());
     assert!((0..3).all(|i| r.verify(i).map(|v| v.holds).unwrap()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -742,7 +745,7 @@ fn closed_pieces_then_an_unclosed_one() {
         let ended = cut > close_at + 200;
         assert_eq!(p[2].close.is_some(), ended, "cut at {cut}");
         assert!(!p[2].is_closed(), "cut at {cut}");
-        assert_eq!(r.chain().end, ChainEnd::Unclosed, "cut at {cut}");
+        assert_eq!(r.chain().unwrap().end, ChainEnd::Unclosed, "cut at {cut}");
         assert!((0..2).all(|i| r.verify(i).map(|v| v.holds).unwrap()));
         let events = r
             .entries(2)
@@ -914,7 +917,7 @@ fn incomplete_golden() {
     let f = &pieces[0][tail.close_offset as usize + 192 + row * 136..][..136];
     assert_eq!(f[128..132], 1u32.to_le_bytes());
     let second = TapeReader::open(&pieces[1][..]).unwrap();
-    let starts = &second.pieces()[0].head.as_ref().unwrap().1;
+    let starts = &second.head(0).unwrap().head.as_ref().unwrap().1;
     let row = starts.iter().position(|t| t.track_id == t9.id()).unwrap();
     assert!(starts[row].incomplete);
     let h = &pieces[1][152 + row * 96..][..96];
@@ -952,7 +955,7 @@ fn every_block_of_a_chain_carries_its_session() {
     for (i, p) in paths.iter().enumerate() {
         let bytes = std::fs::read(p).unwrap();
         let r = TapeReader::open(&bytes[..]).unwrap();
-        let (head, _) = r.pieces()[0].head.clone().unwrap();
+        let (head, _) = r.head(0).unwrap().head.clone().unwrap();
         // a cut names the session going on; the first piece follows nothing
         let before = if i == 0 { SessionTag::NONE } else { session };
         assert_eq!(head.prev_session, before);
@@ -1347,7 +1350,7 @@ fn a_chain_in_memory_without_its_first_pieces_is_head_cut() {
     // whole: no head cut
     let all = bytes.concat();
     let r = TapeReader::open(&all[..]).unwrap();
-    assert!(r.chain().is_whole());
+    assert!(r.chain().unwrap().is_whole());
 
     // a reader that holds the first piece keeps reading it after its removal
     let held = mem.get(&paths[0]).unwrap().unwrap();
@@ -1366,7 +1369,7 @@ fn a_chain_in_memory_without_its_first_pieces_is_head_cut() {
 
     let rest = left.concat();
     let r = TapeReader::open(&rest[..]).unwrap();
-    let c = r.chain();
+    let c = r.chain().unwrap();
     assert!(c.head_cut);
     assert!(c.links.iter().all(|l| *l == ChainLink::Linked));
     assert_eq!(

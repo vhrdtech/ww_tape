@@ -1026,7 +1026,9 @@ fn verify_refuses_a_chunk_its_index_lists_past_the_blocks() {
         .unwrap();
     let entries = good.track_entries(i, id_of(t)).unwrap();
     let last = *entries.last().unwrap();
-    let mut fold = p
+    let mut fold = good
+        .head(i)
+        .unwrap()
         .head
         .as_ref()
         .unwrap()
@@ -1081,7 +1083,7 @@ fn verify_refuses_a_chunk_its_index_lists_past_the_blocks() {
             .hash,
         fold
     );
-    assert!(r.chain().is_whole());
+    assert!(r.chain().unwrap().is_whole());
     // the index path folds what the writer stated: every chunk unread, as the writer says
     let g = r
         .range_hash(
@@ -1116,7 +1118,7 @@ fn a_range_hash_over_pieces_without_a_head_says_so() {
     // a byte of the piece head's rows: its CRC fails
     bytes[start + 100] ^= 1;
     let r = TapeReader::open(&bytes[..]).unwrap();
-    assert!(r.pieces()[i].head.is_none());
+    assert!(r.head(i).unwrap().head.is_none());
     let got = r.range_hash(
         id_of(t),
         OwnerId::NONE,
@@ -1133,7 +1135,9 @@ fn a_range_hash_over_pieces_without_a_head_says_so() {
         .map(|e| e.track_id)
         .find(|t| *t != RECORDS_TRACK_ID && *t != STATE_TRACK_ID)
         .unwrap();
-    let headless = r.pieces().iter().filter(|p| p.head.is_none()).count() as u64;
+    let headless = (0..r.pieces().len())
+        .filter(|i| r.head(*i).unwrap().head.is_none())
+        .count() as u64;
     assert!(headless > 0);
     let g = r
         .range_hash(

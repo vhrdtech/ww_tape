@@ -102,7 +102,7 @@ fn torn_file_reads_the_old_close(path: &Path, cut: usize, old: &[u8], new: &[u8]
         "cut at {cut}: damage"
     );
     assert!(
-        p.head_error.is_none() && p.close_error.is_none(),
+        r.head(0).unwrap().error.is_none() && p.close_error.is_none(),
         "cut at {cut}"
     );
     assert_eq!(

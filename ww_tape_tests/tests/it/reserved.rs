@@ -689,7 +689,11 @@ fn a_raw_medium_reads_appended_pieces() {
     for i in 0..raw.pieces().len() {
         assert!(raw.verify(i).map(|v| v.holds).unwrap(), "piece {i}");
     }
-    assert!(raw.chain().is_whole(), "{:?}", raw.chain());
+    assert!(
+        raw.chain().unwrap().is_whole(),
+        "{:?}",
+        raw.chain().unwrap()
+    );
     // the raw walk lists the blocks it reads, without their unit hashes: it reads the chunks, to the same hash
     for t in 0..2 {
         let (a, b) = (hash_of(&raw, t), hash_of(&file, t));

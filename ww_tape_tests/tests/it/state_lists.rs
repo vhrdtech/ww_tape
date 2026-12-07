@@ -295,7 +295,7 @@ fn a_put_of_a_track_not_carried_repeating_the_last_is_a_copy() {
     };
     assert_eq!(of(FIVE), 1, "track 5 carried");
     assert_eq!(of(SIX), 2, "track 6 not carried: only its two puts");
-    let head = &r.pieces()[0].head.as_ref().unwrap().1;
+    let head = &r.head(0).unwrap().head.as_ref().unwrap().1;
     assert!(
         head.iter().any(|t| t.track_number == SIX),
         "the head names track 6"

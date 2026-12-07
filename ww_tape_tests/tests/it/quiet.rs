@@ -96,7 +96,7 @@ fn a_new_piece_carries_its_quiet_tracks_definitions() {
     // the chain without its first piece reads as head cut and still knows track 1
     let rest = pieces[1..].concat();
     let r = TapeReader::open(&rest[..]).unwrap();
-    assert!(!r.chain().is_whole());
+    assert!(!r.chain().unwrap().is_whole());
     for i in 0..r.pieces().len() {
         let at = r.definitions_at(i, u64::MAX).unwrap();
         assert!(
@@ -195,7 +195,7 @@ fn a_cut_without_room_carries_the_newest_and_names_the_rest() {
         .map(|t| t.track_number.get())
         .collect();
     assert_eq!(named, [1, 2]);
-    let head = &r.pieces()[0].head.as_ref().unwrap().1;
+    let head = &r.head(0).unwrap().head.as_ref().unwrap().1;
     assert_eq!(head.iter().filter(|t| t.not_carried).count(), 2);
 }
 
@@ -204,7 +204,7 @@ fn a_cut_without_room_carries_the_newest_and_names_the_rest() {
 fn not_carried_golden() {
     let (_, bytes) = lowered_cut();
     let r = TapeReader::open(&bytes[..]).unwrap();
-    let rows = &r.pieces()[0].head.as_ref().unwrap().1;
+    let rows = &r.head(0).unwrap().head.as_ref().unwrap().1;
     let row = rows.iter().position(|t| t.not_carried).unwrap();
     // the head row's flags: bit 1, not carried
     assert_eq!(bytes[152 + row * 96 + 12..][..4], 2u32.to_le_bytes());

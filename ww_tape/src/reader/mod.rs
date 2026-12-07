@@ -6,7 +6,9 @@
 //!
 //! [TapeReader::open] finds the pieces from the end: a good [tail](crate::Tail) gives the piece's start, close and
 //! final index, and the previous piece's tail sits just before that start, so concatenated pieces cost one small read
-//! each. A piece without a tail (being written, or cut off by a crash) is found from its newest checkpoint
+//! each. Such a piece costs three reads: its tail, its close, and the header of the block at its start, which tells a
+//! piece that follows an append head. A piece head whose piece the close names is read when first needed
+//! ([TapeReader::head]) and kept. A piece without a tail (being written, or cut off by a crash) is found from its newest checkpoint
 //! [index](crate::index) block, looked for backwards from the end, and the stretch after that checkpoint is scanned;
 //! a piece without any checkpoint is scanned from the start of what is left. Scans stop at the first block that
 //! isn't good or belongs to a session that may not start there, as [Recovery::Prefix](crate::Recovery) does, and say where
@@ -354,17 +356,14 @@ pub struct PieceInfo {
     pub start: u64,
     /// Where its good bytes end.
     pub end: u64,
-    pub head: Option<(PieceHead, Vec<TrackStart>)>,
-    /// Why a good piece head block at the piece's start didn't read as its head: damage, or an integrity level this
-    /// build doesn't know ([IndexError::UnknownIntegrity]), for which every lookup in the piece returns it
-    /// ([ReadError::Index]).
-    pub head_error: Option<IndexError>,
+    /// The piece's head as read, or its place left for the first read that needs it ([TapeReader::head]).
+    head: HeadState,
     pub close: Option<(Close, Vec<TrackRange>)>,
     /// The pieces of the chain the close names as removed on purpose, ascending by sequence number; empty without a
     /// close.
     pub removed: Vec<RemovedPiece>,
     /// Why a good close record of the piece didn't read as its close: damage the block CRC missed, or rows this build
-    /// doesn't read. The piece then has no end: its tail, if read, ends no chain ([Self::summary]).
+    /// doesn't read. The piece then has no end: its tail, if read, ends no chain ([TapeReader::summary]).
     pub close_error: Option<IndexError>,
     /// The close record's offset in the piece.
     pub close_offset: Option<u64>,
@@ -399,8 +398,6 @@ pub struct PieceInfo {
     cut_walk: Option<SessionState>,
     /// Where a walk goes on right after the newest checkpoint, for a piece found by its checkpoints
     after_checkpoint: Option<(u64, SessionState)>,
-    /// The links of a head of an integrity level this build refuses
-    refused_link: Option<HeadLink>,
     /// The last close a scan read with its tail, while a later close it met has none yet: in force unless that one's
     /// tail follows
     in_force: Option<InForce>,
@@ -416,6 +413,80 @@ struct InForce {
     offset: Option<u64>,
     tail: Tail,
 }
+
+/// How the block at a piece's start read as its head.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeadRead {
+    /// The head and its track starts; None where the piece starts with no good piece head block.
+    pub head: Option<(PieceHead, Vec<TrackStart>)>,
+    /// Why a good piece head block at the piece's start didn't read as its head: damage, or an integrity level this
+    /// build doesn't know ([IndexError::UnknownIntegrity]), for which every lookup in the piece returns it
+    /// ([ReadError::Index]).
+    pub error: Option<IndexError>,
+    /// The links of a head of an integrity level this build refuses.
+    refused_link: Option<HeadLink>,
+}
+
+impl HeadRead {
+    /// The good piece head block `block` as a piece's head, or why it doesn't read as one.
+    fn of(block: &Block<'_>) -> Self {
+        match PieceHeadBlock::read(block) {
+            Ok(h) => Self {
+                head: Some((h.head(), h.tracks().collect())),
+                error: None,
+                refused_link: None,
+            },
+            Err(e) => Self {
+                head: None,
+                error: Some(e),
+                refused_link: PieceHeadBlock::refused(block).map(|(link, _)| link),
+            },
+        }
+    }
+
+    /// The error the piece is refused with: its head is of an integrity level this build doesn't handle.
+    fn refused(&self) -> Option<IndexError> {
+        self.refused_link.and(self.error)
+    }
+
+    /// The piece's integrity level, as its head names it: [Integrity::Full] for a piece without a head.
+    pub fn integrity(&self) -> Integrity {
+        self.head
+            .as_ref()
+            .map_or(Integrity::Full, |(h, _)| h.integrity)
+    }
+}
+
+/// A piece's head: read at the open, or left at its place for the first read that needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum HeadState {
+    Read(HeadRead),
+    Deferred(DeferredHead),
+}
+
+/// The place of a piece head block an open didn't read: the piece's start, and the length its header states.
+#[derive(Clone, Debug)]
+struct DeferredHead {
+    at: u64,
+    len: usize,
+    /// The head once read.
+    read: Once<HeadRead>,
+}
+
+/// Two deferred heads at one place of one source read alike: whether either was read yet doesn't count.
+impl PartialEq for DeferredHead {
+    fn eq(&self, other: &Self) -> bool {
+        (self.at, self.len) == (other.at, other.len)
+    }
+}
+
+impl Eq for DeferredHead {}
+
+/// A value set once on first need, shared by the reader's lookups.
+#[cfg(feature = "std")]
+type Once<T> = std::sync::OnceLock<T>;
+#[cfg(not(feature = "std"))]
+type Once<T> = core::cell::OnceCell<T>;
 
 impl PieceInfo {
     /// Where a walk of the piece's bytes goes on right after its newest checkpoint: the offset in the byte source
@@ -435,7 +506,6 @@ impl PieceInfo {
             start,
             end,
             head,
-            head_error,
             close,
             removed,
             close_error,
@@ -451,7 +521,6 @@ impl PieceInfo {
             entries: _,
             cut_walk,
             after_checkpoint,
-            refused_link,
             in_force,
             close_end,
         } = self;
@@ -459,7 +528,6 @@ impl PieceInfo {
             start: *start,
             end: *end,
             head: head.clone(),
-            head_error: *head_error,
             close: close.clone(),
             removed: removed.clone(),
             close_error: *close_error,
@@ -475,26 +543,44 @@ impl PieceInfo {
             entries: None,
             cut_walk: *cut_walk,
             after_checkpoint: *after_checkpoint,
-            refused_link: *refused_link,
             in_force: in_force.clone(),
             close_end: *close_end,
         }
     }
 
-    /// The piece's integrity level, as its head names it: which CRCs and hashes its writer computed.
-    /// [Integrity::Full] for a piece without a head.
-    pub fn integrity(&self) -> Integrity {
-        self.head
-            .as_ref()
-            .map_or(Integrity::Full, |(h, _)| h.integrity)
+    /// The piece's head as read so far: None for one an open left for the first read that needs it
+    /// ([TapeReader::head] reads it).
+    pub fn head_read(&self) -> Option<&HeadRead> {
+        match &self.head {
+            HeadState::Read(h) => Some(h),
+            HeadState::Deferred(d) => d.read.get(),
+        }
+    }
+
+    /// The piece's head, read with `read` (`n` bytes at an offset in the source) and kept where the open left it.
+    fn head_with<E>(
+        &self,
+        read: impl FnOnce(u64, usize) -> Result<Vec<u8>, ReadError<E>>,
+    ) -> Result<&HeadRead, ReadError<E>> {
+        let d = match &self.head {
+            HeadState::Read(h) => return Ok(h),
+            HeadState::Deferred(d) => d,
+        };
+        if let Some(h) = d.read.get() {
+            return Ok(h);
+        }
+        let h = match OwnedBlock::read(read(d.at, d.len)?) {
+            Ok(b) if b.block().kind == BlockKind::PieceHead => HeadRead::of(&b.block()),
+            _ => HeadRead::default(),
+        };
+        Ok(d.read.get_or_init(|| h))
     }
 
     fn new(start: u64, found: Found) -> Self {
         Self {
             start,
             end: start,
-            head: None,
-            head_error: None,
+            head: HeadState::Read(HeadRead::default()),
             close: None,
             removed: Vec::new(),
             close_error: None,
@@ -510,7 +596,6 @@ impl PieceInfo {
             entries: Some(Vec::new()),
             cut_walk: None,
             after_checkpoint: None,
-            refused_link: None,
             in_force: None,
             close_end: None,
         }
@@ -570,18 +655,7 @@ impl PieceInfo {
 
     /// Take the good piece head block `block` as the piece's head, or keep why it doesn't read as one.
     fn take_head(&mut self, block: &Block<'_>) {
-        match PieceHeadBlock::read(block) {
-            Ok(h) => {
-                self.head = Some((h.head(), h.tracks().collect()));
-                self.head_error = None;
-                self.refused_link = None;
-            }
-            Err(e) => {
-                self.head = None;
-                self.head_error = Some(e);
-                self.refused_link = PieceHeadBlock::refused(block).map(|(link, _)| link);
-            }
-        }
+        self.head = HeadState::Read(HeadRead::of(block));
     }
 
     /// Whether the piece ends at its last close record: a good close and its tail, no good block after the tail. A
@@ -601,30 +675,31 @@ impl PieceInfo {
         self.start.checked_add(tail.piece_len)
     }
 
-    /// The error the piece is refused with: its head is of an integrity level this build doesn't handle.
-    fn refused(&self) -> Option<IndexError> {
-        self.refused_link.and(self.head_error)
-    }
-
-    /// Whether a lookup reads the piece: one of this reader's version ([ReadError::Version] else) and an integrity
-    /// level it handles ([Self::refused]).
-    fn readable<E>(&self) -> Result<(), ReadError<E>> {
-        if let Some(found) = self.version {
-            return Err(ReadError::Version {
-                offset: self.start,
-                found,
-            });
-        }
-        match self.refused() {
+    /// Whether a lookup reads the piece, whose head read as `head`: one of this reader's version
+    /// ([ReadError::Version] else) and an integrity level it handles ([HeadRead::error] else).
+    fn readable<E>(&self, head: &HeadRead) -> Result<(), ReadError<E>> {
+        self.of_this_version()?;
+        match head.refused() {
             Some(e) => Err(ReadError::Index(e)),
             None => Ok(()),
         }
     }
 
-    /// What [check_chain] needs of the piece: from its head, or from its close when the head is lost; None for one
-    /// without either. Its end is the close's, or the tail's when no close record was refused
-    /// ([Self::close_error]): a refused close leaves the piece open.
-    pub fn summary(&self) -> Option<PieceSummary> {
+    /// [ReadError::Version] for a piece of another format version.
+    fn of_this_version<E>(&self) -> Result<(), ReadError<E>> {
+        match self.version {
+            Some(found) => Err(ReadError::Version {
+                offset: self.start,
+                found,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// What [check_chain] needs of the piece, whose head read as `head`: from its head, or from its close when the
+    /// head is lost; None for one without either. Its end is the close's, or the tail's when no close record was
+    /// refused ([Self::close_error]): a refused close leaves the piece open.
+    fn summary_of(&self, head: &HeadRead) -> Option<PieceSummary> {
         let tail = self.tail.filter(|_| self.close_error.is_none());
         let end = self
             .close
@@ -632,18 +707,18 @@ impl PieceInfo {
             .map(|(f, _)| (f.reason, f.hash, f.next))
             .or(tail.map(|t| (t.reason, t.hash, t.next)));
         let unclosed = end.is_some() && !self.is_closed();
-        if let Some((head, _)) = &self.head {
+        if let Some((h, _)) = &head.head {
             return Some(PieceSummary {
-                ident: head.ident,
-                prev: head.prev,
+                ident: h.ident,
+                prev: h.prev,
                 end,
                 unclosed,
                 head: HeadStatus::Read,
                 removed: self.removed.clone(),
-                integrity: Some(head.integrity),
+                integrity: Some(h.integrity),
             });
         }
-        if let Some((link, error)) = self.refused_link.zip(self.head_error) {
+        if let Some((link, error)) = head.refused_link.zip(head.error) {
             return Some(PieceSummary {
                 ident: link.ident,
                 prev: link.prev,
@@ -876,14 +951,17 @@ impl<S: ByteSource> TapeReader<S> {
         &self.src
     }
 
-    /// How the pieces with a head link up ([PieceInfo::summary]); its indices are into [Self::pieces].
-    pub fn chain(&self) -> ChainReport {
-        let (at, s): (Vec<usize>, Vec<PieceSummary>) = self
-            .pieces
-            .iter()
-            .enumerate()
-            .filter_map(|(i, p)| p.summary().map(|s| (i, s)))
-            .unzip();
+    /// How the pieces with a head link up ([Self::summary]); its indices are into [Self::pieces]. Reads each head an
+    /// open left for later.
+    pub fn chain(&self) -> R<ChainReport, S> {
+        let mut at = Vec::new();
+        let mut s = Vec::new();
+        for (i, p) in self.pieces.iter().enumerate() {
+            if let Some(summary) = p.summary_of(self.head_of(p)?) {
+                at.push(i);
+                s.push(summary);
+            }
+        }
         let mut r = check_chain(&s);
         for k in r
             .order
@@ -896,13 +974,34 @@ impl<S: ByteSource> TapeReader<S> {
                 *k = *i;
             }
         }
-        r
+        Ok(r)
+    }
+
+    /// How the block at piece `i`'s start read as its head. A closed piece found by its tail whose close names its
+    /// ident has its head read here, on first need, and kept; [Self::chain], [Self::summary], [Self::verify] and every
+    /// lookup in the piece read it so.
+    pub fn head(&self, i: usize) -> R<&HeadRead, S> {
+        self.head_of(self.pieces.get(i).ok_or(ReadError::NoPiece(i))?)
+    }
+
+    /// What [check_chain] needs of piece `i`: from its head, or from its close when the head is lost; None for one
+    /// without either. Its end is the close's, or the tail's when no close record was refused
+    /// ([PieceInfo::close_error]): a refused close leaves the piece open.
+    pub fn summary(&self, i: usize) -> R<Option<PieceSummary>, S> {
+        let p = self.pieces.get(i).ok_or(ReadError::NoPiece(i))?;
+        Ok(p.summary_of(self.head_of(p)?))
+    }
+
+    /// How the block at piece `p`'s start read as its head: read now and kept, where the open left it.
+    fn head_of<'p>(&self, p: &'p PieceInfo) -> R<&'p HeadRead, S> {
+        p.head_with(|at, n| self.read(at, n))
     }
 
     /// Piece `i`, one of this reader's version and an integrity level it handles.
     fn piece(&self, i: usize) -> R<&PieceInfo, S> {
         let p = self.pieces.get(i).ok_or(ReadError::NoPiece(i))?;
-        p.readable()?;
+        p.of_this_version()?;
+        p.readable(self.head_of(p)?)?;
         Ok(p)
     }
 
@@ -991,12 +1090,20 @@ impl<S: ByteSource> TapeReader<S> {
         let mut p = PieceInfo::new(start, Found::Tail);
         p.end = hi;
         // a piece starts with its head, or with blocks of data when its head is lost: never written on after a close.
-        // The first block's header says which: only a good append head there is read whole.
+        // The first block's header says which: only a good append head there is read whole. A piece head is read
+        // when first needed where the close names the piece's ident, which a chain needs of a piece first.
         match self.first_block(start, hi)? {
             Some((BlockKind::AppendHead, len)) => {
                 if self.whole_block(start, len)?.is_some() {
                     return Ok(None);
                 }
+            }
+            Some((BlockKind::PieceHead, len)) if close.ident.is_some() => {
+                p.head = HeadState::Deferred(DeferredHead {
+                    at: start,
+                    len,
+                    read: Once::new(),
+                });
             }
             Some((BlockKind::PieceHead, len)) => self.take_head_at(start, len, &mut p)?,
             _ => {}
@@ -1519,7 +1626,9 @@ impl<S: ByteSource> TapeReader<S> {
                 _ => runs.take(&mut piece, (at, end), in_piece, &block),
             }
             // a piece of a level this build refuses is read no further, as one of another version
-            if block.kind == BlockKind::PieceHead && piece.refused().is_some() {
+            if block.kind == BlockKind::PieceHead
+                && piece.head_read().and_then(HeadRead::refused).is_some()
+            {
                 piece.end = hi;
                 set_scanned(&mut piece, since(hi, from));
                 piece.settle_close();
@@ -2014,7 +2123,7 @@ impl<S: ByteSource> TapeReader<S> {
         let hi = self.stretch_end(i);
         Ok(Verification {
             holds: held.holds,
-            integrity: p.integrity(),
+            integrity: self.head_of(p)?.integrity(),
             close: (at, close.hash),
             stretches: self.closes(i)?.len(),
             checked_end,
@@ -2173,9 +2282,10 @@ impl<S: ByteSource> TapeReader<S> {
         for (at, count, step) in lists {
             listed.add(at, count, step);
         }
-        let starts = p.head.as_ref().map_or(&[][..], |(_, t)| &t[..]);
+        let head = self.head_of(p)?;
+        let starts = head.head.as_ref().map_or(&[][..], |(_, t)| &t[..]);
         // below Integrity::Full the hashes are absent: the structure is checked, no hash
-        let hashed = p.integrity() == Integrity::Full;
+        let hashed = head.integrity() == Integrity::Full;
         stated.joined();
         let mut replay = verify::Replay::new(starts, listed, stated, end, !hashed);
         if unlisted {
@@ -2298,7 +2408,7 @@ impl<S: ByteSource> TapeReader<S> {
                     && e.end_item() > items.start
             };
             let p = self.piece(i)?;
-            if p.head.is_none() {
+            if self.head_of(p)?.head.is_none() {
                 fold.out.headless = fold.out.headless.saturating_add(1);
             }
             match self.track_entries(i, track_id) {
@@ -2395,7 +2505,8 @@ impl<S: ByteSource> TapeReader<S> {
     /// for other owners.
     fn numbers_of(&self, i: usize, track_id: TrackId, owner: OwnerId) -> R<Numbers, S> {
         let p = self.piece(i)?;
-        let rows = p
+        let rows = self
+            .head_of(p)?
             .head
             .iter()
             .flat_map(|(_, t)| t.iter().map(|t| (t.track_id, t.owner, t.track_number)))

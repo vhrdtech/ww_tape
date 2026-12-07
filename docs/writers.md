@@ -72,7 +72,7 @@ A number stays exact where the reader uses its digits:
 
 - byte layouts, offsets and field sizes, such as the tail's 164 bytes;
 - caps and settings, such as 32 MiB of near or pieces of 256 MiB;
-- a count the reader checks against code or output, such as item 3 120 000 or 28 reads;
+- a count the reader checks against code or output, such as item 3 120 000 or 12 reads;
 - the size tables of [Sizes and speeds](sizes.md).
 
 The test that pins a number keeps its exact value and checks the rounded text on the page. `example_capture::about`

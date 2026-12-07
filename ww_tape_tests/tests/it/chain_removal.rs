@@ -51,7 +51,7 @@ pub(crate) fn bytes_of(mem: &MemPieces) -> Vec<u8> {
 }
 
 pub(crate) fn report(bytes: &[u8]) -> ChainReport {
-    TapeReader::open(bytes).unwrap().chain()
+    TapeReader::open(bytes).unwrap().chain().unwrap()
 }
 
 /// Every link holds, by hash or over named removed pieces, and the chain ends at a close.
@@ -372,7 +372,7 @@ fn a_chain_in_one_memory_tape_resumes_after_its_front_is_dropped() {
     let pieces = c.close().unwrap();
     assert_eq!(pieces.len(), 5);
     let tape = mem.get(&0).unwrap().unwrap();
-    let r = TapeReader::open(tape).unwrap().chain();
+    let r = TapeReader::open(tape).unwrap().chain().unwrap();
     assert!(r.head_cut);
     linked(&r);
 }

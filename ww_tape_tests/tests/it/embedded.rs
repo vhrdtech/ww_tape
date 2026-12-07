@@ -171,7 +171,10 @@ fn a_carried_tape_is_no_piece() {
         let (bytes, at) = carrying(begin(0), &inner, after);
         whole_from_checkpoint(&bytes, 0, 0, at, after);
         let r = TapeReader::open(&bytes[..]).unwrap();
-        assert!(r.pieces()[0].head.is_some(), "after {after}: its own head");
+        assert!(
+            r.head(0).unwrap().head.is_some(),
+            "after {after}: its own head"
+        );
     }
 }
 
@@ -203,7 +206,7 @@ fn a_carried_tape_in_an_appended_piece() {
         let (bytes, at) = carrying(w, &inner, after);
         whole_from_checkpoint(&bytes, 1, junk.len() as u64, at, after);
         let r = TapeReader::open(&bytes[..]).unwrap();
-        assert!(r.pieces()[1].head.is_none(), "after {after}: headless");
+        assert!(r.head(1).unwrap().head.is_none(), "after {after}: headless");
     }
 }
 
@@ -232,7 +235,7 @@ fn a_torn_carrier_keeps_the_piece_before_it() {
             (0, at, Some(at)),
             "cut {cut}: the piece up to the carrying block"
         );
-        assert!(p.head.is_some(), "cut {cut}");
+        assert!(r.head(0).unwrap().head.is_some(), "cut {cut}");
         let defs = r.definitions_at(0, u64::MAX).unwrap();
         assert!(defs.lost.is_empty(), "cut {cut}: {defs:?}");
         let mut sink = MemSink::new();

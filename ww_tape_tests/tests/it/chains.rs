@@ -47,7 +47,7 @@ fn a_chain_of_files_cut_by_size_and_its_oldest_piece_deleted() -> Result<(), Box
     for seq in 1..pieces.len() as u64 {
         let bytes = std::fs::read(dir.join(ww_tape_fs::chain::piece_name(seq)))?;
         let reader = TapeReader::open(&bytes[..])?; // each piece reads alone
-        summaries.extend(reader.pieces().iter().filter_map(|p| p.summary()));
+        summaries.extend((0..reader.pieces().len()).filter_map(|i| reader.summary(i).unwrap()));
     }
     let report = check_chain(&summaries);
     assert!(report.head_cut); // the start was deleted, not damaged
@@ -98,7 +98,7 @@ fn renamed_pieces_still_form_their_chain() -> Result<(), Box<dyn Error>> {
         let path = file?.path();
         let reader = TapeReader::open(ww_tape_fs::FileSource::open(&path)?)?;
         let piece = &reader.pieces()[0];
-        let summary = piece.summary().ok_or("a closed piece")?;
+        let summary = reader.summary(0)?.ok_or("a closed piece")?;
         let (_, ranges) = piece.close.as_ref().ok_or("a close")?;
         let items = ranges[0].first_item.get()..ranges[0].end_item().get();
         found.push((

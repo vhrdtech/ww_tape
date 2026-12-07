@@ -1171,13 +1171,14 @@ fn seen_in<B: ByteSource>(
     if let Some(numbers) = numbers {
         numbers.take(&reader, 0)?;
     }
-    Ok(reader
-        .pieces()
-        .first()
-        .map_or_else(Seen::default, |p| Seen {
-            head: p.head.as_ref().map(|(h, _)| *h),
-            removed: p.removed.clone(),
-        }))
+    let Some(p) = reader.pieces().first() else {
+        return Ok(Seen::default());
+    };
+    let head = reader.head(0).map_err(WriteError::Read)?;
+    Ok(Seen {
+        head: head.head.as_ref().map(|(h, _)| *h),
+        removed: p.removed.clone(),
+    })
 }
 
 /// Refuse each gap of `gaps` (pieces `from..to` missing after the first `before` pieces of `closed`) that the closes at
@@ -1345,11 +1346,12 @@ fn read_closed_at<B: ByteSource>(
     let bad = |what| WriteError::Index(IndexError::Invalid(what));
     let src = reader.source();
     let p = reader.pieces().get(i).ok_or(bad("no such piece"))?;
-    if let Some(e @ IndexError::UnknownIntegrity { .. }) = p.head_error {
+    let head = reader.head(i).map_err(WriteError::Read)?;
+    if let Some(e @ IndexError::UnknownIntegrity { .. }) = head.error {
         return Err(WriteError::Index(e));
     }
     let (Some(tail), Some((close, ranges)), Some((head, starts))) =
-        (p.tail, p.close.as_ref(), p.head.as_ref())
+        (p.tail, p.close.as_ref(), head.head.as_ref())
     else {
         return Err(bad(
             "a closed piece of a chain has a head, a close and a tail",
@@ -1424,7 +1426,8 @@ impl ChainNumbers {
         let Some(close_at) = p.close_offset else {
             return Ok(());
         };
-        for r in p.head.iter().flat_map(|(_, rows)| rows) {
+        let head = reader.head(i).map_err(WriteError::Read)?;
+        for r in head.head.iter().flat_map(|(_, rows)| rows) {
             self.numbers
                 .take_track(r.track_number, r.track_id, r.owner.0);
         }
@@ -1490,7 +1493,11 @@ fn kept_of<B: ByteSource>(
     }
     // every live key of each keyed track as of the close: the piece's own and those its head carried
     let p = reader.pieces().get(i);
-    let head_rows = p.and_then(|p| p.head.as_ref()).map_or(&[][..], |(_, r)| r);
+    let head = match p {
+        Some(_) => reader.head(i).map_err(WriteError::Read)?.head.as_ref(),
+        None => None,
+    };
+    let head_rows = head.map_or(&[][..], |(_, r)| r);
     let before = p.and_then(|p| p.close_offset).unwrap_or(u64::MAX);
     // uncapped like the plain items: the writer's keep_after counts both under its kept_bytes_max
     crate::writer::resume::read_keys(reader, i, head_rows, &keys, before, usize::MAX, &mut kept)

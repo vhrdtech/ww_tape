@@ -183,7 +183,7 @@ fn reseal_block(bytes: &mut [u8], at: usize) {
 fn a_refused_close_leaves_the_chain_open() {
     let (_, files) = write(PieceTapes::One, 0x5eed);
     let good = TapeReader::open(&files[0][..]).unwrap();
-    assert!(good.chain().is_whole());
+    assert!(good.chain().unwrap().is_whole());
     let i = good.pieces().len() - 1;
     let p = &good.pieces()[i];
     let fin = (p.start + p.close_offset.unwrap()) as usize;
@@ -204,7 +204,7 @@ fn a_refused_close_leaves_the_chain_open() {
         let p = &r.pieces()[i];
         assert!(p.close.is_none(), "{name}");
         assert!(p.close_error.is_some(), "{name}");
-        let c = r.chain();
+        let c = r.chain().unwrap();
         assert_eq!(c.end, ChainEnd::Unclosed, "{name}");
         assert!(!c.is_whole(), "{name}");
     }

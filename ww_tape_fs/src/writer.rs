@@ -90,7 +90,11 @@ pub fn seal(path: &Path, after: Option<&Sealed>) -> Result<Vec<Sealed>, WriteErr
     if pieces.iter().any(|p| p.tail.is_none()) {
         return Err(WriteError::Seal(SealError::NotClosed));
     }
-    if after.is_none() && pieces.iter().all(|p| p.integrity() == Integrity::Full) {
+    let mut full = true;
+    for i in 0..pieces.len() {
+        full &= reader.head(i).map_err(WriteError::Read)?.integrity() == Integrity::Full;
+    }
+    if after.is_none() && full {
         return Ok(Vec::new());
     }
     let pieces: Vec<(u64, u64)> = pieces

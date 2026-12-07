@@ -22,7 +22,7 @@ fn pieces() -> Vec<Vec<u8>> {
 /// What a removed piece's record says of the piece `bytes`.
 fn removed_of(bytes: &[u8]) -> RemovedPiece {
     let r = TapeReader::open(bytes).unwrap();
-    let s = r.pieces()[0].summary().unwrap();
+    let s = r.summary(0).unwrap().unwrap();
     RemovedPiece {
         seq: s.ident.seq,
         id: s.ident.id,
@@ -74,7 +74,7 @@ fn a_record_appended_to_the_last_piece_links_over_the_hole() {
         rest.extend_from_slice(q);
     }
     rest.extend_from_slice(&recorded);
-    let c = TapeReader::open(&rest[..]).unwrap().chain();
+    let c = TapeReader::open(&rest[..]).unwrap().chain().unwrap();
     assert_eq!(c.links[0], ChainLink::Removed { pieces: 2 });
     assert!(
         c.links[1..].iter().all(|l| *l == ChainLink::Linked),
@@ -95,7 +95,7 @@ fn a_record_appended_to_the_last_piece_links_over_the_hole() {
     for q in &p[3..] {
         bare.extend_from_slice(q);
     }
-    let c = TapeReader::open(&bare[..]).unwrap().chain();
+    let c = TapeReader::open(&bare[..]).unwrap().chain().unwrap();
     assert_eq!(c.links[0], ChainLink::Gap { missing: 2 });
     assert!(!c.is_whole());
 }
@@ -124,13 +124,13 @@ fn a_head_cut_named_reads_as_removed() {
     let gone = [removed_of(&p[0]), removed_of(&p[1])];
     let mut rest: Vec<u8> = p[2..last].concat();
     rest.extend_from_slice(&record(&p[last], &gone));
-    let c = TapeReader::open(&rest[..]).unwrap().chain();
+    let c = TapeReader::open(&rest[..]).unwrap().chain().unwrap();
     assert!(!c.head_cut);
     assert_eq!(c.head_removed, 2);
     assert!(c.is_whole());
 
     let unnamed = p[2..].concat();
-    let c = TapeReader::open(&unnamed[..]).unwrap().chain();
+    let c = TapeReader::open(&unnamed[..]).unwrap().chain().unwrap();
     assert!(c.head_cut);
     assert_eq!(c.head_removed, 0);
 }
@@ -237,7 +237,7 @@ fn files_written_before_removed_rows_read() {
         if let Some(n) = closes {
             assert_eq!(r.closes(0).unwrap().len(), n, "{name}");
         }
-        let c = r.chain();
+        let c = r.chain().unwrap();
         assert!(
             !matches!(c.end, ww_tape::piece::ChainEnd::Unclosed),
             "{name}: {c:?}"
@@ -285,7 +285,8 @@ fn a_torn_record_is_an_unclosed_tail() {
         assert_eq!(r.closes(0).unwrap().len(), 1, "cut {cut}");
         let c = TapeReader::open(&without_1_2(&p, torn)[..])
             .unwrap()
-            .chain();
+            .chain()
+            .unwrap();
         assert_eq!(
             c.links[0],
             ChainLink::Gap { missing: 2 },
@@ -323,7 +324,7 @@ fn a_cut_after_a_removal_keeps_the_rows_where_named() {
 
     let mut all = without_1_2(&p, &cut_last);
     all.extend_from_slice(&next_bytes);
-    let c = TapeReader::open(&all[..]).unwrap().chain();
+    let c = TapeReader::open(&all[..]).unwrap().chain().unwrap();
     assert_eq!(
         c.links[0],
         ChainLink::Removed { pieces: 2 },
@@ -338,7 +339,7 @@ fn a_cut_after_a_removal_keeps_the_rows_where_named() {
     let before = without_1_2(&p, &[]);
     let mut lone = before.clone();
     lone.extend_from_slice(&record(&next_bytes, &[old_last]));
-    let c = TapeReader::open(&lone[..]).unwrap().chain();
+    let c = TapeReader::open(&lone[..]).unwrap().chain().unwrap();
     assert!(matches!(c.links[0], ChainLink::Gap { .. }), "{:?}", c.links);
     assert!(!c.is_whole());
 
@@ -347,7 +348,7 @@ fn a_cut_after_a_removal_keeps_the_rows_where_named() {
     rows.push(old_last);
     let mut full = before;
     full.extend_from_slice(&record(&next_bytes, &rows));
-    let c = TapeReader::open(&full[..]).unwrap().chain();
+    let c = TapeReader::open(&full[..]).unwrap().chain().unwrap();
     assert!(c.is_whole(), "{:?}", c.links);
 }
 

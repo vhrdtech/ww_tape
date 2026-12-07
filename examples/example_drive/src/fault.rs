@@ -734,7 +734,7 @@ fn frame_items<S: ByteSource>(
 /// Check the chain's links and every piece's hash.
 pub fn check<S: ByteSource>(reader: &TapeReader<S>) -> Result<Checked, FaultError<S::Error>> {
     // --8<-- [start:check]
-    let report = reader.chain(); // each head against the piece before it, each close against the next
+    let report = reader.chain()?; // each head against the piece before it, each close against the next
     let verified = (0..reader.pieces().len())
         .map(|i| reader.verify(i).map(|v| v.holds)) // every byte hashed and replayed
         .collect::<Result<Vec<bool>, _>>()?;

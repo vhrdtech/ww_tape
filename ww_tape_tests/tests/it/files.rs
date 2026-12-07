@@ -244,7 +244,10 @@ fn an_append_follows_any_bytes_as_a_piece_of_its_own() {
         };
         let len = prefix.len() as u64;
         assert_eq!(appended.start, len, "{name}");
-        assert!(appended.tail.is_some() && appended.head.is_none(), "{name}");
+        assert!(
+            appended.tail.is_some() && r.head(1).unwrap().head.is_none(),
+            "{name}"
+        );
         assert_eq!(before.start, 0, "{name}");
         match name {
             "garbage" => assert_eq!((before.end, before.cut), (0, Some(0))),

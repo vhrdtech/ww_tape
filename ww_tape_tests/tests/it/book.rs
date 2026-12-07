@@ -113,7 +113,7 @@ fn book_one_file_example() {
     let bytes = std::fs::read(&path).unwrap();
     let r = ww_tape::TapeReader::open(&bytes[..]).unwrap();
     assert_eq!(r.pieces().len(), 1);
-    let chain = r.chain();
+    let chain = r.chain().unwrap();
     assert!(chain.is_whole(), "{chain:?}");
     // the first close stays in the bytes, named by the second
     let closes = r.closes(0).unwrap();
@@ -985,7 +985,7 @@ fn format_page_relations_and_owner_read_a_chain() {
     unknown[head_len - 4..head_len].copy_from_slice(&crc.to_le_bytes());
     let refused = ww_tape::TapeReader::open(&unknown[..]).unwrap();
     assert_eq!(
-        refused.pieces()[0].head_error,
+        refused.head(0).unwrap().error,
         Some(ww_tape::index::IndexError::UnknownIntegrity { level: 3 })
     );
     // the head row carries the track over with its owner (head rows from 152)

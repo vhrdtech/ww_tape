@@ -6,6 +6,14 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `PieceInfo` drops `head`, `head_error`, `summary` and `integrity`: call `TapeReader::head` or `summary`; `chain` returns a `Result` (READ-12).
+
+### Features
+
+- A closed piece opens by its tail in 3 reads, not 7; its head reads on first need (READ-12).
+
 ## [0.26.2] - 2026-12-08
 
 ### Fixes

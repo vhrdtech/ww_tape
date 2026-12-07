@@ -302,7 +302,10 @@ pub(crate) fn removed_chain() -> Vec<u8> {
         })
         .collect();
     assert!(spans.len() >= 3, "a chain of three pieces or more");
-    let gone = r.pieces()[1].summary().expect("a piece with a head");
+    let gone = r
+        .summary(1)
+        .expect("the head reads")
+        .expect("a piece with a head");
     let (_, hash, _) = gone.end.expect("a closed piece");
     let (from, to) = spans[spans.len() - 1];
     let mut sink = MemSink::new();
@@ -323,7 +326,10 @@ pub(crate) fn removed_chain() -> Vec<u8> {
         out.extend_from_slice(&whole[*a..*b]);
     }
     out.extend(tape.to_vec().expect("the bytes"));
-    let chain = TapeReader::open(&out[..]).expect("the chain opens").chain();
+    let chain = TapeReader::open(&out[..])
+        .expect("the chain opens")
+        .chain()
+        .expect("the heads read");
     assert!(chain.is_whole(), "{chain:?}");
     out
 }
@@ -644,7 +650,7 @@ fn resume_chain(
         }
     }
     if damaged.is_none() {
-        let chain = r.chain();
+        let chain = r.chain().expect("the heads read");
         assert!(chain.is_whole(), "{chain:?}");
     }
 }

@@ -61,7 +61,8 @@ impl IndexPage {
         src: &S,
         piece: &PieceInfo,
     ) -> Result<Vec<IndexEntry>, ReadError<S::Error>> {
-        piece.readable()?;
+        piece.of_this_version()?;
+        piece.readable(piece.head_with(|at, n| read_at(src, at, n))?)?;
         let bad = ReadError::Index(IndexError::BadEntries);
         let entries = match (self.place, &piece.entries) {
             (Place::Final { at, entry_len }, None) => {

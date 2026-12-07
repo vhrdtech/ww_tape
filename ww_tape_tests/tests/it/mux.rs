@@ -111,7 +111,7 @@ pub(crate) fn whole(pieces: &[Vec<u8>]) {
     for (i, p) in pieces.iter().enumerate() {
         let r = TapeReader::open(&p[..]).unwrap();
         assert!(r.verify(0).unwrap().holds, "piece {i}");
-        summaries.extend(r.pieces().iter().filter_map(|p| p.summary()));
+        summaries.extend((0..r.pieces().len()).filter_map(|i| r.summary(i).unwrap()));
     }
     assert_eq!(summaries.len(), pieces.len(), "every piece closed");
     assert!(check_chain(&summaries).is_whole());

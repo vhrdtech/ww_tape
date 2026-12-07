@@ -945,7 +945,9 @@ fn retention(recording: &Recording) -> Result<Retention, Error> {
     let mut summaries = Vec::new();
     for p in rest {
         let r = TapeReader::open(&p[..])?;
-        summaries.extend(r.pieces().first().and_then(|i| i.summary()));
+        if !r.pieces().is_empty() {
+            summaries.extend(r.summary(0)?);
+        }
     }
     let report = check_chain(&summaries);
     let first = rest

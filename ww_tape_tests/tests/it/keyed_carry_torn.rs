@@ -87,7 +87,7 @@ fn a_carry_torn_or_never_written_reads_as_not_whole() {
         assert!(!all.is_whole(), "crash at {at}");
         let one = r.key_at(1, KEYED, &key(7), u64::MAX).unwrap();
         assert!(one.not_carried && !one.is_whole(), "crash at {at}");
-        let (_, rows) = r.pieces()[1].head.as_ref().unwrap();
+        let (_, rows) = r.head(1).unwrap().head.as_ref().unwrap();
         assert!(rows.iter().all(|r| !r.not_carried), "the cut had room");
         let defs = r.definitions_at(1, u64::MAX).unwrap();
         for track in [KEYED, PLAIN] {
