@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-07
+
 ### Breaking
 
 - A final index lists each track's entries by kind, summary tree and level; older readers refuse it (FMT-22).
