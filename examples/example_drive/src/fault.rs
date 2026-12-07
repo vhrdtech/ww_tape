@@ -85,6 +85,16 @@ pub struct Read {
     pub reads: u64,
 }
 
+impl Read {
+    /// The number of reads, as a page says it: `1 read`, `8 reads`.
+    pub fn reads_said(&self) -> String {
+        match self.reads {
+            1 => "1 read".to_owned(),
+            n => format!("{n} reads"),
+        }
+    }
+}
+
 /// Why the fault could not be found.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -879,7 +889,7 @@ pub fn clock(us: i64) -> String {
 impl core::fmt::Display for Fault {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         let f = self;
-        let read = |r: &Read| format!("{} bytes in {} reads", r.bytes, r.reads);
+        let read = |r: &Read| format!("{} bytes in {}", r.bytes, r.reads_said());
         writeln!(
             out,
             "Finding the fault in the chain as one file of {} bytes:",

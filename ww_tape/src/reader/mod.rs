@@ -21,6 +21,7 @@
 //! a page at a time ([TapeReader::track_pages], [TapeReader::page_entries]).
 
 use crate::{ItemNum, TrackId};
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -298,6 +299,13 @@ pub const INDEX_STARTS_MAX: usize = 16;
 /// Most blocks a reader reads whole looking for a block around a place: one that starts before it and runs past it.
 pub const AROUND_CHECKS_MAX: u32 = 4;
 
+/// Most bytes of final index heads a reader keeps of a closed piece once read.
+///
+/// A [TapeReader::track_pages], [TapeReader::series_stretches] or entry lookup after the first reads none of them
+/// again. A piece whose heads take more has them read again by each lookup. Each head was read within its own caps:
+/// this bounds only what stays.
+const FINAL_HEAD_BYTES_KEPT_MAX: usize = 1 << 20;
+
 /// Default of [OpenOptions::scan_back_max]: 256 MiB, room for a few checkpoint intervals of the largest chunks.
 pub const DEFAULT_SCAN_BACK_MAX: Bytes<u64> = Bytes::new(256 << 20);
 
@@ -403,6 +411,9 @@ pub struct PieceInfo {
     in_force: Option<InForce>,
     /// Where the close record a scan met last ends, in the piece: its tail starts there
     close_end: Option<u64>,
+    /// The heads of the final index blocks, newest first, each at its offset: kept once read, up to
+    /// [FINAL_HEAD_BYTES_KEPT_MAX]
+    final_heads: Kept<Vec<FinalHead>>,
 }
 
 /// A close record of a piece with its rows, offset and tail.
@@ -465,28 +476,41 @@ enum HeadState {
 }
 
 /// The place of a piece head block an open didn't read: the piece's start, and the length its header states.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct DeferredHead {
     at: u64,
     len: usize,
     /// The head once read.
-    read: Once<HeadRead>,
+    read: Kept<HeadRead>,
 }
-
-/// Two deferred heads at one place of one source read alike: whether either was read yet doesn't count.
-impl PartialEq for DeferredHead {
-    fn eq(&self, other: &Self) -> bool {
-        (self.at, self.len) == (other.at, other.len)
-    }
-}
-
-impl Eq for DeferredHead {}
 
 /// A value set once on first need, shared by the reader's lookups.
 #[cfg(feature = "std")]
 type Once<T> = std::sync::OnceLock<T>;
 #[cfg(not(feature = "std"))]
 type Once<T> = core::cell::OnceCell<T>;
+
+/// The head of a final index block, at its offset in the piece.
+type FinalHead = (u64, Vec<u8>);
+
+/// What a reader read of a piece once and keeps for the lookups after: equal whatever it holds, since it holds only
+/// what a read of the same bytes gives again.
+#[derive(Clone, Default)]
+struct Kept<T>(Once<T>);
+
+impl<T> PartialEq for Kept<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<T> Eq for Kept<T> {}
+
+impl<T> core::fmt::Debug for Kept<T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Kept")
+    }
+}
 
 impl PieceInfo {
     /// Where a walk of the piece's bytes goes on right after its newest checkpoint: the offset in the byte source
@@ -523,6 +547,7 @@ impl PieceInfo {
             after_checkpoint,
             in_force,
             close_end,
+            final_heads: _,
         } = self;
         Self {
             start: *start,
@@ -545,6 +570,7 @@ impl PieceInfo {
             after_checkpoint: *after_checkpoint,
             in_force: in_force.clone(),
             close_end: *close_end,
+            final_heads: Kept::default(),
         }
     }
 
@@ -553,7 +579,7 @@ impl PieceInfo {
     pub fn head_read(&self) -> Option<&HeadRead> {
         match &self.head {
             HeadState::Read(h) => Some(h),
-            HeadState::Deferred(d) => d.read.get(),
+            HeadState::Deferred(d) => d.read.0.get(),
         }
     }
 
@@ -566,14 +592,14 @@ impl PieceInfo {
             HeadState::Read(h) => return Ok(h),
             HeadState::Deferred(d) => d,
         };
-        if let Some(h) = d.read.get() {
+        if let Some(h) = d.read.0.get() {
             return Ok(h);
         }
         let h = match OwnedBlock::read(read(d.at, d.len)?) {
             Ok(b) if b.block().kind == BlockKind::PieceHead => HeadRead::of(&b.block()),
             _ => HeadRead::default(),
         };
-        Ok(d.read.get_or_init(|| h))
+        Ok(d.read.0.get_or_init(|| h))
     }
 
     fn new(start: u64, found: Found) -> Self {
@@ -598,6 +624,7 @@ impl PieceInfo {
             after_checkpoint: None,
             in_force: None,
             close_end: None,
+            final_heads: Kept::default(),
         }
     }
 
@@ -1102,7 +1129,7 @@ impl<S: ByteSource> TapeReader<S> {
                 p.head = HeadState::Deferred(DeferredHead {
                     at: start,
                     len,
-                    read: Once::new(),
+                    read: Kept::default(),
                 });
             }
             Some((BlockKind::PieceHead, len)) => self.take_head_at(start, len, &mut p)?,
@@ -1815,13 +1842,9 @@ impl<S: ByteSource> TapeReader<S> {
             return in_order(p, e.iter().filter(|e| which.hold(e)).copied().collect());
         }
         let mut out = Vec::new();
-        let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
-        while let Some(off) = at {
-            let head = self.final_head(p, off)?;
-            let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
-            if ix.kind() != IndexKind::Final || ix.self_offset() != off {
-                return Err(ReadError::Index(IndexError::BadHead));
-            }
+        for (off, head) in self.final_chain(p)?.iter() {
+            let off = *off;
+            let ix = IndexBlock::read_head(head).map_err(ReadError::Index)?;
             let lists: Vec<TrackList> = which.of(&ix);
             if let (Some(first), Some(last)) = (lists.first(), lists.last()) {
                 let (from, _) = ix.list_range(first);
@@ -1842,9 +1865,34 @@ impl<S: ByteSource> TapeReader<S> {
                     out.extend(ix.list_entries(list, part).map_err(ReadError::Index)?);
                 }
             }
-            at = ix.prev().filter(|p| *p < off);
         }
         in_order(p, out)
+    }
+
+    /// The heads of the final index blocks of closed piece `p` with their offsets, newest first, as the chain goes back
+    /// from the close: kept in `p` after the first walk, up to [FINAL_HEAD_BYTES_KEPT_MAX]. A head that isn't a final
+    /// index's at its offset is [IndexError::BadHead].
+    fn final_chain<'p>(&self, p: &'p PieceInfo) -> R<Cow<'p, [FinalHead]>, S> {
+        if let Some(kept) = p.final_heads.0.get() {
+            return Ok(Cow::Borrowed(kept));
+        }
+        let mut out = Vec::new();
+        let mut bytes = 0usize;
+        let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
+        while let Some(off) = at {
+            let head = self.final_head(p, off)?;
+            let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
+            if ix.kind() != IndexKind::Final || ix.self_offset() != off {
+                return Err(ReadError::Index(IndexError::BadHead));
+            }
+            at = ix.prev().filter(|p| *p < off);
+            bytes = bytes.saturating_add(head.len());
+            out.push((off, head));
+        }
+        if bytes > FINAL_HEAD_BYTES_KEPT_MAX {
+            return Ok(Cow::Owned(out));
+        }
+        Ok(Cow::Borrowed(p.final_heads.0.get_or_init(|| out)))
     }
 
     /// The bytes of the head of the index block at `off` in piece `p` ([IndexBlock::read_head]), read alone.

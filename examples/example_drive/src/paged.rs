@@ -294,7 +294,7 @@ pub fn run<S: ByteSource>(
 /// What the paged steps find and read, as the reading chapter shows it.
 impl core::fmt::Display for Paged {
     fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let read = |r: &Read| format!("{} bytes in {} reads", r.bytes, r.reads);
+        let read = |r: &Read| format!("{} bytes in {}", r.bytes, r.reads_said());
         let (l, w, k) = (&self.lists, &self.window, &self.facts.kept);
         writeln!(out, "Finding the fault in the last piece through pages:")?;
         writeln!(out)?;

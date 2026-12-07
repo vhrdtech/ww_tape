@@ -114,7 +114,7 @@ copied piece give the same hash for the same range:
     ```
 
 For the frames of minutes 51 to 53, items 3 060 000 to 3 179 999 of `can0`, the range hash folds 120 chunks. Each
-unit hash comes from its index entry, so the fold reads no payload: the chain's reader reads about 543 KB in 15 reads.
+unit hash comes from its index entry, so the fold reads no payload: the chain's reader reads about 540 KB in 5 reads.
 The hashes in the chain and in the last piece alone are equal. A program that analysed those frames can store the
 range hash beside its result. Anyone can later check that a file still holds that input.
 

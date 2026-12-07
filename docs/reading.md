@@ -162,7 +162,8 @@ record is the [[state copy]] which the [[writer]] adds after the record the cut 
 chunk from 52:00, the mode is `fault: overcurrent`, from 52:00, and lies about 2 KB behind.
 
 The number of `mode` is only the file's name for the track, so the reader first finds it by its key among the
-definitions in force. With that, both lookups together read about 6.6 KB in 12 reads. Each record lies within [[near]],
+definitions in force. With that, both lookups together read about 5.2 KB in 8 reads. Neither reads the final
+index's head: the reader kept it from the query before. Each record lies within [[near]],
 32 MiB, so a reader of the last piece alone finds both.
 
 [`TapeReader::definitions_at`] answers the same question for every [[definition]] at once: the clocks, the clock map
@@ -183,7 +184,7 @@ largest tick of its puts:
 ```
 
 The lookup reads the pages whose rows reach the tick, the newest first, and stops when no page left can hold a newer
-record. At the fault it finds `fault: overcurrent` from 52:00.000, reading about 1.6 KB in 5 reads, since the `mode`
+record. At the fault it finds `fault: overcurrent` from 52:00.000, reading about 895 bytes in 3 reads, since the `mode`
 track has one page of puts. A track of many puts has many pages, and the lookup still reads only the few near the tick.
 [`TapeReader::state_entries_in`] lists the puts of a track in a range of ticks, again from the pages that reach it:
 
@@ -191,7 +192,7 @@ track has one page of puts. A track of many puts has many pages, and the lookup 
 --8<-- "examples/example_drive/src/paged.rs:state_entries_in"
 ```
 
-The five minutes before the fault hold one put to `mode`, found by reading about 1.5 KB in 4 reads.
+The five minutes before the fault hold one put to `mode`, found by reading about 832 bytes in 2 reads.
 
 ### When a lookup meets damage
 
