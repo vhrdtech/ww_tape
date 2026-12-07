@@ -7,8 +7,8 @@
 use ww_tape::ItemNum;
 use ww_tape::TrackId;
 use ww_tape::index::{
-    IndexBlock, IndexEntry, IndexHead, IndexKind, RowLens, STATE_TRACK_ID, StretchRow,
-    TrackStretches, index_len_as, write_index_as,
+    IndexBlock, IndexEntry, IndexHead, IndexKind, KeptFacts, ListKey, RowLens, STATE_TRACK_ID,
+    StretchRow, TrackStretches, index_len_as, write_index_as,
 };
 use ww_tape::piece::{CloseBlock, PieceHeadBlock};
 use ww_tape::{
@@ -201,8 +201,35 @@ fn pages_hold_the_lists(r: &TapeReader<&[u8]>, i: usize) {
             }
         }
         if let (Some(mut all), Ok(list)) = (all, r.track_entries(i, id)) {
+            rows_say_the_kept(&pages, &all);
             all.sort_by_key(|e| e.offset);
             assert_eq!(all, list, "the pages of track {id} hold its entries");
+        }
+    }
+}
+
+/// Where the rows of a list say its group facts ([KeptFacts::of_rows]), they are those of its entries: `pages` a
+/// track's pages, `entries` theirs in page order.
+fn rows_say_the_kept(pages: &[ww_tape::reader::IndexPage], entries: &[IndexEntry]) {
+    let mut keys: Vec<_> = pages.iter().map(|p| p.key).collect();
+    keys.dedup();
+    for key in keys {
+        let rows: Vec<_> = pages
+            .iter()
+            .filter(|p| p.key == key)
+            .map(|p| p.row)
+            .collect();
+        let of: Vec<_> = entries
+            .iter()
+            .filter(|e| ListKey::of(e) == key)
+            .copied()
+            .collect();
+        if let Some(k) = KeptFacts::of_rows(&rows) {
+            assert_eq!(
+                k,
+                KeptFacts::of_entries(&of),
+                "the rows of a list say its group facts"
+            );
         }
     }
 }

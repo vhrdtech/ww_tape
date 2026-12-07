@@ -1341,7 +1341,7 @@ The header's count is the entry count:
 | 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
 | 64 | u16 | directory offset | where the directory starts: 72 or more |
 | 66 | u16 | list length | 48 or more |
-| 68 | u16 | page row length | 64 or more |
+| 68 | u16 | page row length | 108 or more |
 | 70 | u16 | stretch row length | 64 or more |
 | 72 | n × list length | directory | per list: track id u64, block kind u8, summary tree u8, level u8, reserved u8 (0), first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
 | ... | rows × page row length | page rows | per list, a row for each p of its entries, [below](#pages-of-a-track) |
@@ -1405,7 +1405,7 @@ field skips it with the rest of the longer entry.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1048 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1312 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1437,14 +1437,14 @@ of every entry of a track merges its lists into file order (`TapeReader::track_e
 A final block splits each list's entries into pages of p entries, the last page shorter. The writer takes p from
 `IndexPolicy::page_entries`, 64 by default, and states it at byte 60. A reader uses what each block states.
 
-Each page has a row after the directory, 64 bytes as this build writes it. A list's rows follow each other from its
+Each page has a row after the directory, 108 bytes as this build writes it. A list's rows follow each other from its
 first page on. The rows of all lists follow each other in directory order. The head CRC stops at the directory's end.
 Each list's rows have their own CRC in its directory row, so a reader of one list reads its rows alone.
 
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
 | 0 | u32 | CRC | CRC-32C of the page's entries |
-| 4 | u32 | flags | bit 0: a range at 48 |
+| 4 | u32 | flags | bit 0: a range at 48; bit 1: group facts at 64; bit 2: sane; bit 3: a track number at 104 |
 | 8 | u64 | first item | the smallest first item number of its entries |
 | 16 | u64 | end item | the largest end of their items, at most `u64::MAX` |
 | 24 | i64 | first tick | the smallest first tick |
@@ -1452,6 +1452,14 @@ Each list's rows have their own CRC in its directory row, so a reader of one lis
 | 40 | i64 | latest end | the largest latest end |
 | 48 | u64 | smallest value | the smallest low of the entries' range relation, else 0 |
 | 56 | u64 | largest value | the largest high of that relation, else 0 |
+| 64 | u32 | kept | entries kept, [below](#group-facts-of-a-page) |
+| 68 | u32 | copies | entries passed over |
+| 72 | u32 | gaps | entries kept past the end of the one kept before, or past 0 |
+| 76 | u32 | largest block | the largest block length of an entry kept |
+| 80 | u64 | items | the items of the entries kept |
+| 88 | u64 | bytes | the block bytes of the entries kept, at most `u64::MAX` |
+| 96 | u64 | step | the items of each entry kept when equal and abutting, else 0 |
+| 104 | u32 | track number | of every entry of the page (flag bit 3), else 0 |
 
 A checkpoint has no directory and no pages: its entries start at byte 72. A close written before pages names its final
 index by kind 0 at byte 33, a kind this reader doesn't read. The piece reads from its checkpoints or a scan, and
@@ -1464,6 +1472,31 @@ against its row. Each page states its list's kind, tree and level (`TapeReader::
 
 A reader can also list the pages of every list at once (`TapeReader::piece_pages`). It can read a page later from the
 bytes alone (`IndexPage::read_entries`). A page that fails its row names its bytes as damage (`IndexPage::span`).
+
+##### 7.1.2.1 Group facts of a page {#group-facts-of-a-page}
+
+A reader that lists a track's chunks keeps one chunk per first item, as a directory of chunks does. It takes the
+entries in order of first item. Of entries with the same first item, it keeps the first in chain order. The entries
+it does not keep are **copies**, and the first that cannot be read ends the list:
+
+- A copy holds no items, or starts inside a chunk kept before it.
+- An entry ends the list when its items run past `u64::MAX` or its last tick comes before its first.
+- A kept chunk that starts before the last tick of the chunk kept before it also ends the list.
+
+The **group facts** of a set of entries are what that reader keeps of them (`KeptFacts`). They count the chunks kept,
+the copies passed over, the items, the bytes and the largest block. They also count the **gaps**, the chunks kept that
+start past the end of the chunk before or past item 0. The **step** is the items of each chunk when all hold as many
+and they abut.
+
+A page row states the group facts of its own entries at bytes 64..104 (`PageRow::kept`). It states them only when
+the page's entries come in order of first item; otherwise flag bit 1 is clear and those bytes are 0. Flag bit 2 says
+no entry of the page ends the list. Flag bit 3 says all the page's entries share the track number at byte 104. A
+reader that takes only some numbers of a track then knows which pages it takes.
+
+A reader adds up a list's group facts from its rows alone (`KeptFacts::of_rows`), taking the rows in order of first
+item. A row adds its facts when it states them, has no copy and ends nothing. It must also start at or after the end
+item and the last tick kept so far. Any other row is read as entries (`KeptFacts::push`), and the rows after it add up
+again (`KeptFacts::push_row`).
 
 #### 7.1.3 Stretches of a series track {#stretches-of-a-series-track}
 
@@ -1796,7 +1829,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 5,954 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,218 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>

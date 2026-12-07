@@ -53,17 +53,20 @@ fn open(path: &Path) -> TapeReader<FileSource> {
 /// damage, and lists the old items and a prefix of the new ones. `ww_tape_fs::writer::resume` takes the file without
 /// moving a byte before the old tail, writes the lost items on and closes: the file reads all of them, verifies and
 /// holds no lock file.
-fn every_byte_cut(alignment: u32, name: &str) {
+///
+/// Shard `shard` of `shards` takes the cuts `shard`, `shard + shards`, ... bytes past the old tail, so the shards
+/// together take every cut and each one cuts across the whole append.
+fn every_byte_cut(alignment: u32, name: &str, (shard, shards): (usize, usize)) {
     let mut w = begin(alignment);
     write(&mut w, 0..6);
     let old = close(w);
     let (mut w, _) = reopen(&old, alignment);
     write(&mut w, 6..12);
     let new = close(w);
-    let dir = scratch(name);
+    let dir = scratch(&format!("{name}_{shard}"));
     let path = dir.join("p.wwt");
     let mut torn_listed = 0;
-    for cut in old.len()..=new.len() {
+    for cut in (old.len()..=new.len()).skip(shard).step_by(shards) {
         std::fs::write(&path, &new[..cut]).unwrap();
         let whole = cut == new.len();
         let listed = torn_file_reads_the_old_close(&path, cut, &old, &new);
@@ -152,14 +155,41 @@ fn torn_file_is_written_on(path: &Path, cut: usize, whole: bool, old: &[u8], ali
     );
 }
 
-#[test]
-fn a_file_cut_at_every_byte_of_an_append_reads_and_is_written_on() {
-    every_byte_cut(0, "every_byte_cut");
+/// One test per shard of the cuts, `shard_<k>`, and their count, `SHARDS`. Each cut opens, verifies, resumes and
+/// verifies the file again, so 40 shards keep each test to a few seconds on a loaded host.
+macro_rules! cut_shards {
+    ($($test:ident $k:literal),*) => {
+        const SHARDS: usize = [$($k),*].len();
+        $(
+            #[test]
+            fn $test() {
+                shard($k);
+            }
+        )*
+    };
 }
 
-#[test]
-fn an_aligned_file_cut_at_every_byte_of_an_append_reads_and_is_written_on() {
-    every_byte_cut(ALIGNMENT, "every_byte_cut_aligned");
+/// 40 shards of the cuts.
+macro_rules! forty {
+    () => {
+        cut_shards!(shard_0 0, shard_1 1, shard_2 2, shard_3 3, shard_4 4, shard_5 5, shard_6 6, shard_7 7, shard_8 8, shard_9 9, shard_10 10, shard_11 11, shard_12 12, shard_13 13, shard_14 14, shard_15 15, shard_16 16, shard_17 17, shard_18 18, shard_19 19, shard_20 20, shard_21 21, shard_22 22, shard_23 23, shard_24 24, shard_25 25, shard_26 26, shard_27 27, shard_28 28, shard_29 29, shard_30 30, shard_31 31, shard_32 32, shard_33 33, shard_34 34, shard_35 35, shard_36 36, shard_37 37, shard_38 38, shard_39 39);
+    };
+}
+
+mod a_file_cut_at_every_byte_of_an_append_reads_and_is_written_on {
+    fn shard(k: usize) {
+        super::every_byte_cut(0, "every_byte_cut", (k, SHARDS));
+    }
+
+    forty!();
+}
+
+mod an_aligned_file_cut_at_every_byte_of_an_append_reads_and_is_written_on {
+    fn shard(k: usize) {
+        super::every_byte_cut(ww_tape::ALIGNMENT, "every_byte_cut_aligned", (k, SHARDS));
+    }
+
+    forty!();
 }
 
 /// Give `w` a chunk of each of tracks 0 and 1 for each of `ks`.

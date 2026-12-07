@@ -10,7 +10,9 @@
 )]
 
 use example_capture::about;
-use example_drive::{Damaged, Drive, EARLIER_CHAIN, Error, FAULT_MINUTE, FLIP_MINUTE, LOST_UNIT};
+use example_drive::{
+    Damaged, Drive, EARLIER_CHAIN, Error, FAULT_MINUTE, FLIP_MINUTE, LOST_END, LOST_UNIT,
+};
 use ww_tape::BlockKind;
 use ww_tape::reader::Found;
 
@@ -195,7 +197,7 @@ fn check_first(drive: &Drive, first: &Damaged) -> Result<String, Error> {
 }
 
 fn check_last(drive: &Drive, last: &Damaged) -> Result<String, Error> {
-    // the last 4 KiB: the padding, the close, the tail and the final index's end; the reader takes the newest
+    // the last 8 KiB: the padding, the close, the tail and the final index's end; the reader takes the newest
     // checkpoint and scans the blocks after it
     let r = last.read(drive)?;
     let scanned = match r.found {
@@ -223,7 +225,10 @@ fn check_last(drive: &Drive, last: &Damaged) -> Result<String, Error> {
         "damaged_pieces.md",
         &format!("Every one of the {} blocks of data reads", r.data_blocks()),
     );
-    Ok(case_row("the last 4 KiB lost", &r))
+    Ok(case_row(
+        &format!("the last {} KiB lost", LOST_END / 1024),
+        &r,
+    ))
 }
 
 #[test]
@@ -235,7 +240,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
     let crash = crashed.crash;
     let card = crashed.on_card(&earlier)?;
     assert_eq!(card.bytes.len() as u64, earlier.len());
-    assert_eq!((card.bytes.len(), crash.byte), (114_212_864, 71_648_448));
+    assert_eq!((card.bytes.len(), crash.byte), (114_229_248, 71_656_640));
     let read = card.read(&earlier)?;
     assert_eq!(read.raw_pieces, 3, "two closed pieces and the torn one");
     let torn_start = crash.byte - crash.offset;
@@ -244,7 +249,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
         "the data ends at the torn block"
     );
     assert_eq!(read.raw_stop.map(|s| s.0), Some(read.raw_end));
-    assert_eq!(read.raw_end, 71_647_185, "where today's data ends");
+    assert_eq!(read.raw_end, 71_655_377, "where today's data ends");
     let len = card.bytes.len() as u64;
     says(
         "raw_media.md",

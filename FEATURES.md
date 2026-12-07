@@ -305,6 +305,18 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `series.rs`, `pages.rs`, `range_hash.rs`, `index/tests.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Lists of a track](docs/format.md#lists-of-a-track).
 
+### ✅ FMT-23 index-page-group-facts
+
+- Each page row of a final index states the group facts of its entries, as a chunk directory keeps them by first item.
+- The facts are the chunks kept, copies passed over, items, bytes, the largest block, gaps and the step.
+- A row says whether no entry of its page ends the list (sane), and the one track number of its entries.
+- A page out of first item order states no facts; its reader reads its entries.
+- `KeptFacts::of_rows` adds up a list's facts from its rows alone; `push_row` and `push` mix rows and entries.
+- Verify and page reads check each row's facts against its entries.
+- Lives in: `ww_tape::index` (`KeptFacts`, `PageRow`, `pages.rs`).
+- Tested: `index/kept_tests.rs`, `pages.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [Group facts of a page](docs/format.md#group-facts-of-a-page).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

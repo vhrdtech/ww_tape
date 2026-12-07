@@ -77,7 +77,7 @@ fn most_blocks_pass_their_crcs() {
     }
 }
 
-/// Every block a builder makes is at most 1 KiB, so a million of them decode in seconds.
+/// Every block a builder makes is at most 1.5 KiB, so a million of them decode in seconds.
 #[test]
 fn blocks_stay_small() {
     for (name, build) in BUILDERS {
@@ -88,7 +88,7 @@ fn blocks_stay_small() {
                 let Some((_, after)) = rest.split_at_checked(n) else {
                     break;
                 };
-                assert!(n <= 1024, "{name}: a block of {n} bytes");
+                assert!(n <= 1536, "{name}: a block of {n} bytes");
                 rest = after;
             }
         }

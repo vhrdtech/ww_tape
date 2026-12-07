@@ -15,8 +15,12 @@ use crate::{Drive, Error};
 /// fault.
 pub const FLIP_MINUTE: u32 = 50;
 
-/// Bytes a lost stretch at the start or the end of a piece covers: a 4 KiB unit of a disk or card.
+/// Bytes a lost stretch at the start of a piece covers: a 4 KiB unit of a disk or card.
 pub const LOST_UNIT: u64 = 4096;
+
+/// Bytes the lost stretch at the end of a piece covers: two units, enough to reach past the padding, the close and the
+/// tail into the final index.
+pub const LOST_END: u64 = 2 * LOST_UNIT;
 
 /// A piece of the recording after damage.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -327,14 +331,14 @@ impl Recording {
     }
 
     /// The story's three damages to the last piece, which holds the fault: a flipped bit in a chunk of `phase_a`,
-    /// the first [LOST_UNIT] bytes lost, and the last [LOST_UNIT] bytes lost.
+    /// the first [LOST_UNIT] bytes lost, and the last [LOST_END] bytes lost.
     pub fn story_damage(&self) -> Result<[Damaged; 3], Error> {
         let (piece, at) = self.story_flip()?;
         let len = self.piece(piece)?.len() as u64;
         Ok([
             self.flip(piece, at)?,
             self.zero(piece, 0..LOST_UNIT)?,
-            self.zero(piece, len - LOST_UNIT..len)?,
+            self.zero(piece, len - LOST_END..len)?,
         ])
     }
 }

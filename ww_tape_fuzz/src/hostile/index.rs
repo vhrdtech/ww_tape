@@ -360,7 +360,7 @@ fn index_block_as(
         kind,
         self_offset: u64::from(d.u16()),
         prev: d.bool().then_some(u64::from(d.u8())),
-        // pages of 1 to 8 entries, a track over several, and at most 3 pages a track: rows stay within 1 KiB
+        // pages of 1 to 8 entries, a track over several, and at most 3 pages a track: rows stay within 1.5 KiB
         page_entries: (1 + u32::from(d.u8() % 8)).max(entries.len().div_ceil(3) as u32),
     };
     // a final index at times states its series tracks' stretches, each track on a grid of its own
@@ -751,7 +751,7 @@ pub fn index(data: &[u8]) -> Vec<u8> {
                 IndexKind::Checkpoint
             };
             // at most 6 entries in a checkpoint, 3 in a final index with a page row each: widened, either stays
-            // within the builders' 1 KiB
+            // within the builders' 1.5 KiB
             let n = d.below(if kind == IndexKind::Final { 4 } else { 7 });
             let e = entries(&mut d, n, kind == IndexKind::Final);
             let lens = match d.u8() % 4 {

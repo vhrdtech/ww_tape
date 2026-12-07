@@ -43,7 +43,7 @@
 //!  60 u32  paged only: entries per page p, 1 to INDEX_PAGE_ENTRIES_MAX; 0 in a checkpoint
 //!  64 u16  where the directory starts, DIR_AT (72) or more
 //!  66 u16  list length, LIST_LEN (48) or more
-//!  68 u16  page row length, PAGE_LEN (64) or more
+//!  68 u16  page row length, PAGE_LEN (108) or more
 //!  70 u16  stretch row length, STRETCH_LEN (64) or more
 //!  72 ...  n × list, ascending by track id, then kind, tree and level: track id u64, block kind u8, summary tree
 //!          u8, level u8 (a state record's list: 0), reserved u8 (0), first entry u32, entry count u32, CRC-32C of
@@ -52,12 +52,20 @@
 //!          its stretch rows u32
 //!  ...     page rows: each list's ⌈count / p⌉ back to back in directory order. Page k of a list
 //!          holds its entries k·p.. of its list, p of them, the last page the rest. A row (PageRow), over its entries:
-//!            0 u32 CRC-32C of their bytes            4 u32 flags: bit 0 an entry has a range (bytes 48..64)
+//!            0 u32 CRC-32C of their bytes            4 u32 flags: bit 0 an entry has a range (bytes 48..64),
+//!                                                        bit 1 group facts stated (bytes 64..104), bit 2 sane,
+//!                                                        bit 3 one track number (bytes 104..108)
 //!            8 u64 smallest first item              16 u64 largest end item (first item + items, saturating)
 //!           24 i64 smallest first tick              32 i64 largest last tick
 //!           40 i64 largest latest end
 //!           48 u64 smallest low of a range (entry flag bit 1), else 0
 //!           56 u64 largest high of a range, else 0
+//!          group facts (KeptFacts) of the entries taken alone by first item, when they come in that order, else 0:
+//!           64 u32 entries kept                     68 u32 copies passed over
+//!           72 u32 gaps                             76 u32 largest block length kept
+//!           80 u64 items kept                       88 u64 block bytes kept (saturating)
+//!           96 u64 step: items of each kept entry when equal and abutting, else 0
+//!          104 u32 track number of every entry (flag bit 3), else 0
 //!  ...     stretch rows: each series list's back to back in directory order, ascending and
 //!          apart, two rows of one grid and scale never touching. A row (StretchRow):
 //!            0 u64 first item                      8 u64 end item
@@ -141,7 +149,7 @@ pub const LIST_LEN: usize = 48;
 /// Bytes of the fixed part of an index head (32..72), what this build writes and the fewest it reads.
 pub const INDEX_FIXED_LEN: usize = 40;
 /// Bytes of one page row of a final index ([PageRow]) this build writes, and the fewest it reads.
-pub const PAGE_LEN: usize = 64;
+pub const PAGE_LEN: usize = 108;
 /// Most entries in one page of a final index ([IndexPolicy::page_entries]): a reader refuses an index whose head says
 /// more. A page of [ENTRY_LEN]-byte entries is then at most 7.5 MiB.
 pub const INDEX_PAGE_ENTRIES_MAX: u32 = 1 << 16;
@@ -1641,9 +1649,9 @@ mod lists;
 pub use lists::{ListKey, TrackList};
 
 mod pages;
-pub use pages::PageRow;
 #[cfg(feature = "alloc")]
 pub(crate) use pages::page_entries;
+pub use pages::{KeptFacts, PageRow};
 use pages::{checked_entries, pages_of};
 
 mod rows;
@@ -1656,5 +1664,7 @@ pub(crate) use stretches::is_stretched;
 pub use stretches::{STRETCH_LEN, STRETCH_SCALE_LEN_MAX, StretchRow, TrackStretches};
 use stretches::{TRACK_STRETCHES, stretch_count, stretches_fit};
 
+#[cfg(test)]
+mod kept_tests;
 #[cfg(test)]
 mod tests;

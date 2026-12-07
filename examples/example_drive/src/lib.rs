@@ -48,7 +48,7 @@ mod signals;
 pub mod writing;
 
 pub use card::{Card, CardRead, EARLIER_CHAIN};
-pub use damage::{Damage, Damaged, FLIP_MINUTE, LOST_UNIT, Placed, Salvaged, Walk, walk};
+pub use damage::{Damage, Damaged, FLIP_MINUTE, LOST_END, LOST_UNIT, Placed, Salvaged, Walk, walk};
 pub use defs::{BOOT_UNIX_NS, DriveNumbers, define, definitions, key, phase_def, phase_summaries};
 use exact_units::Bytes;
 pub use record::{Act, CRASH_PAST_END, Crash, Crashed, Recording, Resume, Story, records_block};
