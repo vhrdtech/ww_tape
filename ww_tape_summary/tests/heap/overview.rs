@@ -1,17 +1,7 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::arithmetic_side_effects,
-    clippy::as_conversions,
-    clippy::cast_possible_truncation,
-    reason = "tests fail by panicking and compute expected values freely"
-)]
 //! The heap of an overview level as it is built: its statistics and nothing per source cell.
 
 use ww_tape_summary::OverviewCells;
-use ww_tape_testalloc::{Counting, thread_heap_of};
-
-#[global_allocator]
-static ALLOC: Counting = Counting::new();
+use ww_tape_testalloc::thread_heap_of;
 
 /// The peak heap `f` adds on this thread.
 fn peak_of<T>(f: impl FnOnce() -> T) -> (T, usize) {
