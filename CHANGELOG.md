@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `PageRow` gains `kept` (`KeptFacts`, a page's group facts) and `number`; 0.23.0 final indexes are scanned (FMT-23).
+
 ## [0.23.0] - 2026-12-07
 
 ### Breaking

@@ -1,7 +1,7 @@
 //! Structure-aware inputs: blocks and files whose structure is right but whose counts, lengths, offsets, widths,
 //! levels and layout fields take hostile values drawn from the fuzzer's input.
 //!
-//! Each builder makes a valid block with ww_tape's own writers, sized by the input (at most about 1 KiB), then
+//! Each builder makes a valid block with ww_tape's own writers, sized by the input (at most about 1.5 KiB), then
 //! writes values over fields at their documented offsets: 0, 1, the largest value of the field's type and one less,
 //! the signed extremes, each named cap of the crate (`*_MAX`) and one more, the field's own value and the block's
 //! length, each plus and minus one, or random bits. The CRCs are computed again afterwards (block CRC, chunk head

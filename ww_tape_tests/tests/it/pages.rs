@@ -2,7 +2,7 @@
 //! reads the page rows of its final index alone and one page's entries, checked by its row; a scanned piece pages the
 //! entries it holds.
 
-use ww_tape::index::IndexPolicy;
+use ww_tape::index::{IndexPolicy, KeptFacts, ListKey};
 use ww_tape::{ItemNum, MemSink, SyncPolicy, TapeReader, TapeWriter, TrackId};
 
 use crate::definitions::base_defs;
@@ -281,4 +281,89 @@ fn a_piece_pages_every_track() {
         merged.sort_by_key(|e| e.offset);
         assert!(!ww_tape::index::in_file_order(&merged));
     }
+}
+
+/// Pieces of `firsts` chunks of track 1 each, written one after the other, a final index of pages of 3 entries: the
+/// bytes of the chain.
+fn chain(pieces: &[&[u64]]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for firsts in pieces {
+        let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
+        let tape = w.sink().tape();
+        w.set_index_policy(IndexPolicy {
+            page_entries: exact_units::Count::new(3),
+            ..IndexPolicy::default()
+        })
+        .unwrap();
+        for k in *firsts {
+            let (h, c) = chunk(1, *k);
+            w.write_chunk(base_defs(), &h, &column(&c)).unwrap();
+        }
+        w.close().unwrap();
+        bytes.extend(tape.to_vec().unwrap());
+    }
+    bytes
+}
+
+/// A list's group facts built from the page rows of a chain's closed pieces alone are those of its entries: chunks
+/// kept, items, bytes, the largest block, gaps and the step. No entry is read for them.
+#[test]
+fn a_lists_group_facts_read_from_its_rows_alone() {
+    let first: Vec<u64> = (0..10).collect();
+    let second: Vec<u64> = (10..17).chain(20..24).collect();
+    let bytes = chain(&[&first, &second]);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    assert_eq!(r.pieces().len(), 2);
+    let track = chunk_id(1);
+    let (mut rows, mut entries) = (vec![], vec![]);
+    for i in 0..2 {
+        let pages = r.track_pages(i, track).unwrap();
+        assert!(
+            pages
+                .iter()
+                .all(|p| p.key == ListKey::of(&r.track_entries(i, track).unwrap()[0]))
+        );
+        rows.extend(pages.iter().map(|p| p.row));
+        entries.extend(r.track_entries(i, track).unwrap());
+    }
+    let from_rows = KeptFacts::of_rows(&rows).expect("every page kept all its entries, apart");
+    assert_eq!(from_rows, KeptFacts::of_entries(&entries));
+    assert_eq!((from_rows.kept, from_rows.copies), (21, 0));
+    assert_eq!(
+        (from_rows.items.get(), from_rows.gaps, from_rows.step),
+        (21 * 50, 1, None)
+    );
+    assert_eq!(
+        from_rows.bytes.get(),
+        entries.iter().map(|e| u64::from(e.len)).sum::<u64>()
+    );
+    assert_eq!(
+        from_rows.largest.get(),
+        entries.iter().map(|e| e.len).max().unwrap()
+    );
+    assert!(rows.iter().all(|r| r.number == Some(2)));
+    // the first piece alone abuts: a step of 50
+    let first_rows = &rows[..r.track_pages(0, track).unwrap().len()];
+    assert_eq!(KeptFacts::of_rows(first_rows).unwrap().step, Some(50));
+}
+
+/// A chain holding a piece's chunks twice: the rows of the copy start inside the items kept, so they don't say the
+/// list's facts, and its entries are passed over as copies.
+#[test]
+fn a_copied_piece_is_read_by_its_entries() {
+    let first: Vec<u64> = (0..10).collect();
+    let bytes = chain(&[&first, &first[4..]]);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let track = chunk_id(1);
+    let (mut rows, mut entries) = (vec![], vec![]);
+    for i in 0..r.pieces().len() {
+        rows.extend(r.track_pages(i, track).unwrap().iter().map(|p| p.row));
+        entries.extend(r.track_entries(i, track).unwrap());
+    }
+    assert_eq!(KeptFacts::of_rows(&rows), None);
+    let k = KeptFacts::of_entries(&entries);
+    assert_eq!(
+        (k.kept, k.copies, k.items.get(), k.step),
+        (10, 6, 500, Some(50))
+    );
 }

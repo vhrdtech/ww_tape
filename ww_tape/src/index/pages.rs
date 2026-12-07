@@ -1,14 +1,20 @@
 //! Pages of a final index's lists: one row per page ([PageRow]), and a page's entries read and checked alone.
 
+use crate::bytes::{le_i64, le_u32, le_u64};
 use crate::{CRC, ItemNum, TrackId};
+use exact_units::units::Item;
+use exact_units::{Bytes, Count};
 
 use super::{
     ENTRY_LEN, IndexBlock, IndexEntry, IndexError, ListKey, PAGE_LEN, Rows, TrackList,
     in_file_order, u32_len,
 };
 
-/// One page of a list in a final index: the CRC of its entries and what they cover, so a reader finds the
-/// pages that hold a stretch of items or ticks without reading their entries.
+/// One page of a list in a final index: the CRC of its entries and what they cover.
+///
+/// A reader finds the pages that hold a stretch of items or ticks without reading their entries. The group facts a
+/// reader keeping one chunk per first item takes of them ([KeptFacts]) let it count a list's chunks, items and bytes
+/// from the rows. They are as the writer states them: [IndexBlock::page_entries] and verify check them.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct PageRow {
     /// CRC-32C of the page's entries' bytes.
@@ -25,15 +31,183 @@ pub struct PageRow {
     pub latest_end: i64,
     /// The smallest low and the largest high of its entries' ranges ([IndexEntry::range]); None when none has one.
     pub range: Option<(u64, u64)>,
+    /// The page's entries taken alone, as [KeptFacts] takes them, its end item and last tick the row's; None when
+    /// they don't come in order of first item, and the row doesn't state them.
+    pub kept: Option<KeptFacts>,
+    /// The track number of every entry of the page ([IndexEntry::number]); None when they differ.
+    pub number: Option<u32>,
+}
+
+/// What a reader keeps of entries taken by first item, as a directory of chunks does.
+///
+/// Of one first item the first in chain order is kept; an entry of no items or starting inside one kept before is a
+/// copy, passed over. An entry whose
+/// ordinals or ticks can't be (first item plus items past u64, last tick before first), or a kept one starting
+/// before the last tick of the one kept before it, ends what is kept: nothing after it is taken.
+///
+/// A page row states the facts of its entries taken alone ([PageRow::kept]); [Self::push_row] adds them to those
+/// of the pages before, and [Self::of_rows] gives a list's from its rows, where the rows alone say them.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct KeptFacts {
+    /// Entries kept.
+    pub kept: u64,
+    /// Entries passed over: a copy of items kept before, or of no items.
+    pub copies: u64,
+    /// Items of the entries kept: the sum of their counts.
+    pub items: Count<Item, u64>,
+    /// Block bytes of the entries kept ([IndexEntry::len]), saturating.
+    pub bytes: Bytes<u64>,
+    /// The largest block of an entry kept; 0 for none.
+    pub largest: Bytes<u32>,
+    /// Entries kept whose first item is past the end of the one kept before it, or past 0 for the first.
+    pub gaps: u64,
+    /// The items of each entry kept when every one has as many and each starts where the one before ends; None
+    /// otherwise and for none kept.
+    pub step: Option<u64>,
+    /// Past the last item kept; 0 for none.
+    pub end_item: ItemNum,
+    /// The last tick of the last entry kept; [i64::MIN] for none.
+    pub last_tick: i64,
+    /// No entry ended what is kept.
+    pub sane: bool,
+}
+
+impl Default for KeptFacts {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 /// Bit 0 of a page row's flags: it holds a range.
 const PAGE_RANGE: u32 = 1;
+/// Bit 1 of a page row's flags: its entries come in order of first item, and it states their group facts.
+const PAGE_KEPT: u32 = 1 << 1;
+/// Bit 2 of a page row's flags: no entry of its own ended what is kept ([KeptFacts::sane]).
+const PAGE_SANE: u32 = 1 << 2;
+/// Bit 3 of a page row's flags: its entries are of one track number, the one it states.
+const PAGE_NUMBER: u32 = 1 << 3;
+
+impl KeptFacts {
+    /// Nothing taken yet.
+    pub const NONE: Self = Self {
+        kept: 0,
+        copies: 0,
+        items: Count::new(0),
+        bytes: Bytes::new(0),
+        largest: Bytes::new(0),
+        gaps: 0,
+        step: None,
+        end_item: ItemNum::ZERO,
+        last_tick: i64::MIN,
+        sane: true,
+    };
+
+    /// Take entry `e`, after every entry taken so far, and before it in order of first item, of one first item
+    /// earlier in chain order.
+    pub fn push(&mut self, e: &IndexEntry) {
+        if !self.sane {
+            return;
+        }
+        if e.first_item.get().checked_add(e.count).is_none() || e.last_tick < e.first_tick {
+            self.sane = false;
+            return;
+        }
+        if e.count == 0 || e.first_item < self.end_item {
+            self.copies = self.copies.saturating_add(1);
+            return;
+        }
+        if self.kept > 0 && self.last_tick > e.first_tick {
+            self.sane = false;
+            return;
+        }
+        let gap = e.first_item > self.end_item;
+        self.step = match self.step {
+            _ if self.kept == 0 => Some(e.count),
+            Some(s) if s == e.count && !gap => Some(s),
+            _ => None,
+        };
+        self.gaps = self.gaps.saturating_add(u64::from(gap));
+        self.kept = self.kept.saturating_add(1);
+        // ordinals checked above: the items kept are apart, below u64::MAX together
+        self.items = self.items.saturating_add(Count::new(e.count));
+        self.bytes = self.bytes.saturating_add(Bytes::new(u64::from(e.len)));
+        self.largest = self.largest.max(Bytes::new(e.len));
+        self.end_item = e.end_item();
+        self.last_tick = e.last_tick;
+    }
+
+    /// Take the entries of the page `row` names, after those taken so far, when its row alone says what they add:
+    /// it states its group facts, kept every entry of its own, ended nothing, starts at or after the end of the
+    /// items kept and at or after the last tick kept. Else nothing is taken and false is returned: a reader reads the
+    /// page and takes its entries ([Self::push]).
+    pub fn push_row(&mut self, row: &PageRow) -> bool {
+        if !self.sane {
+            // nothing after an end is taken, whatever the page holds
+            return true;
+        }
+        let Some(page) = row.kept else { return false };
+        // a copy or an end is decided by entries the row doesn't hold
+        let whole = page.sane && page.copies == 0;
+        if !whole {
+            return false;
+        }
+        if page.kept == 0 {
+            return true;
+        }
+        if row.first_item < self.end_item || (self.kept > 0 && self.last_tick > row.first_tick) {
+            return false;
+        }
+        // with every entry kept, the row's bounds are those of the entries kept
+        let gap = row.first_item > self.end_item;
+        let lead = row.first_item > ItemNum::ZERO;
+        self.step = match (self.step, page.step) {
+            (_, s) if self.kept == 0 => s,
+            (Some(a), Some(b)) if a == b && !gap => Some(a),
+            _ => None,
+        };
+        self.gaps = self
+            .gaps
+            .saturating_add(page.gaps)
+            .saturating_sub(u64::from(lead))
+            .saturating_add(u64::from(gap));
+        self.kept = self.kept.saturating_add(page.kept);
+        self.items = self.items.saturating_add(page.items);
+        self.bytes = self.bytes.saturating_add(page.bytes);
+        self.largest = self.largest.max(page.largest);
+        self.end_item = row.end_item;
+        self.last_tick = row.last_tick;
+        true
+    }
+
+    /// The facts of `entries`, in chain order, taken by first item.
+    #[cfg(feature = "alloc")]
+    pub fn of_entries(entries: &[IndexEntry]) -> Self {
+        let mut sorted: alloc::vec::Vec<&IndexEntry> = entries.iter().collect();
+        // stable: of one first item, chain order
+        sorted.sort_by_key(|e| e.first_item);
+        let mut k = Self::NONE;
+        for e in sorted {
+            k.push(e);
+        }
+        k
+    }
+
+    /// The facts of a list from its pages' rows `rows`, in chain order, without reading an entry; None when a row
+    /// doesn't say them ([Self::push_row]).
+    #[cfg(feature = "alloc")]
+    pub fn of_rows(rows: &[PageRow]) -> Option<Self> {
+        let mut sorted: alloc::vec::Vec<&PageRow> = rows.iter().collect();
+        sorted.sort_by_key(|r| r.first_item);
+        let mut k = Self::NONE;
+        sorted.into_iter().all(|r| k.push_row(r)).then_some(k)
+    }
+}
 
 impl PageRow {
     /// The row of the entries in `bytes`, `entry_len` bytes each (at least [ENTRY_LEN], else none is read): their
-    /// CRC, and their smallest and largest items, ticks and range values, each entry read alike whatever its kind.
-    /// No entry gives the bounds a range can't have: first item [ItemNum::MAX], end item 0.
+    /// CRC, and their smallest and largest items, ticks and range values, each entry read alike whatever its kind,
+    /// and their group facts when they come in order of first item. No entry gives the bounds a range can't have:
+    /// first item [ItemNum::MAX], end item 0.
     pub fn of_entries(bytes: &[u8], entry_len: usize) -> Self {
         let mut row = Self {
             crc: CRC.checksum(bytes),
@@ -43,6 +217,8 @@ impl PageRow {
             last_tick: i64::MIN,
             latest_end: i64::MIN,
             range: None,
+            kept: Some(KeptFacts::NONE),
+            number: None,
         };
         if entry_len < ENTRY_LEN {
             return row;
@@ -51,6 +227,7 @@ impl PageRow {
             .chunks_exact(entry_len)
             .filter_map(|e| e.first_chunk::<ENTRY_LEN>())
             .map(IndexEntry::decode);
+        let (mut prev_first, mut numbers) = (ItemNum::ZERO, None);
         for e in entries {
             row.first_item = row.first_item.min(e.first_item);
             row.end_item = row.end_item.max(e.end_item());
@@ -60,6 +237,21 @@ impl PageRow {
             if let Some((lo, hi)) = e.range {
                 row.range = Some(row.range.map_or((lo, hi), |(a, b)| (a.min(lo), b.max(hi))));
             }
+            numbers = match numbers {
+                None => Some(Some(e.number)),
+                Some(n) => Some(n.filter(|n| *n == e.number)),
+            };
+            if e.first_item < prev_first {
+                row.kept = None;
+            }
+            prev_first = e.first_item;
+            if let Some(k) = &mut row.kept {
+                k.push(&e);
+            }
+        }
+        row.number = numbers.flatten();
+        if let Some(k) = &mut row.kept {
+            (k.end_item, k.last_tick) = (row.end_item, row.last_tick);
         }
         row
     }
@@ -86,31 +278,32 @@ impl PageRow {
     }
 
     pub(super) fn decode(b: &[u8; PAGE_LEN]) -> Self {
-        #[rustfmt::skip]
-        let [
-            c0, c1, c2, c3, f0, f1, f2, f3,
-            i0, i1, i2, i3, i4, i5, i6, i7,
-            e0, e1, e2, e3, e4, e5, e6, e7,
-            t0, t1, t2, t3, t4, t5, t6, t7,
-            s0, s1, s2, s3, s4, s5, s6, s7,
-            l0, l1, l2, l3, l4, l5, l6, l7,
-            a0, a1, a2, a3, a4, a5, a6, a7,
-            z0, z1, z2, z3, z4, z5, z6, z7,
-        ] = *b;
-        let range = u32::from_le_bytes([f0, f1, f2, f3]) & PAGE_RANGE != 0;
+        let u32_at = |at| le_u32(b, at).unwrap_or(0);
+        let u64_at = |at| le_u64(b, at).unwrap_or(0);
+        let i64_at = |at| le_i64(b, at).unwrap_or(0);
+        let flags = u32_at(4);
+        let kept = (flags & PAGE_KEPT != 0).then(|| KeptFacts {
+            kept: u64::from(u32_at(64)),
+            copies: u64::from(u32_at(68)),
+            gaps: u64::from(u32_at(72)),
+            largest: Bytes::new(u32_at(76)),
+            items: Count::new(u64_at(80)),
+            bytes: Bytes::new(u64_at(88)),
+            step: Some(u64_at(96)).filter(|s| *s > 0),
+            end_item: ItemNum::new(u64_at(16)),
+            last_tick: i64_at(32),
+            sane: flags & PAGE_SANE != 0,
+        });
         Self {
-            crc: u32::from_le_bytes([c0, c1, c2, c3]),
-            first_item: ItemNum::new(u64::from_le_bytes([i0, i1, i2, i3, i4, i5, i6, i7])),
-            end_item: ItemNum::new(u64::from_le_bytes([e0, e1, e2, e3, e4, e5, e6, e7])),
-            first_tick: i64::from_le_bytes([t0, t1, t2, t3, t4, t5, t6, t7]),
-            last_tick: i64::from_le_bytes([s0, s1, s2, s3, s4, s5, s6, s7]),
-            latest_end: i64::from_le_bytes([l0, l1, l2, l3, l4, l5, l6, l7]),
-            range: range.then(|| {
-                (
-                    u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]),
-                    u64::from_le_bytes([z0, z1, z2, z3, z4, z5, z6, z7]),
-                )
-            }),
+            crc: u32_at(0),
+            first_item: ItemNum::new(u64_at(8)),
+            end_item: ItemNum::new(u64_at(16)),
+            first_tick: i64_at(24),
+            last_tick: i64_at(32),
+            latest_end: i64_at(40),
+            range: (flags & PAGE_RANGE != 0).then(|| (u64_at(48), u64_at(56))),
+            kept,
+            number: (flags & PAGE_NUMBER != 0).then(|| u32_at(104)),
         }
     }
 
@@ -118,7 +311,21 @@ impl PageRow {
     pub fn encode(&self) -> [u8; PAGE_LEN] {
         let mut out = [0u8; PAGE_LEN];
         let (lo, hi) = self.range.unwrap_or_default();
-        let flags = if self.range.is_some() { PAGE_RANGE } else { 0 };
+        let k = self.kept.unwrap_or(KeptFacts {
+            sane: false,
+            ..KeptFacts::NONE
+        });
+        let flags = [
+            (self.range.is_some(), PAGE_RANGE),
+            (self.kept.is_some(), PAGE_KEPT),
+            (self.kept.is_some() && k.sane, PAGE_SANE),
+            (self.number.is_some(), PAGE_NUMBER),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .fold(0, |f, (_, bit)| f | bit);
+        // counts of one page, at most INDEX_PAGE_ENTRIES_MAX
+        let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
         let fields = self
             .crc
             .to_le_bytes()
@@ -130,7 +337,15 @@ impl PageRow {
             .chain(self.last_tick.to_le_bytes())
             .chain(self.latest_end.to_le_bytes())
             .chain(lo.to_le_bytes())
-            .chain(hi.to_le_bytes());
+            .chain(hi.to_le_bytes())
+            .chain(small(k.kept).to_le_bytes())
+            .chain(small(k.copies).to_le_bytes())
+            .chain(small(k.gaps).to_le_bytes())
+            .chain(k.largest.get().to_le_bytes())
+            .chain(k.items.get().to_le_bytes())
+            .chain(k.bytes.get().to_le_bytes())
+            .chain(k.step.unwrap_or(0).to_le_bytes())
+            .chain(self.number.unwrap_or(0).to_le_bytes());
         for (d, s) in out.iter_mut().zip(fields) {
             *d = s;
         }
