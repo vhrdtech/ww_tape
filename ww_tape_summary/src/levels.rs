@@ -162,32 +162,33 @@ impl<N: LevelNode> Levels<N> {
             .checked_add(1)
             .filter(|p| self.shift(*p).is_ok_and(|s| s <= NODE_SHIFT_MAX));
         let batch = *self.batches.get(usize::from(level)).ok_or(NO_NODE)?;
+        let p = idx >> FANOUT_SHIFT;
+        // the node merges into its parent by reference before it moves into its batch: only a parent's first child is
+        // copied, to start the parent
+        if let Some(parent_level) = parent_level {
+            let up = self.level_mut(parent_level)?;
+            match &mut up.open {
+                Some((pidx, open, n)) => {
+                    debug_assert_eq!(*pidx, p, "children arrive in order");
+                    open.merge(&node, *n, items)?;
+                    *n = n.checked_add(items).ok_or(NO_NODE)?;
+                }
+                slot @ None => *slot = Some((p, node.clone(), items)),
+            }
+        }
         let lv = self.level_mut(level)?;
         if lv.batch.is_empty() {
             lv.batch_first = idx;
         }
         lv.total = lv.total.checked_add(1).ok_or(NO_NODE)?;
-        let parent = parent_level.map(|p| (p, node.clone()));
         lv.batch.push(node);
         let next = idx.checked_add(1).ok_or(NO_NODE)?;
         if next.is_multiple_of(batch) {
             self.emit(level, end)?;
         }
-        let Some((parent_level, node)) = parent else {
-            return Ok(());
-        };
-        let p = idx >> FANOUT_SHIFT;
-        let up = self.level_mut(parent_level)?;
-        match &mut up.open {
-            Some((pidx, open, n)) => {
-                debug_assert_eq!(*pidx, p, "children arrive in order");
-                open.merge(&node, *n, items)?;
-                *n = n.checked_add(items).ok_or(NO_NODE)?;
-            }
-            slot @ None => *slot = Some((p, node, items)),
-        }
-        if next.is_multiple_of(1 << FANOUT_SHIFT)
-            && let Some((p, open, _)) = up.open.take()
+        if let Some(parent_level) = parent_level
+            && next.is_multiple_of(1 << FANOUT_SHIFT)
+            && let Some((p, open, _)) = self.level_mut(parent_level)?.open.take()
         {
             self.push(parent_level, p, open, end)?;
         }

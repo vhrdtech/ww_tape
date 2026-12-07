@@ -911,6 +911,7 @@ Summary blocks, nodes and kernels, in the crates `ww_tape_summary` and `ww_tape_
 - A series summary (`SeriesSummaries`) holds minimum, maximum, sums and counts per channel (`ChannelStats`).
 - Every statistic merges in item order to the bits the writer stores.
 - A node merges into its parent in place; only a change of scale copies a node's channels.
+- Only a parent's first child is copied, to start the parent.
 - Lives in: `ww_tape_summary` (`tree`, `series`, `nodes`), `ww_tape::summary`.
 - Tested: golden file `v1-summary.hex`; `ww_tape_summary` tests; heap tests `tests/heap/series.rs`; fuzz targets
   `tape-summary`, `tape-summary-hostile`.

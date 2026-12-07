@@ -117,11 +117,11 @@ fn chunk_allocations() -> u64 {
 }
 
 /// Allocations of a 1 MiB chunk of series summaries: 256 level-0 nodes, 16 above them, one above those. Each node
-/// at one scale merges into its parent in place.
+/// at one scale merges into its parent in place, and only a parent's first child is copied to start it.
 #[test]
 fn a_chunk_of_series_summaries_merges_nodes_in_place() {
     let n = chunk_allocations();
-    let want = 700;
+    let want = 450;
     assert!(
         n <= want,
         "a 1 MiB chunk: {n} allocations, want at most {want}"
