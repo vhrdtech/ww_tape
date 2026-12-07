@@ -8,7 +8,7 @@ benchmarks, golden files and book pages.
 
 ### Breaking
 
-- `ListKey` gains `state_track`: each state track's puts and the definitions are lists of their own; 0.24.0 finals are scanned (FMT-24).
+- `ListKey` gains `state_track`: definitions and each state track's puts get their own lists; 0.24.0 finals are scanned (FMT-24).
 
 ## [0.24.0] - 2026-12-07
 

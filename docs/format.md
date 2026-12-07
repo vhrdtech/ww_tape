@@ -1421,16 +1421,19 @@ a list longer than a block over several, and points back at the one before.
 
 A final block splits each track's entries into **lists**, one per block kind, summary tree and level. A series track
 with summaries has a list of its chunks of level 0. It also has one per overview level and one per level of each
-summary tree. A state entry holds its slot where another holds its level, so its level is 0. The state records are cut
-by what they are of instead: the definitions make lists of their own, and so do the puts of each state track ([State
-entries](#state-entries)).
+summary tree.
+
+A state entry holds its slot where another holds its level, so its level is 0. The state records are split by what
+they are of instead. The definitions make lists of their own, and so do the puts of each state track
+([State entries](#state-entries)).
 
 Each list has a row in the directory, 52 bytes as this build writes it. The row states the list's kind, tree and level,
-of a state record's list its state track (0 for the definitions), its entries, its pages and its stretches. Rows go up
-by track id, then state track, kind, tree and level, each list once. A list's entries go in file order, and its blocks
-don't overlap another list's of the track, but for the one block of state records listed in each list its records are
-of. A reader refuses a directory out of order, and an entry whose track, kind, tree, level or state track isn't its
-list's.
+its entries, its pages and its stretches. A list of state records also states its state track, 0 for the definitions.
+Rows go up by track id, then state track, kind, tree and level, each list once.
+
+A list's entries go in file order, and its blocks don't overlap another list's of the track. The one exception is a
+block of state records: it is listed in each list its records are of. A reader refuses a directory out of order, and
+an entry whose track, kind, tree, level or state track isn't its list's.
 
 A reader of one level of a summary tree reads the head, that list's page rows and its pages alone
 (`TapeReader::list_pages`, `TapeReader::list_entries`). The track's chunks and its other levels stay unread. A reader
@@ -1548,11 +1551,11 @@ State entries sit under track id `STATE_TRACK_ID` (`u64::MAX`).
 A reader therefore finds the item in force at a place or a tick, or an item by its hash, without reading the blocks.
 
 A final index lists the definitions apart from the puts, and the puts of each state track apart from another's. An
-entry's list ([Lists of a track](#lists-of-a-track)) states its state track: the number at bytes 24..28 of a record of
-slot 0, else 0. A block of puts to several state tracks therefore has entries in several lists.
+entry's list ([Lists of a track](#lists-of-a-track)) states its state track. That is the number at bytes 24..28 of a
+record of slot 0, else 0. A block of puts to several state tracks therefore has entries in several lists.
 
 - An open reads the definitions' list alone (`TapeReader::definition_pages`): no page of puts.
-- The time fills all three tick fields, so the page row of a state track's puts states their smallest and largest tick
+- The time fills all three tick fields, so a page row of puts states their smallest and largest tick
   ([Pages of a list](#pages-of-a-track)). A lookup by tick (`TapeReader::state_at_tick`,
   `TapeReader::state_entries_in`) reads only the pages of that state track whose ticks can hold it
   (`TapeReader::state_pages`).
