@@ -45,9 +45,9 @@ fn closed_pieces() -> Vec<u8> {
         .concat()
 }
 
-/// Reads an open makes of each closed piece found by its tail: the tail, the close record it names, and the first
-/// block for the append head check and again for the head, its header and its whole each time.
-const OPEN_READS: u64 = 6;
+/// Reads an open makes of each closed piece found by its tail: the tail, the close record it names, the first block's
+/// header, and that block whole as the piece's head.
+const OPEN_READS: u64 = 4;
 
 #[test]
 fn an_open_by_tails_reads_each_closed_piece_in_few_reads() {
