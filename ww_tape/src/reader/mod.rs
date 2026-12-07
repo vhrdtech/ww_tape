@@ -717,10 +717,6 @@ impl OwnedBlock {
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.bytes
     }
-
-    pub(crate) fn len(&self) -> usize {
-        self.bytes.len()
-    }
 }
 
 /// Longest read a [TapeReader] makes at once: a block's length. A longer length the bytes state is damage.
@@ -992,15 +988,19 @@ impl<S: ByteSource> TapeReader<S> {
         if !tail.ends(&close, tail.close_offset) {
             return Ok(None);
         }
-        // a piece starts with its head, or with blocks of data when its head is lost: never written on after a close
-        if let Ok((b, _)) = self.good_block(start, hi)?
-            && b.block().kind == BlockKind::AppendHead
-        {
-            return Ok(None);
-        }
         let mut p = PieceInfo::new(start, Found::Tail);
         p.end = hi;
-        self.head_at(start, hi, &mut p)?;
+        // a piece starts with its head, or with blocks of data when its head is lost: never written on after a close.
+        // The first block's header says which: only a good append head there is read whole.
+        match self.first_block(start, hi)? {
+            Some((BlockKind::AppendHead, len)) => {
+                if self.whole_block(start, len)?.is_some() {
+                    return Ok(None);
+                }
+            }
+            Some((BlockKind::PieceHead, len)) => self.take_head_at(start, len, &mut p)?,
+            _ => {}
+        }
         p.close = Some((close, fin.tracks().collect()));
         p.removed = fin.removed().collect();
         p.close_offset = Some(tail.close_offset);
@@ -1012,12 +1012,37 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// Take the good block at `offset` within `hi`, if it is one, as `p`'s head.
     fn head_at(&self, offset: u64, hi: u64, p: &mut PieceInfo) -> R<(), S> {
-        if let Ok((b, _)) = self.good_block(offset, hi)?
-            && b.block().kind == BlockKind::PieceHead
-        {
+        if let Some((BlockKind::PieceHead, len)) = self.first_block(offset, hi)? {
+            self.take_head_at(offset, len, p)?;
+        }
+        Ok(())
+    }
+
+    /// Take the good block of `len` bytes at `offset`, if it is one, as `p`'s head.
+    fn take_head_at(&self, offset: u64, len: usize, p: &mut PieceInfo) -> R<(), S> {
+        if let Some(b) = self.whole_block(offset, len)? {
             p.take_head(&b.block());
         }
         Ok(())
+    }
+
+    /// The kind and length the header at `offset` states, when it reads as a block's within `hi`; its bytes after the
+    /// header unread.
+    fn first_block(&self, offset: u64, hi: u64) -> R<Option<(BlockKind, usize)>, S> {
+        if hi.saturating_sub(offset) < wide(HEADER_LEN) {
+            return Ok(None);
+        }
+        let header = self.read(offset, HEADER_LEN)?;
+        let (Some(h), Ok(len)) = (crate::header::Header::of(&header), block_len(&header)) else {
+            return Ok(None);
+        };
+        let within = offset.checked_add(wide(len)).is_some_and(|end| end <= hi);
+        Ok(within.then(|| (BlockKind::from_u8(h.kind), len)))
+    }
+
+    /// The block of `len` bytes at `offset`, when it is good and exactly that long.
+    fn whole_block(&self, offset: u64, len: usize) -> R<Option<OwnedBlock>, S> {
+        Ok(OwnedBlock::read(self.read(offset, len)?).ok())
     }
 
     /// The pieces of the unclosed stretch ending at `hi`: from the newest index block in reach that is a block of this
