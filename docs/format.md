@@ -1340,10 +1340,10 @@ The header's count is the entry count:
 | 58 | u16 | entry length | 120 or more |
 | 60 | u32 | entries per page p | paged only: 1 to 65536; 0 in a checkpoint |
 | 64 | u16 | directory offset | where the directory starts: 72 or more |
-| 66 | u16 | list length | 48 or more |
+| 66 | u16 | list length | 52 or more |
 | 68 | u16 | page row length | 108 or more |
 | 70 | u16 | stretch row length | 64 or more |
-| 72 | n × list length | directory | per list: track id u64, block kind u8, summary tree u8, level u8, reserved u8 (0), first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
+| 72 | n × list length | directory | per list: track id u64, block kind u8, summary tree u8, level u8, reserved u8 (0), state track u32, first entry u32, entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: stretches stated), first stretch u32, stretches u32, CRC-32C of its stretch rows u32 |
 | ... | rows × page row length | page rows | per list, a row for each p of its entries, [below](#pages-of-a-track) |
 | ... | stretches × stretch row length | stretch rows | per series track, a row for each run of samples on one grid and scale, [below](#stretches-of-a-series-track) |
 | ... | count × entry length | entries | one per block or state record, below |
@@ -1405,7 +1405,7 @@ field skips it with the rest of the longer entry.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/index_entry.svg"
-<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1312 of the index block: the
+<figcaption>The entry of the same <code>phase_a</code> chunk in the piece's final index, at byte 1496 of the index block: the
 chunk's offset, length and kind, its track, its items and ticks, no range relation, and its unit hash. Drawn by
 <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -1421,12 +1421,16 @@ a list longer than a block over several, and points back at the one before.
 
 A final block splits each track's entries into **lists**, one per block kind, summary tree and level. A series track
 with summaries has a list of its chunks of level 0. It also has one per overview level and one per level of each
-summary tree. A state entry holds its slot where another holds its level, so the state records of one block kind make one list.
+summary tree. A state entry holds its slot where another holds its level, so its level is 0. The state records are cut
+by what they are of instead: the definitions make lists of their own, and so do the puts of each state track ([State
+entries](#state-entries)).
 
-Each list has a row in the directory, 48 bytes as this build writes it. The row states the list's kind, tree and level,
-its entries, its pages and its stretches. Rows go up by track id, then kind, tree and level, each list once. A list's
-entries go in file order, and its blocks don't overlap another list's of the track. A reader refuses a directory out of
-order, and an entry whose track, kind, tree or level isn't its list's.
+Each list has a row in the directory, 52 bytes as this build writes it. The row states the list's kind, tree and level,
+of a state record's list its state track (0 for the definitions), its entries, its pages and its stretches. Rows go up
+by track id, then state track, kind, tree and level, each list once. A list's entries go in file order, and its blocks
+don't overlap another list's of the track, but for the one block of state records listed in each list its records are
+of. A reader refuses a directory out of order, and an entry whose track, kind, tree, level or state track isn't its
+list's.
 
 A reader of one level of a summary tree reads the head, that list's page rows and its pages alone
 (`TapeReader::list_pages`, `TapeReader::list_entries`). The track's chunks and its other levels stay unread. A reader
@@ -1541,7 +1545,19 @@ first record is on track 0, or any block marked `FLAG_REPEAT`.
 
 State entries sit under track id `STATE_TRACK_ID` (`u64::MAX`).
 
-A reader therefore finds the item in force at a place, or an item by its hash, without reading the blocks.
+A reader therefore finds the item in force at a place or a tick, or an item by its hash, without reading the blocks.
+
+A final index lists the definitions apart from the puts, and the puts of each state track apart from another's. An
+entry's list ([Lists of a track](#lists-of-a-track)) states its state track: the number at bytes 24..28 of a record of
+slot 0, else 0. A block of puts to several state tracks therefore has entries in several lists.
+
+- An open reads the definitions' list alone (`TapeReader::definition_pages`): no page of puts.
+- The time fills all three tick fields, so the page row of a state track's puts states their smallest and largest tick
+  ([Pages of a list](#pages-of-a-track)). A lookup by tick (`TapeReader::state_at_tick`,
+  `TapeReader::state_entries_in`) reads only the pages of that state track whose ticks can hold it
+  (`TapeReader::state_pages`).
+- A reader refuses a state entry whose three tick fields differ. An entry of the earlier layout held its item hash at
+  bytes 48..64 and is refused.
 
 Beside the block's offset, length and kind, a state entry holds:
 
@@ -1551,10 +1567,10 @@ Beside the block's offset, length and kind, a state entry holds:
 | 15 | u8 | flags | bit 0: the block is marked `FLAG_REPEAT`; bit 5: a keyed state record; bit 6: that record is a deletion |
 | 24 | u32 | number | the state track, or the number the definition defines (a track's, a clock's, a map's from clock) |
 | 28 | u32 | to clock or key length | a map's to clock, a keyed record's key length (at most `STATE_KEY_LEN_MAX`), else 0 |
-| 32 | u64 | item number | 0, reserved for the record's item number |
-| 40 | u64 | reserved | 0 |
-| 48 | [16] | item hash | `ItemHash` |
-| 64 | i64 | time | the record's time in ticks, 0 on track 0 |
+| 32 | [16] | item hash | `ItemHash` |
+| 48 | i64 | time | the record's time in ticks, 0 on track 0 |
+| 56 | i64 | time | the same |
+| 64 | i64 | time | the same |
 | 72 | [8] | key head | a keyed record's first 8 key bytes, zero past its end (`KeyId`), else 0 |
 | 80 | u64 | key hash | a keyed record's: BLAKE3 of the key, its first 8 bytes, else 0 |
 
@@ -1584,8 +1600,8 @@ A piece lists at most `IndexPolicy::state_entries_max` state entries, 1 Mi by de
 
 `TapeWriter::close` ends a piece with three blocks:
 
-1. A **final index** lists every block again, sorted by track and list, with the state entries of one block in block
-   order. Its head holds a directory of lists and a CRC per list's entries.
+1. A **final index** lists every block again, sorted by track and list, with the state entries of one block in one
+   list in block order. Its head holds a directory of lists and a CRC per list's entries.
    - A reader of one track out of thousands reads the head and that track's lists, of one level that level's list.
 2. The **close** block (kind 8) states why the writer stopped: closed or aborted (`TapeWriter::close_as` takes the
    reason). It holds the BLAKE3 content hash of
@@ -1829,7 +1845,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,218 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,402 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>

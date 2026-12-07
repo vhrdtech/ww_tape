@@ -805,7 +805,7 @@ fn a_put_writes_only_what_is_not_close_behind() {
     );
     let by_hash = r.item_by_hash(0, ww_tape::ItemHash::of(b"B")).unwrap();
     assert_eq!(by_hash.item.unwrap().item, b"B");
-    // a state entry's item number and count stay 0, kept for numbering every record
+    // a state entry holds its record's time in all three tick fields, so a page row states its puts' ticks
     let entries = r.state_entries(0).unwrap();
     assert_ne!(
         entries,
@@ -814,7 +814,7 @@ fn a_put_writes_only_what_is_not_close_behind() {
     assert!(
         entries
             .iter()
-            .all(|(e, _)| (e.first_item, e.count) == (ww_tape::ItemNum::new(0), 0))
+            .all(|(e, s)| [e.first_tick, e.last_tick, e.latest_end] == [s.ticks; 3])
     );
 }
 

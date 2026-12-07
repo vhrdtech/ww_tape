@@ -312,7 +312,7 @@ fn with_row(bytes: &[u8], id: TrackId, change: impl FnOnce(&mut StretchRow)) -> 
     b[from..from + 64].copy_from_slice(&row.encode().unwrap());
     let crc = crate::range_hash::crc32c(&[&b[from..from + len]]);
     let d = ww_tape::HEADER_LEN + ww_tape::index::INDEX_FIXED_LEN + k * ww_tape::index::LIST_LEN;
-    b[d + 44..d + 48].copy_from_slice(&crc.to_le_bytes());
+    b[d + 48..d + 52].copy_from_slice(&crc.to_le_bytes());
     let crc = crate::range_hash::crc32c(&[&b[..28], &b[32..head_end]]);
     b[28..32].copy_from_slice(&crc.to_le_bytes());
     let crc = crate::range_hash::crc32c(&[&b[..n - 4]]);

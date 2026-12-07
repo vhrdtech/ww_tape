@@ -453,7 +453,7 @@ fn entries_naming_no_block_are_refused() {
             if kind == IndexKind::Final {
                 let entries_at = IndexBlock::head_len(&b).unwrap();
                 let crc = CRC.checksum(&b[entries_at..b.len() - CRC_LEN]);
-                b[DIR_AT + 20..DIR_AT + 24].copy_from_slice(&crc.to_le_bytes());
+                b[DIR_AT + 24..DIR_AT + 28].copy_from_slice(&crc.to_le_bytes());
                 restamp_head(&mut b);
             }
             seal(&mut b);
@@ -514,7 +514,7 @@ fn lists_past_the_entries_are_refused() {
     );
     let mut b = bytes.clone();
     // the second list's count: u32::MAX
-    b[DIR_AT + LIST_LEN + 16..DIR_AT + LIST_LEN + 20].copy_from_slice(&u32::MAX.to_le_bytes());
+    b[DIR_AT + LIST_LEN + 20..DIR_AT + LIST_LEN + 24].copy_from_slice(&u32::MAX.to_le_bytes());
     restamp_head(&mut b);
     seal(&mut b);
     assert!(matches!(
@@ -576,7 +576,7 @@ fn refused_both_ways(change: impl Fn(&mut [u8]), error: IndexError) {
     let (row_at, _) = ix.rows_range(&list);
     change(&mut bytes[from..from + ENTRY_LEN]);
     // the list's CRC in the directory, its page's row and the rows' CRC, then the head CRC and the block CRC
-    let dir_at = DIR_AT + LIST_LEN + 20;
+    let dir_at = DIR_AT + LIST_LEN + 24;
     let crc = crate::CRC.checksum(&bytes[from..from + n]);
     bytes[dir_at..dir_at + 4].copy_from_slice(&crc.to_le_bytes());
     let row = PageRow::of_entries(&bytes[from..from + n], ENTRY_LEN).encode();
@@ -873,11 +873,40 @@ fn a_keyed_entry_without_its_repeat_mark_is_refused() {
         repeat: true,
         range: None,
         key: Some(key),
+        // a state record's time in all three tick fields
+        first_tick: 7,
+        last_tick: 7,
+        latest_end: 7,
         ..entry(1, 4)
     };
     assert!(e.is_valid(), "a keyed state entry");
     e.repeat = false;
     assert!(!e.is_valid(), "a keyed entry not marked repeated");
+}
+
+/// A state record's entry holds its time in all three tick fields: one holding anything else there, as an entry of
+/// the earlier layout held its item hash, is refused.
+#[test]
+fn a_state_entry_with_its_tick_fields_apart_is_refused() {
+    let mut e = IndexEntry {
+        kind: BlockKind::Records,
+        track_id: STATE_TRACK_ID,
+        number: 3,
+        repeat: true,
+        range: None,
+        first_tick: 7,
+        last_tick: 7,
+        latest_end: 7,
+        ..entry(1, 4)
+    };
+    assert!(e.is_valid(), "a state entry");
+    assert_eq!(ListKey::of(&e).state_track, 3, "the list of state track 3");
+    for (first, last, end) in [(6, 7, 7), (7, 8, 7), (7, 7, 8)] {
+        e.first_tick = first;
+        e.last_tick = last;
+        e.latest_end = end;
+        assert!(!e.is_valid(), "ticks {first} {last} {end}");
+    }
 }
 
 /// An entry's key bit and its kind agree: a key only on an entry of keyed puts, and every entry of keyed puts keyed.
@@ -891,6 +920,10 @@ fn a_key_and_the_kind_of_keyed_puts_go_together() {
         repeat: true,
         range: None,
         key: Some(key),
+        // a state record's time in all three tick fields
+        first_tick: 7,
+        last_tick: 7,
+        latest_end: 7,
         ..entry(1, 4)
     };
     assert!(keyed.is_valid(), "a keyed state entry");
@@ -1040,7 +1073,7 @@ fn a_forged_page_row_is_refused_every_way() {
     let head = IndexBlock::read_head(&good).unwrap();
     let list = head.track_lists(TrackId::new(4)).next().unwrap();
     let (row_at, rows_len) = head.rows_range(&list);
-    let rows_crc_at = DIR_AT + LIST_LEN + 28;
+    let rows_crc_at = DIR_AT + LIST_LEN + 32;
     // each field of the row: CRC, flags, items, ticks, latest end, range
     for field in [0usize, 4, 8, 16, 24, 32, 40, 48, 56] {
         let mut bytes = good.clone();
@@ -1098,11 +1131,11 @@ fn pages_of_a_head_are_checked() {
     assert!(forged(60, 2).is_some(), "another page count than the rows");
     assert!(forged(60, 4).is_some(), "another page count than the rows");
     assert!(
-        forged(DIR_AT + LIST_LEN + 24, 0).is_some(),
+        forged(DIR_AT + LIST_LEN + 28, 0).is_some(),
         "a list's first page"
     );
     assert!(
-        forged(DIR_AT + 24, 1).is_some(),
+        forged(DIR_AT + 28, 1).is_some(),
         "the first list's first page"
     );
     let checkpoint = IndexHead {

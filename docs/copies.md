@@ -51,7 +51,7 @@ Verify also replays the piece block by block, as its [[writer]] placed them. Eac
 the writer makes of the block at its offset. Each track's row in the close must match the track's blocks. A writer that
 wrote a wrong index therefore fails too, not only a changed byte.
 
-Verify reads every byte. For the drive's chain it reads about 118 MB in 41 571 reads, about 3.9 MB more than the
+Verify reads every byte. For the drive's chain it reads about 118 MB in 41 575 reads, about 3.9 MB more than the
 recording's 114 MB:
 
 | Verify reads | Bytes |
@@ -60,7 +60,7 @@ recording's 114 MB:
 | each block's header again, read before the block | 13 824 headers of 32 bytes |
 | each [[final index]] whole | about 1.7 MB |
 | each index entry again with the next one's offset, one by one as it replays the blocks | about 1.8 MB |
-| the closes and tails | none of their 14 KB |
+| the closes and tails | none of their 13 KB |
 
 All four pieces hold. An archive runs verify once after a transfer and on a schedule, never on each open.
 

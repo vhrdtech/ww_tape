@@ -41,6 +41,10 @@ fn keyed(e: IndexEntry, c: &[u8; 9]) -> IndexEntry {
             hash: u64::from_le_bytes(*c.last_chunk::<8>().expect("8 bytes")),
         }),
         deleted: c[0] & 0x04 != 0,
+        // a state record's time in all three tick fields; with bit 5 of byte 2 set, apart, as no writer writes it
+        first_tick: i64::from(c[3]),
+        last_tick: i64::from(c[3]),
+        latest_end: i64::from(c[3]) + i64::from(c[2] >> 5 & 1),
         ..e
     }
 }
@@ -482,6 +486,9 @@ fn entries_valid(entries: &[IndexEntry], kind: IndexKind) -> bool {
                 _ => true,
             }
     }) && entries.iter().all(keyed_valid)
+        && entries.iter().all(|e| {
+            e.state().is_none() || (e.first_tick == e.last_tick && e.last_tick == e.latest_end)
+        })
         && (kind == IndexKind::Checkpoint || track_blocks_apart(entries))
 }
 

@@ -265,7 +265,7 @@ fn rewrite_final_lists_of(
             j += 1;
         }
         let crc = crc32c(&[&block[from..from + n]]);
-        let dir = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * LIST_LEN + 20;
+        let dir = ww_tape::HEADER_LEN + INDEX_FIXED_LEN + k * LIST_LEN + 24;
         block[dir..dir + 4].copy_from_slice(&crc.to_le_bytes());
         // the list's page rows, after the directory, and their CRC
         for (j, page) in (from..from + n).step_by(page_len).enumerate() {

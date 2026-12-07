@@ -236,7 +236,7 @@ fn a_forged_group_fact_is_refused() {
     let ix = IndexBlock::read_head(&good).unwrap();
     let list = ix.lists().next().unwrap();
     let (row_at, rows_len) = ix.rows_range(&list);
-    let rows_crc_at = DIR_AT + 28;
+    let rows_crc_at = DIR_AT + 32;
     // flags bits 1 to 3, then each group fact and the number
     let hits = [(4, 2), (4, 4), (4, 8)]
         .into_iter()

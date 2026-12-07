@@ -149,8 +149,8 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
         let stretches_at = page_rows_end(b, &l, tracks, page_entries);
         for t in 0..tracks {
             let at = l.dir_at + t * l.list;
-            let first = get(b, at + 12, 4) as usize;
-            let count = get(b, at + 16, 4) as usize;
+            let first = get(b, at + 16, 4) as usize;
+            let count = get(b, at + 20, 4) as usize;
             let from = first
                 .checked_mul(entry_len)
                 .and_then(|o| o.checked_add(entries_at));
@@ -160,8 +160,8 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 .and_then(|(n, f)| n.checked_add(f));
             if let Some(entries) = from.zip(to).and_then(|(f, t)| span(b, f, t)) {
                 let crc = crc32c(&[entries]);
-                if paged && crc != get(b, at + 20, 4) as u32 {
-                    let first_page = get(b, at + 24, 4) as usize;
+                if paged && crc != get(b, at + 24, 4) as u32 {
+                    let first_page = get(b, at + 28, 4) as usize;
                     let rows = page_rows(entries, entry_len, page_entries);
                     let pages = dir_end;
                     for (j, row) in rows.iter().enumerate() {
@@ -175,13 +175,13 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                         }
                     }
                 }
-                put(b, at + 20, 4, u64::from(crc));
+                put(b, at + 24, 4, u64::from(crc));
             }
             if !paged {
                 continue;
             }
-            let first_page = get(b, at + 24, 4) as usize;
-            let count = get(b, at + 16, 4) as usize;
+            let first_page = get(b, at + 28, 4) as usize;
+            let count = get(b, at + 20, 4) as usize;
             let pages = count.div_ceil(page_entries.max(1));
             let rows_at = first_page
                 .checked_mul(l.page)
@@ -192,10 +192,10 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 .and_then(|(n, f)| n.checked_add(f));
             if let Some(rows) = rows_at.zip(rows_end).and_then(|(f, t)| span(b, f, t)) {
                 let crc = crc32c(&[rows]);
-                put(b, at + 28, 4, u64::from(crc));
+                put(b, at + 32, 4, u64::from(crc));
             }
-            let first_stretch = get(b, at + 36, 4) as usize;
-            let n = get(b, at + 40, 4) as usize;
+            let first_stretch = get(b, at + 40, 4) as usize;
+            let n = get(b, at + 44, 4) as usize;
             let from = first_stretch
                 .checked_mul(l.stretch)
                 .and_then(|o| o.checked_add(stretches_at));
@@ -205,7 +205,7 @@ pub(crate) fn reseal_index(b: &mut [u8]) {
                 .and_then(|(n, f)| n.checked_add(f));
             if let Some(rows) = from.zip(to).and_then(|(f, t)| span(b, f, t)) {
                 let crc = crc32c(&[rows]);
-                put(b, at + 44, 4, u64::from(crc));
+                put(b, at + 48, 4, u64::from(crc));
             }
         }
     }
@@ -224,7 +224,7 @@ fn page_rows_end(b: &[u8], l: &Layout, tracks: usize, page_entries: usize) -> us
         return dir_end;
     }
     (0..tracks)
-        .map(|t| (get(b, l.dir_at + t * l.list + 16, 4) as usize).div_ceil(page_entries.max(1)))
+        .map(|t| (get(b, l.dir_at + t * l.list + 20, 4) as usize).div_ceil(page_entries.max(1)))
         .fold(0usize, usize::saturating_add)
         .saturating_mul(l.page)
         .saturating_add(dir_end)
@@ -334,6 +334,10 @@ fn keyed_entry(d: &mut Draw<'_>, e: IndexEntry) -> IndexEntry {
         repeat: true,
         key: Some(key),
         deleted: d.bool(),
+        // a state record's time in all three tick fields
+        first_tick: e.first_tick,
+        last_tick: e.first_tick,
+        latest_end: e.first_tick,
         ..e
     }
 }
@@ -435,13 +439,15 @@ pub(crate) fn hit_index(d: &mut Draw<'_>, b: &mut [u8]) {
                 Field::new(at + 9, 1, &[1, 2]),
                 Field::new(at + 10, 1, &[1, ww_tape_summary::NODE_SHIFT_MAX as u64]),
                 Field::new(at + 11, 1, &[1]),
-                Field::new(at + 12, 4, &n),
+                // the state track of a state record's list
+                Field::new(at + 12, 4, &[1, 2, 0xFFFF_FFFF]),
                 Field::new(at + 16, 4, &n),
-                Field::new(at + 24, 4, &n),
+                Field::new(at + 20, 4, &n),
+                Field::new(at + 28, 4, &n),
                 // the list's flags (bit 0: stretches stated), first stretch and stretches
-                Field::new(at + 32, 4, &[0, 1, 2]),
-                Field::new(at + 36, 4, &n),
+                Field::new(at + 36, 4, &[0, 1, 2]),
                 Field::new(at + 40, 4, &n),
+                Field::new(at + 44, 4, &n),
                 // a later writer's bytes past the list's fields, which a reader doesn't read
                 Field::new(at + LIST_LEN, 4, &[]),
             ];

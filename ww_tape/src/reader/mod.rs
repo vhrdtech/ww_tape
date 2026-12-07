@@ -2662,7 +2662,9 @@ fn in_order<E>(
     p: &PieceInfo,
     mut entries: Vec<IndexEntry>,
 ) -> Result<Vec<IndexEntry>, ReadError<E>> {
-    entries.sort_by_key(|e| e.offset);
+    // a block's state records by list, each list's in block order, whether a final index, checkpoints or a scan gave
+    // them
+    entries.sort_by_key(|e| (e.offset, e.list()));
     if !crate::index::in_file_order(&entries) {
         return Err(ReadError::Index(IndexError::BadEntries));
     }

@@ -317,6 +317,17 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: `index/kept_tests.rs`, `pages.rs`; fuzz targets `tape-index`, `tape-index-hostile`.
 - Docs: [Group facts of a page](docs/format.md#group-facts-of-a-page).
 
+### 🚧 FMT-24 index-state-track-lists
+
+- A final index lists the definitions apart from the puts, and each state track's puts in lists of their own.
+- A state entry holds its record's time in all three tick fields and its item hash at bytes 32..48.
+- A page row of a state track's puts therefore states their smallest and largest tick.
+- A reader refuses a state entry whose tick fields differ, as an entry of the earlier layout held its hash there.
+- Missing: the reader's lookups by state track and tick range.
+- Lives in: `ww_tape::index` (`ListKey::state_track`, `IndexBlock::state_lists`).
+- Tested: `index/tests.rs`, `definitions.rs`; golden files; fuzz targets `tape-index`, `tape-index-hostile`.
+- Docs: [State entries](docs/format.md#state-entries).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

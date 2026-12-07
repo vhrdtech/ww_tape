@@ -2,7 +2,8 @@
 //! bytes.
 //!
 //! A track's entries are cut into lists by block kind, summary tree and level ([ListKey]), so a reader of one
-//! level of a summary tree reads that list's page rows and pages, and none of the track's chunks.
+//! level of a summary tree reads that list's page rows and pages, and none of the track's chunks. The state records
+//! are cut by what they are of as well ([ListKey::state_track]): the definitions, and each state track's puts.
 
 use core::cmp::Ordering;
 
@@ -13,10 +14,12 @@ use super::{
     u32_len,
 };
 
-/// What one list of a final index holds of its track: the entries of one block kind, summary tree and level.
+/// What one list of a final index holds of its track: the entries of one block kind, summary tree and level, and
+/// of a state record's entry what it is of.
 ///
-/// The key compares as its three bytes, kind first. A state record's entry holds its slot where another holds its
-/// level: every state record of one block kind is in the list of level 0, in file order.
+/// The key compares as its state track, then its three bytes, kind first: the lists of one state track's puts lie
+/// next to each other. A state record's entry holds its slot where another holds its level: every state record of
+/// one block kind and state track is in the list of level 0, in file order.
 #[derive(Copy, Clone, Debug, Eq)]
 pub struct ListKey {
     /// The block kind of its entries.
@@ -25,6 +28,9 @@ pub struct ListKey {
     pub tree: u8,
     /// A summary block's level, a grid chunk's overview level, else 0.
     pub level: u8,
+    /// A state record's list ([STATE_TRACK_ID]): the number of the state track whose puts it holds, 0 for the
+    /// definitions. 0 in every other list.
+    pub state_track: u32,
 }
 
 impl ListKey {
@@ -34,33 +40,50 @@ impl ListKey {
         kind: BlockKind::Series,
         tree: 0,
         level: 0,
+        state_track: 0,
     };
 
     /// The list of entry `e`.
     pub fn of(e: &IndexEntry) -> Self {
+        let state = e.track_id == STATE_TRACK_ID;
         Self {
             kind: e.kind,
             tree: e.tree,
-            level: if e.track_id == STATE_TRACK_ID {
-                0
+            level: if state { 0 } else { e.level },
+            // a state record of slot 0 is a state track's put, numbered at bytes 24..28; any other a definition
+            state_track: if state && e.kind.holds_records() && e.level == 0 {
+                e.number
             } else {
-                e.level
+                0
             },
         }
     }
 
-    /// The key as its directory row holds it: kind, tree, level.
-    pub fn to_bytes(self) -> [u8; 3] {
-        [self.kind.to_u8(), self.tree, self.level]
+    /// The key as its directory row holds it: kind, tree, level, then the state track.
+    pub fn to_bytes(self) -> [u8; 7] {
+        let [a, b, c, d] = self.state_track.to_le_bytes();
+        [self.kind.to_u8(), self.tree, self.level, a, b, c, d]
     }
 
     /// The key of the directory row bytes `b`.
-    pub fn from_bytes([kind, tree, level]: [u8; 3]) -> Self {
+    pub fn from_bytes([kind, tree, level, a, b, c, d]: [u8; 7]) -> Self {
         Self {
             kind: BlockKind::from_u8(kind),
             tree,
             level,
+            state_track: u32::from_le_bytes([a, b, c, d]),
         }
+    }
+
+    /// Whether the list holds state records ([STATE_TRACK_ID]) of the state track numbered `n`, or the definitions
+    /// for 0: the lists of one state track, whatever block kind.
+    pub fn is_state_track(self, n: u32) -> bool {
+        self.kind.holds_records() && self.state_track == n
+    }
+
+    /// What orders keys: the state track, then kind, tree and level.
+    fn order(self) -> (u32, [u8; 3]) {
+        (self.state_track, [self.kind.to_u8(), self.tree, self.level])
     }
 
     /// Whether the list states its track's stretches: series chunks of level 0.
@@ -71,19 +94,19 @@ impl ListKey {
 
 impl PartialEq for ListKey {
     fn eq(&self, other: &Self) -> bool {
-        self.to_bytes() == other.to_bytes()
+        self.order() == other.order()
     }
 }
 
 impl core::hash::Hash for ListKey {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        self.to_bytes().hash(state);
+        self.order().hash(state);
     }
 }
 
 impl Ord for ListKey {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.to_bytes().cmp(&other.to_bytes())
+        self.order().cmp(&other.order())
     }
 }
 
@@ -134,27 +157,29 @@ impl TrackList {
     }
 
     pub(super) fn decode(b: &[u8; LIST_LEN]) -> Self {
-        // the key and a reserved byte take the third word; the words after it follow
+        // the key's bytes and a reserved byte take the third word, its state track the fourth; the words after them
+        // follow
         let (words, _) = b.as_chunks::<4>();
         let word = |i: usize| words.get(i).copied().map_or(0, u32::from_le_bytes);
         let id = b.first_chunk::<8>().copied().map_or(0, u64::from_le_bytes);
-        let key = b
+        let [kind, tree, level] = b
             .get(KEY_AT..)
             .and_then(<[u8]>::first_chunk::<3>)
             .copied()
             .unwrap_or_default();
+        let [a, b, c, d] = word(3).to_le_bytes();
         Self {
             track_id: TrackId::new(id),
-            key: ListKey::from_bytes(key),
-            first: word(3),
-            count: word(4),
-            crc: word(5),
-            first_page: word(6),
-            rows_crc: word(7),
-            stretches_known: word(8) & TRACK_STRETCHES != 0,
-            first_stretch: word(9),
-            stretches: word(10),
-            stretches_crc: word(11),
+            key: ListKey::from_bytes([kind, tree, level, a, b, c, d]),
+            first: word(4),
+            count: word(5),
+            crc: word(6),
+            first_page: word(7),
+            rows_crc: word(8),
+            stretches_known: word(9) & TRACK_STRETCHES != 0,
+            first_stretch: word(10),
+            stretches: word(11),
+            stretches_crc: word(12),
         }
     }
 
@@ -165,14 +190,14 @@ impl TrackList {
         } else {
             0
         };
-        // the key, then a reserved byte, 0
-        let [kind, tree, level] = self.key.to_bytes();
+        // the key's bytes, a reserved byte, 0, then its state track
+        let [kind, tree, level, a, b, c, d] = self.key.to_bytes();
         let fields = self
             .track_id
             .get()
             .to_le_bytes()
             .into_iter()
-            .chain([kind, tree, level, 0])
+            .chain([kind, tree, level, 0, a, b, c, d])
             .chain(self.first.to_le_bytes())
             .chain(self.count.to_le_bytes())
             .chain(self.crc.to_le_bytes())
@@ -205,6 +230,23 @@ impl<'b> IndexBlock<'b> {
             .unwrap_or_default()
             .iter()
             .map(TrackList::decode)
+    }
+
+    /// The lists of the state records of state track `n` ([ListKey::state_track], 0: the definitions), ascending key,
+    /// by binary search: one per block kind its records are in.
+    pub fn state_lists(&self, n: u32) -> impl Iterator<Item = TrackList> + 'b {
+        let at = |r: &[u8; LIST_LEN]| {
+            let t = TrackList::decode(r);
+            (t.track_id, t.key.state_track)
+        };
+        let from = self.dir.partition_point(|r| at(r) < (STATE_TRACK_ID, n));
+        let to = self.dir.partition_point(|r| at(r) <= (STATE_TRACK_ID, n));
+        self.dir
+            .slice(from, to.max(from))
+            .unwrap_or_default()
+            .iter()
+            .map(TrackList::decode)
+            .filter(move |t| t.key.is_state_track(n))
     }
 
     /// The list of track `track_id` of key `key`, by binary search.

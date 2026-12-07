@@ -407,7 +407,7 @@ fn forge_mark(bytes: &mut [u8], at: usize, on: bool) {
                 + ww_tape::index::INDEX_FIXED_LEN
                 + t * ww_tape::index::LIST_LEN;
             let crc = crate::range_hash::crc32c(&[&b[from..from + len]]);
-            b[d + 20..d + 24].copy_from_slice(&crc.to_le_bytes());
+            b[d + 24..d + 28].copy_from_slice(&crc.to_le_bytes());
             for (j, page) in (from..from + len).step_by(page_len).enumerate() {
                 let end = (page + page_len).min(from + len);
                 let row = ww_tape::PageRow::of_entries(&b[page..end], entry_len).encode();
@@ -415,7 +415,7 @@ fn forge_mark(bytes: &mut [u8], at: usize, on: bool) {
                 b[at..at + ww_tape::index::PAGE_LEN].copy_from_slice(&row);
             }
             let crc = crate::range_hash::crc32c(&[&b[rows_at..rows_at + rows_len]]);
-            b[d + 28..d + 32].copy_from_slice(&crc.to_le_bytes());
+            b[d + 32..d + 36].copy_from_slice(&crc.to_le_bytes());
         }
         let head_end = ww_tape::IndexBlock::head_len(b).unwrap();
         let mut head = b[..28].to_vec();

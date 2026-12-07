@@ -16,7 +16,7 @@
 //! pages whose rows touch the stretch, each checked by its row ([IndexBlock::page_entries]). A reader of one whole
 //! list reads no row. The rows, not the order of the entries, say which pages hold a range: a list's entries are in
 //! file order, and a series' chunks may come out of sample order. The row's fields are read from every entry's bytes
-//! alike: a state record's entry holds its item hash where a chunk's holds its ticks.
+//! alike: a state record's entry holds its item hash where a chunk's holds its items, and its time in each tick field.
 //!
 //! A final index also states, for each series track it lists, the **stretches** of its chunks of level 0: each run of
 //! samples on one grid at one scale ([StretchRow]), on the list of those chunks ([ListKey::SERIES]). A reader takes a chunk's grid from them without
@@ -35,21 +35,22 @@
 //!  40 u64  self offset: where this block starts in the piece
 //!  48 u64  previous index block of the piece (a checkpoint's previous checkpoint, a final block's previous final
 //!          block), u64::MAX for none
-//!  56 u8   kind: 0 checkpoint, 1 final (entries sorted by track id, then list, then offset, state records of one
-//!          block in block order; a directory of lists, its page rows and stretch rows follow); another is a later
-//!          kind
+//!  56 u8   kind: 0 checkpoint, 1 final (entries sorted by track id, then list, then offset, the state records
+//!          of one block in one list in block order; a directory of lists, its page rows and stretch rows follow);
+//!          another is a later kind
 //!  57 u8   flags: none yet, 0; a reader ignores the bits it doesn't know
 //!  58 u16  entry length, ENTRY_LEN (120) or more
 //!  60 u32  paged only: entries per page p, 1 to INDEX_PAGE_ENTRIES_MAX; 0 in a checkpoint
 //!  64 u16  where the directory starts, DIR_AT (72) or more
-//!  66 u16  list length, LIST_LEN (48) or more
+//!  66 u16  list length, LIST_LEN (52) or more
 //!  68 u16  page row length, PAGE_LEN (108) or more
 //!  70 u16  stretch row length, STRETCH_LEN (64) or more
-//!  72 ...  n × list, ascending by track id, then kind, tree and level: track id u64, block kind u8, summary tree
-//!          u8, level u8 (a state record's list: 0), reserved u8 (0), first entry u32, entry count u32, CRC-32C of
-//!          its entries u32, first page u32, CRC-32C of its page rows u32, flags u32 (bit 0: its stretches are
-//!          stated; set on every list but ListKey::SERIES, with none), first stretch u32, stretches u32, CRC-32C of
-//!          its stretch rows u32
+//!  72 ...  n × list, ascending by track id, then state track, kind, tree and level: track id u64, block kind u8,
+//!          summary tree u8, level u8 (a state record's list: 0), reserved u8 (0), state track u32 (a state
+//!          record's list: the state track whose puts it holds, 0 for the definitions; else 0), first entry u32,
+//!          entry count u32, CRC-32C of its entries u32, first page u32, CRC-32C of its page rows u32, flags u32
+//!          (bit 0: its stretches are stated; set on every list but ListKey::SERIES, with none), first stretch u32,
+//!          stretches u32, CRC-32C of its stretch rows u32
 //!  ...     page rows: each list's ⌈count / p⌉ back to back in directory order. Page k of a list
 //!          holds its entries k·p.. of its list, p of them, the last page the rest. A row (PageRow), over its entries:
 //!            0 u32 CRC-32C of their bytes            4 u32 flags: bit 0 an entry has a range (bytes 48..64),
@@ -101,8 +102,11 @@
 //! Record blocks of data have no track id, item numbers or ticks (their records may be on many tracks and clocks);
 //! their entry says where they are and how many records they hold, under track id 0. A block of state records (a
 //! block of definitions, its first record on track 0, or any block marked [FLAG_REPEAT](crate::FLAG_REPEAT)) gets
-//! one entry per record instead, under [STATE_TRACK_ID], so a reader finds the item in force at a place, or an item
-//! by its hash, without reading the blocks ([state](crate::state)):
+//! one entry per record instead, under [STATE_TRACK_ID], so a reader finds the item in force at a place or a tick,
+//! or an item by its hash, without reading the blocks ([state](crate::state)). The definitions are a list of their
+//! own, and so are the puts of each state track ([ListKey::state_track]): an open reads the definitions alone, and
+//! the page rows of a state track's puts state their smallest and largest tick, so a lookup by tick reads only the
+//! pages its tick can be in. A block whose records are of several lists has an entry in each:
 //!
 //! ```text
 //!  13 u8  the record's slot: 0 a state track's record, else what it defines (DefinitionKind)
@@ -110,8 +114,8 @@
 //!         bit 6: that record is a deletion
 //!  24 u32 the state track, or the number the definition defines (a track's, a clock's, a map's from clock)
 //!  28 u32 a map's to clock, a keyed record's key length (at most STATE_KEY_LEN_MAX), else 0
-//!  32 u64 0, reserved for the record's item number       40 u64 0, reserved
-//!  48 16 bytes the item's hash (ItemHash)                 64 i64 the record's time in ticks, 0 on track 0
+//!  32 16 bytes the item's hash (ItemHash), where a chunk's first item and items are
+//!  48 i64 the record's time in ticks, 0 on track 0       56 i64 the same              64 i64 the same
 //!  72 [8] a keyed record's key head: its first 8 bytes, zero past its end (KeyId), else 0
 //!  80 u64 a keyed record's key hash: BLAKE3 of the key, its first 8 bytes, else 0
 //! ```
@@ -145,7 +149,7 @@ const ENTRY_RANGE_AT: usize = 72;
 /// Where an entry's unit hash ([UnitHash]) starts.
 const ENTRY_UNIT_AT: usize = 88;
 /// Bytes of one list in a final index's directory ([TrackList]) this build writes, and the fewest it reads.
-pub const LIST_LEN: usize = 48;
+pub const LIST_LEN: usize = 52;
 /// Bytes of the fixed part of an index head (32..72), what this build writes and the fewest it reads.
 pub const INDEX_FIXED_LEN: usize = 40;
 /// Bytes of one page row of a final index ([PageRow]) this build writes, and the fewest it reads.
@@ -349,17 +353,17 @@ impl IndexEntry {
         for (d, b) in halves.iter_mut().flatten().zip(s.hash.0) {
             *d = b;
         }
-        let [a, b] = halves.map(i64::from_le_bytes);
+        let [a, b] = halves.map(u64::from_le_bytes);
         Self {
             level,
             tree: 0,
             track_id: STATE_TRACK_ID,
             number,
             second,
-            first_item: ItemNum::new(0),
-            count: 0,
-            first_tick: a,
-            last_tick: b,
+            first_item: ItemNum::new(a),
+            count: b,
+            first_tick: s.ticks,
+            last_tick: s.ticks,
             latest_end: s.ticks,
             key: match s.slot {
                 Slot::Keyed { key, .. } => Some(key),
@@ -389,10 +393,11 @@ impl IndexEntry {
         }
         let mut hash = [0u8; crate::state::ITEM_HASH_LEN];
         let halves = self
-            .first_tick
+            .first_item
+            .get()
             .to_le_bytes()
             .into_iter()
-            .chain(self.last_tick.to_le_bytes());
+            .chain(self.count.to_le_bytes());
         for (d, s) in hash.iter_mut().zip(halves) {
             *d = s;
         }
@@ -707,12 +712,16 @@ impl IndexEntry {
         };
         // a tree is a summary's: every other entry is in its kind's list of tree 0
         let tree = self.tree == 0 || self.kind.is_summary();
+        // a state record's time fills all three tick fields: an entry of the earlier layout, its hash there, is refused
+        let ticks = self.state().is_none()
+            || (self.first_tick == self.last_tick && self.last_tick == self.latest_end);
         range
             && tile
             && mark
             && unit
             && level
             && tree
+            && ticks
             && self.is_keyed_valid()
             && self.is_in_range()
     }
@@ -920,13 +929,19 @@ fn lists_apart(track: &[IndexEntry]) -> bool {
         if !in_file_order(list) {
             return false;
         }
+        // a block of state records has an entry in each list of what its records are of: the same block
+        let one_block = |o: &IndexEntry, e: &IndexEntry| {
+            o.track_id == STATE_TRACK_ID && o.offset == e.offset && o.len == e.len
+        };
         let overlaps = later.chunk_by(same_list).any(|other| {
             list.iter().any(|e| {
                 let end = e.offset.saturating_add(u64::from(e.len));
                 let at = other.partition_point(|o| o.offset < end);
                 at.checked_sub(1)
                     .and_then(|i| other.get(i))
-                    .is_some_and(|o| o.offset.saturating_add(u64::from(o.len)) > e.offset)
+                    .is_some_and(|o| {
+                        o.offset.saturating_add(u64::from(o.len)) > e.offset && !one_block(o, e)
+                    })
             })
         });
         if overlaps {
@@ -1102,9 +1117,7 @@ pub fn write_index_as(
         return Err(IndexError::Invalid("an entry names no block"));
     }
     if entries.iter().any(|e| !e.is_valid()) {
-        return Err(IndexError::Invalid(
-            "a range that decreases or isn't a chunk's",
-        ));
+        return Err(IndexError::Invalid("an entry IndexEntry::is_valid refuses"));
     }
     let page_entries = head.pages_of();
     let (pages, stretched) = match head.kind {

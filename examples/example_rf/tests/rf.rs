@@ -194,7 +194,7 @@ fn the_page_gives_the_two_chains_numbers() {
             written.decoded_pieces,
             written.decoded_bytes
         ),
-        (60, 38_100_992, 1, 24_576)
+        (60, 38_109_184, 1, 24_576)
     );
     assert_eq!(
         (followed.chunks, followed.decoded.len(), followed.late),
