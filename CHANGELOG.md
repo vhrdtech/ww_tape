@@ -13,6 +13,7 @@ benchmarks, golden files and book pages.
 ### Features
 
 - A closed piece opens by its tail in 3 reads, not 7; its head reads on first need (READ-12).
+- A reader keeps a closed piece's final index heads: later page, stretch and entry lookups read none (READ-12).
 
 ## [0.26.2] - 2026-12-08
 

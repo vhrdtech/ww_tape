@@ -880,8 +880,10 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - A piece head whose piece the close names waits until a read needs it (`TapeReader::head`), and is kept.
 - A lookup, `summary`, `chain` and `verify` read it then; a head of an integrity level this build refuses still
   refuses every lookup.
+- A piece's final index heads are kept once read, up to 1 MiB: later pages, stretches and entries read none.
 - Lives in: `ww_tape::reader` (`TapeReader::head`, `HeadRead`).
-- Tested: `open_reads.rs` counts the reads of an open, the first head reads and the lookups after.
+- Tested: `open_reads.rs` counts the reads of an open, the first head reads, the lookups after and a final index
+  head read once.
 - Docs: [Reading](docs/reading.md), [Reading by position](docs/format.md#reading-by-position).
 
 ## Files and locks (`FS`)

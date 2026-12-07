@@ -95,3 +95,36 @@ fn a_lookup_reads_its_piece_head_once() {
     assert_eq!(r.summary(0).unwrap(), r.summary(0).unwrap());
     assert_eq!(src.reads.get() - opened, one + two, "the head kept");
 }
+
+/// Reads of `f` on `src`.
+fn reads_of(src: &Counted<'_>, f: impl FnOnce()) -> u64 {
+    let before = src.reads.get();
+    f();
+    src.reads.get() - before
+}
+
+/// A second lookup of a closed piece's pages or stretches reads no final index head: the first kept it. A final
+/// index head takes 2 reads: its length, then the head.
+#[test]
+fn a_final_index_head_is_read_once() {
+    let bytes = closed_pieces();
+    let src = Counted::new(&bytes);
+    let r = TapeReader::open(&src).unwrap();
+    r.head(0).unwrap();
+    let first = reads_of(&src, || drop(r.piece_pages(0).unwrap()));
+    let again = reads_of(&src, || drop(r.piece_pages(0).unwrap()));
+    assert_eq!(first, again + 2, "{first} reads, then {again}");
+
+    let (_, _, id) = crate::grid_starts::defs();
+    let planned = crate::grid_starts::plan(4, 40, 8, &[]);
+    let bytes = crate::grid_starts::one_piece(&planned, &[]);
+    let src = Counted::new(&bytes);
+    let r = TapeReader::open(&src).unwrap();
+    r.head(0).unwrap();
+    let stretches = || assert_eq!(r.series_stretches(0, id).unwrap().unwrap().len(), 4);
+    let first = reads_of(&src, stretches);
+    let again = reads_of(&src, stretches);
+    assert_eq!(first, again + 2, "{first} reads, then {again}");
+    let pages = reads_of(&src, || drop(r.piece_pages(0).unwrap()));
+    assert_eq!(pages, again, "each reads its rows alone: {pages}");
+}

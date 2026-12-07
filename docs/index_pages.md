@@ -33,15 +33,16 @@ kind, summary tree and level of the track's [[summary]]. A reader that wants one
 ```
 
 In the last piece, `phase_a` has six lists. Its 900 chunks are one, and the five levels of its summary tree are the
-others, with 688, 44, 3, 1 and 1 entries. Listing the pages reads about 4 KB in 3 reads. A viewer that draws the
-whole hour from the summaries needs one level, and [`TapeReader::list_entries`] reads that level's list in every piece:
+others, with 688, 44, 3, 1 and 1 entries. Listing the pages reads about 3.4 KB in 1 read, the page rows. The reader
+kept the final index's head from the steps before. A viewer that draws the whole hour from the summaries needs one
+level, and [`TapeReader::list_entries`] reads that level's list in every piece:
 
 ```rust
 --8<-- "examples/example_drive/src/paged.rs:level"
 ```
 
-The overview of [Summaries](summaries.md) takes level 1. Its 175 blocks in the four pieces take about 37 KB in
-16 reads from their own lists. The whole lists of the same four pieces take about 795 KB in 22 reads.
+The overview of [Summaries](summaries.md) takes level 1. Its 175 blocks in the four pieces take about 35 KB in
+8 reads from their own lists. The whole lists of the same four pieces take about 794 KB in 18 reads.
 
 ## Pages of a list
 
@@ -54,7 +55,7 @@ first and last tick and their latest end. A reader keeps the pages whose rows re
 ```
 
 Of the 15 pages of `phase_a`'s chunks, only one reaches the second either side of the fault. The query reads its 64
-entries, checks them against the row and keeps the same two chunks. This takes about 10 KB in 4 reads, where the
+entries, checks them against the row and keeps the same two chunks. This takes about 9.4 KB in 2 reads, where the
 whole list took about 198 KB. [Pages of a list](format.md#pages-of-a-track) gives the row's bytes.
 
 A row also answers a query by item number. A reader that wants item 3 120 000 of `can0` keeps the pages whose rows
@@ -78,7 +79,7 @@ entries, so a reader adds them up without reading one:
 
 The rows of `phase_a`'s chunks state 900 chunks of 22 500 000 samples in about 23 MB of blocks, with no copy and one
 gap. The gap is the start of the piece, which begins at sample 67 500 000 and not at 0. Reading the rows takes about
-2.3 KB in 3 reads. [Group facts of a page](format.md#group-facts-of-a-page) lists what a row holds and when it leaves
+1.7 KB in 1 read. [Group facts of a page](format.md#group-facts-of-a-page) lists what a row holds and when it leaves
 the facts out. A reader then reads the entries of those pages.
 
 ## The series timeline
@@ -92,9 +93,10 @@ the next:
 --8<-- "examples/example_drive/src/paged.rs:stretches"
 ```
 
-The last piece of the drive has one stretch, from sample 67 500 000 to 90 000 000. It takes about 728 bytes in 3
-reads, with no chunk read. [`TapeReader::series_timeline`] takes each chunk's grid from the stretch that holds it, so
-it reads no head either. Its 6 reads, about 198 KB, are the track's entries. [Stretches of a series
+The last piece of the drive has one stretch, from sample 67 500 000 to 90 000 000. It takes about 64 bytes in 1
+read, the stretch rows, with no chunk read. [`TapeReader::series_timeline`] takes each chunk's grid from the stretch
+that holds it, so it reads no head either. The timeline reads about 197 KB in 2 reads, the track's entries.
+[Stretches of a series
 track](format.md#stretches-of-a-series-track) says when a piece leaves them out and the reader reads the heads.
 
 The next chapter reads an events chunk in place, such as the frames on `can0` around the fault.

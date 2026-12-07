@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
 use crate::index::{
-    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey, PageRow, PutKey,
+    DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, ListKey, PageRow, PutKey,
     STATE_TRACK_ID, TrackList,
 };
 use crate::{BlockError, MAX_BLOCK_LEN, TrackId, TrackNum};
@@ -260,22 +260,16 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// `each` of the final index blocks of piece `p`, given its offset and its head read alone, as the chain goes
     /// back from the close; their results oldest block first. A head that isn't a final index's at its offset is
-    /// [IndexError::BadHead].
+    /// [IndexError::BadHead]. The heads once read are kept (up to `FINAL_HEAD_BYTES_KEPT_MAX`).
     pub(super) fn final_heads<T>(
         &self,
         p: &PieceInfo,
         mut each: impl FnMut(u64, &IndexBlock<'_>) -> R<T, S>,
     ) -> R<Vec<T>, S> {
         let mut out = Vec::new();
-        let mut at = p.close.as_ref().and_then(|(f, _)| f.final_index);
-        while let Some(off) = at {
-            let head = self.final_head(p, off)?;
-            let ix = IndexBlock::read_head(&head).map_err(ReadError::Index)?;
-            if ix.kind() != IndexKind::Final || ix.self_offset() != off {
-                return Err(ReadError::Index(IndexError::BadHead));
-            }
-            out.push(each(off, &ix)?);
-            at = ix.prev().filter(|p| *p < off);
+        for (off, head) in self.final_chain(p)?.iter() {
+            let ix = IndexBlock::read_head(head).map_err(ReadError::Index)?;
+            out.push(each(*off, &ix)?);
         }
         out.reverse();
         Ok(out)

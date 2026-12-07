@@ -259,7 +259,7 @@ fn paged_phrases<'a>(
     use ww_tape::BlockKind;
     let p = &f.paged;
     let kept = &p.facts.kept;
-    let read = |r: &Read| format!("{} in {} reads", about(r.bytes), r.reads);
+    let read = |r: &Read| format!("{} in {}", about(r.bytes), r.reads_said());
     let lists = &p.lists.lists;
     assert_eq!(lists.len(), 6, "the page says six lists");
     assert_eq!(
@@ -308,9 +308,8 @@ fn paged_phrases<'a>(
         ),
         format!("It takes about {}", read(&p.stretches.read)),
         format!(
-            "Its {} reads, about {}, are",
-            p.stretches.timeline_read.reads,
-            about(p.stretches.timeline_read.bytes)
+            "The timeline reads about {}",
+            read(&p.stretches.timeline_read)
         ),
     ];
     let state = [
