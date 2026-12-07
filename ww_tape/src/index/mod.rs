@@ -128,8 +128,10 @@
 //! A final index longer than [INDEX_LEN_MAX] is several final blocks, chained like checkpoints, each holding whole
 //! lists in directory order, a list longer than a block over several.
 
-use crate::TrackNum;
-use crate::bytes::{file_u16, file_u32, le_u8, le_u32, le_u64};
+use zerocopy::IntoBytes;
+use zerocopy::little_endian::{I64, U16, U32, U64, U128};
+
+use crate::bytes::{file_u32, le_u32};
 use crate::chunk::u32_len;
 use crate::grid::GRID_OVERVIEW_LEVELS_MAX;
 use crate::piece::UnitHash;
@@ -138,6 +140,7 @@ use crate::{
     Block, BlockError, BlockId, BlockKind, BoundError, CRC, CRC_LEN, ChunkHead, HEADER_LEN,
     MAX_BLOCK_LEN, VERSION, put_header,
 };
+use crate::{FromFile, TrackNum};
 use crate::{ItemNum, TrackId};
 
 /// Bytes of one index entry this build writes, and the fewest it reads: the head states the length, and a reader
@@ -145,9 +148,11 @@ use crate::{ItemNum, TrackId};
 pub const ENTRY_LEN: usize = 120;
 
 /// Where an entry's range ([IndexEntry::range]) or tile number ([IndexEntry::tile]) starts.
-const ENTRY_RANGE_AT: usize = 72;
+#[cfg(test)]
+const ENTRY_RANGE_AT: usize = core::mem::offset_of!(EntryLayout, low);
 /// Where an entry's unit hash ([UnitHash]) starts.
-const ENTRY_UNIT_AT: usize = 88;
+#[cfg(test)]
+const ENTRY_UNIT_AT: usize = core::mem::offset_of!(EntryLayout, unit);
 /// Bytes of one list in a final index's directory ([TrackList]) this build writes, and the fewest it reads.
 pub const LIST_LEN: usize = 52;
 /// Bytes of the fixed part of an index head (32..72), what this build writes and the fewest it reads.
@@ -201,25 +206,28 @@ const ENTRY_FLAGS_KNOWN: u8 = ENTRY_REPEAT
     | ENTRY_KEYED
     | ENTRY_DELETED;
 /// Where an entry's flag byte is.
-const ENTRY_FLAGS_AT: usize = 15;
+#[cfg(test)]
+const ENTRY_FLAGS_AT: usize = core::mem::offset_of!(EntryLayout, flags);
 /// Offset that means none.
 pub const NONE: u64 = u64::MAX;
 
-/// Where an index head's kind byte is: 0 a checkpoint, 1 a final index.
-const KIND_AT: usize = 56;
 /// Bytes of the header before the head CRC (0..28).
 const PRE_CRC_LEN: usize = 28;
 /// Where the directory of an index this build writes starts, after the header and the fixed part: a checkpoint's
 /// entries start there.
 pub const DIR_AT: usize = HEADER_LEN + INDEX_FIXED_LEN;
-/// Where the head states where its directory starts: the fixed part's end.
-const DIR_AT_AT: usize = 64;
+/// Where the head states where its directory starts.
+#[cfg(test)]
+const DIR_AT_AT: usize = HEADER_LEN + core::mem::offset_of!(HeadLayout, dir_at);
 /// Where the head states the length of a list of its directory.
-const LIST_LEN_AT: usize = 66;
+#[cfg(test)]
+const LIST_LEN_AT: usize = HEADER_LEN + core::mem::offset_of!(HeadLayout, list_len);
 /// Where the head states the length of a page row.
-const PAGE_LEN_AT: usize = 68;
+#[cfg(test)]
+const PAGE_LEN_AT: usize = HEADER_LEN + core::mem::offset_of!(HeadLayout, page_len);
 /// Where the head states the length of a stretch row.
-const STRETCH_LEN_AT: usize = 70;
+#[cfg(test)]
+const STRETCH_LEN_AT: usize = HEADER_LEN + core::mem::offset_of!(HeadLayout, stretch_len);
 /// Shortest block an entry may name: a header and a CRC.
 const BLOCK_LEN_MIN: usize = HEADER_LEN + CRC_LEN;
 
@@ -549,67 +557,50 @@ impl IndexEntry {
         self.first_item.saturating_add(self.count)
     }
 
+    #[cfg(feature = "alloc")]
     fn encode(&self) -> [u8; ENTRY_LEN] {
-        let mut out = [0u8; ENTRY_LEN];
-        let fields = self
-            .offset
-            .to_le_bytes()
-            .into_iter()
-            .chain(self.len.to_le_bytes())
-            .chain([
-                self.kind.to_u8(),
-                self.level,
-                self.tree,
-                (if self.repeat { ENTRY_REPEAT } else { 0 })
-                    | (if self.range.is_some() { ENTRY_RANGE } else { 0 })
-                    | (if self.tile.is_some() { ENTRY_TILE } else { 0 })
-                    | (if self.relation_break || self.grid_start {
-                        ENTRY_BREAK
-                    } else {
-                        0
-                    })
-                    | (if self.unhashed { ENTRY_UNHASHED } else { 0 })
-                    | (if self.key.is_some() { ENTRY_KEYED } else { 0 })
-                    | (if self.deleted { ENTRY_DELETED } else { 0 }),
-            ])
-            .chain(self.track_id.get().to_le_bytes())
-            .chain(self.number.to_le_bytes())
-            .chain(self.second.to_le_bytes())
-            .chain(self.first_item.get().to_le_bytes())
-            .chain(self.count.to_le_bytes())
-            .chain(self.first_tick.to_le_bytes())
-            .chain(self.last_tick.to_le_bytes())
-            .chain(self.latest_end.to_le_bytes());
-        for (d, s) in out.iter_mut().zip(fields) {
-            *d = s;
+        zerocopy::transmute!(self.layout())
+    }
+
+    /// The entry as an index holds it. Of a key, a tile number and a range, the first one set takes bytes 72..88.
+    fn layout(&self) -> EntryLayout {
+        let flags = [
+            (self.repeat, ENTRY_REPEAT),
+            (self.range.is_some(), ENTRY_RANGE),
+            (self.tile.is_some(), ENTRY_TILE),
+            (self.relation_break || self.grid_start, ENTRY_BREAK),
+            (self.unhashed, ENTRY_UNHASHED),
+            (self.key.is_some(), ENTRY_KEYED),
+            (self.deleted, ENTRY_DELETED),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .fold(0, |f, (_, bit)| f | bit);
+        let [low, high]: [U64; 2] = match (self.key, self.tile, self.range) {
+            (Some(key), _, _) => [U64::from_bytes(key.head), U64::new(key.hash)],
+            (None, Some(tile), _) => zerocopy::transmute!(U128::new(tile)),
+            (None, None, Some((lo, hi))) => [U64::new(lo), U64::new(hi)],
+            (None, None, None) => [U64::ZERO; 2],
+        };
+        EntryLayout {
+            offset: U64::new(self.offset),
+            len: U32::new(self.len),
+            kind: self.kind.to_u8(),
+            level: self.level,
+            tree: self.tree,
+            flags,
+            track_id: U64::new(self.track_id.get()),
+            number: U32::new(self.number),
+            second: U32::new(self.second),
+            first_item: U64::new(self.first_item.get()),
+            count: U64::new(self.count),
+            first_tick: I64::new(self.first_tick),
+            last_tick: I64::new(self.last_tick),
+            latest_end: I64::new(self.latest_end),
+            low,
+            high,
+            unit: self.unit.0,
         }
-        if let Some((lo, hi)) = self.range {
-            for (d, s) in out
-                .iter_mut()
-                .skip(ENTRY_RANGE_AT)
-                .zip(lo.to_le_bytes().into_iter().chain(hi.to_le_bytes()))
-            {
-                *d = s;
-            }
-        }
-        if let Some(tile) = self.tile
-            && let Some(at) = out.get_mut(ENTRY_RANGE_AT..ENTRY_UNIT_AT)
-        {
-            at.copy_from_slice(&tile.to_le_bytes());
-        }
-        if let Some(key) = self.key {
-            for (d, s) in out
-                .iter_mut()
-                .skip(ENTRY_RANGE_AT)
-                .zip(key.head.into_iter().chain(key.hash.to_le_bytes()))
-            {
-                *d = s;
-            }
-        }
-        if let Some(unit) = out.get_mut(ENTRY_UNIT_AT..ENTRY_LEN) {
-            unit.copy_from_slice(&self.unit.0);
-        }
-        out
     }
 
     /// Read an entry from its first [ENTRY_LEN] bytes and check it, as every reader of an index does: its flags are known
@@ -617,13 +608,18 @@ impl IndexEntry {
     /// ([IndexError::BadEntries]), a range is a chunk's, its smallest value at most its largest, a tile number a series
     /// chunk's without a range, and bit 3 an events chunk's (a relation break) or a series chunk's of level 0 (a grid
     /// start).
+    #[cfg(feature = "alloc")]
     pub(crate) fn read(b: &[u8; ENTRY_LEN]) -> Result<Self, IndexError> {
-        let flags = b.get(ENTRY_FLAGS_AT).copied().unwrap_or(0);
-        if flags & !ENTRY_FLAGS_KNOWN != 0 {
+        Self::read_layout(zerocopy::transmute_ref!(b))
+    }
+
+    /// [Self::read] of an entry in place.
+    fn read_layout(b: &EntryLayout) -> Result<Self, IndexError> {
+        if b.flags & !ENTRY_FLAGS_KNOWN != 0 {
             return Err(IndexError::Invalid("an entry flag this build doesn't know"));
         }
-        let e = Self::decode(b);
-        let marked = flags & ENTRY_BREAK == 0 || e.relation_break || e.grid_start;
+        let e = Self::of_layout(b);
+        let marked = b.flags & ENTRY_BREAK == 0 || e.relation_break || e.grid_start;
         if marked && e.is_valid() {
             Ok(e)
         } else {
@@ -634,55 +630,43 @@ impl IndexEntry {
     /// Read an entry from its first [ENTRY_LEN] bytes, unchecked: [IndexBlock::read] and [IndexBlock::list_entries] check
     /// each entry they hand out.
     pub fn decode(b: &[u8; ENTRY_LEN]) -> Self {
-        #[rustfmt::skip]
-        let [
-            o0, o1, o2, o3, o4, o5, o6, o7, l0, l1, l2, l3, kind, level, tree, flags,
-            t0, t1, t2, t3, t4, t5, t6, t7, n0, n1, n2, n3, r0, r1, r2, r3,
-            i0, i1, i2, i3, i4, i5, i6, i7, c0, c1, c2, c3, c4, c5, c6, c7,
-            f0, f1, f2, f3, f4, f5, f6, f7, s0, s1, s2, s3, s4, s5, s6, s7,
-            e0, e1, e2, e3, e4, e5, e6, e7,
-            a0, a1, a2, a3, a4, a5, a6, a7, z0, z1, z2, z3, z4, z5, z6, z7,
-            u @ ..
-        ] = *b;
+        Self::of_layout(zerocopy::transmute_ref!(b))
+    }
+
+    /// [Self::decode] of an entry in place.
+    fn of_layout(b: &EntryLayout) -> Self {
+        let kind = BlockKind::from_u8(b.kind);
+        let flag = |bit: u8| b.flags & bit != 0;
         Self {
-            offset: u64::from_le_bytes([o0, o1, o2, o3, o4, o5, o6, o7]),
-            len: u32::from_le_bytes([l0, l1, l2, l3]),
-            kind: BlockKind::from_u8(kind),
-            level,
-            tree,
-            track_id: TrackId::new(u64::from_le_bytes([t0, t1, t2, t3, t4, t5, t6, t7])),
-            number: u32::from_le_bytes([n0, n1, n2, n3]),
-            second: u32::from_le_bytes([r0, r1, r2, r3]),
-            first_item: ItemNum::new(u64::from_le_bytes([i0, i1, i2, i3, i4, i5, i6, i7])),
-            count: u64::from_le_bytes([c0, c1, c2, c3, c4, c5, c6, c7]),
-            first_tick: i64::from_le_bytes([f0, f1, f2, f3, f4, f5, f6, f7]),
-            last_tick: i64::from_le_bytes([s0, s1, s2, s3, s4, s5, s6, s7]),
-            latest_end: i64::from_le_bytes([e0, e1, e2, e3, e4, e5, e6, e7]),
-            repeat: flags & ENTRY_REPEAT != 0,
-            relation_break: flags & ENTRY_BREAK != 0
-                && BlockKind::from_u8(kind) == BlockKind::Events,
-            grid_start: flags & ENTRY_BREAK != 0
-                && BlockKind::from_u8(kind) == BlockKind::Series
-                && level == 0,
-            unhashed: flags & ENTRY_UNHASHED != 0,
-            unit: UnitHash(u),
-            range: (flags & ENTRY_RANGE != 0).then(|| {
-                (
-                    u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]),
-                    u64::from_le_bytes([z0, z1, z2, z3, z4, z5, z6, z7]),
-                )
+            offset: b.offset.get(),
+            len: b.len.get(),
+            kind,
+            level: b.level,
+            tree: b.tree,
+            track_id: TrackId::new(b.track_id.get()),
+            number: b.number.get(),
+            second: b.second.get(),
+            first_item: ItemNum::new(b.first_item.get()),
+            count: b.count.get(),
+            first_tick: b.first_tick.get(),
+            last_tick: b.last_tick.get(),
+            latest_end: b.latest_end.get(),
+            repeat: flag(ENTRY_REPEAT),
+            relation_break: flag(ENTRY_BREAK) && kind == BlockKind::Events,
+            grid_start: flag(ENTRY_BREAK) && kind == BlockKind::Series && b.level == 0,
+            unhashed: flag(ENTRY_UNHASHED),
+            unit: UnitHash(b.unit),
+            range: flag(ENTRY_RANGE).then(|| (b.low.get(), b.high.get())),
+            tile: flag(ENTRY_TILE).then(|| {
+                let tile: U128 = zerocopy::transmute!([b.low, b.high]);
+                tile.get()
             }),
-            tile: (flags & ENTRY_TILE != 0).then(|| {
-                u128::from_le_bytes([
-                    a0, a1, a2, a3, a4, a5, a6, a7, z0, z1, z2, z3, z4, z5, z6, z7,
-                ])
+            key: flag(ENTRY_KEYED).then(|| KeyId {
+                head: b.low.to_bytes(),
+                len: b.second.get(),
+                hash: b.high.get(),
             }),
-            key: (flags & ENTRY_KEYED != 0).then_some(KeyId {
-                head: [a0, a1, a2, a3, a4, a5, a6, a7],
-                len: u32::from_le_bytes([r0, r1, r2, r3]),
-                hash: u64::from_le_bytes([z0, z1, z2, z3, z4, z5, z6, z7]),
-            }),
-            deleted: flags & ENTRY_DELETED != 0,
+            deleted: flag(ENTRY_DELETED),
         }
     }
 
@@ -805,7 +789,7 @@ impl IndexHead {
 /// The kind byte (56) of index block `block` when it names a kind this build doesn't know.
 #[cfg(feature = "alloc")]
 pub(crate) fn unknown_kind(block: &Block<'_>) -> Option<u8> {
-    let k = *block.covered.get(KIND_AT)?;
+    let k = fixed_part(block.covered)?.kind;
     let unknown =
         block.kind == BlockKind::Index && block.body_known() && IndexKind::from_u8(k).is_err();
     unknown.then_some(k)
@@ -1044,6 +1028,11 @@ fn head_crc(b: &[u8], head_end: usize) -> Option<u32> {
     Some(d.finalize())
 }
 
+/// The fixed part of the index head in block bytes `b`, in place; None when they are shorter.
+fn fixed_part(b: &[u8]) -> Option<&HeadLayout> {
+    row(b.get(HEADER_LEN..)?)
+}
+
 /// Write an index block listing `entries` into `buf`, a final index stating `stretches`; returns its length
 /// ([index_len]).
 ///
@@ -1151,31 +1140,26 @@ pub fn write_index_as(
     let (entry_bytes, _) = rest.split_last_chunk_mut::<CRC_LEN>().ok_or(short)?;
 
     put_header(header, BlockKind::Index, len, count, id).ok_or(too_long)?;
-    // the kind, then flags, none yet
-    let kind_flags = [head.kind.to_u8(), 0];
     // each row as long as this build writes it, under u16::MAX
-    let row_len = |n: usize| u16::try_from(n).ok().ok_or(too_long);
-    let fields = u32::try_from(entries_at)
-        .ok()
-        .ok_or(too_long)?
-        .to_le_bytes()
-        .into_iter()
-        .chain(u32::try_from(lists).ok().ok_or(too_long)?.to_le_bytes())
-        .chain(head.self_offset.to_le_bytes())
-        .chain(head.prev.unwrap_or(NONE).to_le_bytes())
-        .chain(kind_flags)
-        .chain(row_len(lens.entry)?.to_le_bytes())
-        .chain(page_entries.to_le_bytes())
-        .chain(row_len(lens.dir_at)?.to_le_bytes())
-        .chain(row_len(lens.list)?.to_le_bytes())
-        .chain(row_len(lens.page)?.to_le_bytes())
-        .chain(row_len(lens.stretch)?.to_le_bytes());
-    let mut fields = fields.chain(core::iter::repeat(lens.fill));
-    for d in fixed.iter_mut() {
-        *d = fields.next().unwrap_or(lens.fill);
-    }
+    let row_len = |n: usize| u16::try_from(n).ok().map(U16::new).ok_or(too_long);
+    let word = |n: usize| u32::try_from(n).ok().map(U32::new).ok_or(too_long);
+    let fixed_part = HeadLayout {
+        entries_at: word(entries_at)?,
+        lists: word(lists)?,
+        self_offset: U64::new(head.self_offset),
+        prev: U64::new(head.prev.unwrap_or(NONE)),
+        kind: head.kind.to_u8(),
+        flags: 0,
+        entry_len: row_len(lens.entry)?,
+        page_entries: U32::new(page_entries),
+        dir_at: row_len(lens.dir_at)?,
+        list_len: row_len(lens.list)?,
+        page_len: row_len(lens.page)?,
+        stretch_len: row_len(lens.stretch)?,
+    };
+    put_row(fixed, fixed_part.as_bytes(), lens.fill);
     for (slot, e) in entry_bytes.chunks_exact_mut(lens.entry).zip(entries) {
-        put_row(slot, &e.encode(), lens.fill);
+        put_row(slot, e.layout().as_bytes(), lens.fill);
     }
     let mut page_slots = page_bytes.chunks_exact_mut(lens.page);
     let mut stretch_slots = stretch_bytes.chunks_exact_mut(lens.stretch);
@@ -1202,7 +1186,7 @@ pub fn write_index_as(
             let slot = page_slots.next().ok_or(short)?;
             put_row(
                 slot,
-                &PageRow::of_entries(page, lens.entry).encode(),
+                PageRow::of_entries(page, lens.entry).layout().as_bytes(),
                 lens.fill,
             );
             rows.update(slot);
@@ -1242,7 +1226,7 @@ pub fn write_index_as(
             stretches: n,
             stretches_crc: stretched.finalize(),
         };
-        put_row(slot, &row.encode(), lens.fill);
+        put_row(slot, row.layout().as_bytes(), lens.fill);
         first = first.checked_add(count).ok_or(too_long)?;
         first_page = first_page.checked_add(pages).ok_or(too_long)?;
         first_stretch = first_stretch.checked_add(n).ok_or(too_long)?;
@@ -1267,15 +1251,15 @@ pub struct IndexBlock<'b> {
     entry_len: usize,
     entries: usize,
     /// The directory, ascending track id then key, the lists back to back over the entries
-    dir: Rows<'b, LIST_LEN>,
+    dir: Rows<'b, ListLayout>,
     /// The page rows, each list's back to back in directory order; none when only the head was read
-    pages: Rows<'b, PAGE_LEN>,
+    pages: Rows<'b, PageLayout>,
     /// Where the page rows start: the directory's end
     rows_at: usize,
     /// Page rows the head states, read or not
     page_rows: usize,
     /// The stretch rows, each list's back to back in directory order; none when only the head was read
-    stretches: Rows<'b, STRETCH_LEN>,
+    stretches: Rows<'b, StretchLayout>,
     /// Where the stretch rows start: the page rows' end
     stretches_at: usize,
     /// Stretch rows the head states, read or not
@@ -1299,8 +1283,8 @@ impl<'b> IndexBlock<'b> {
         let mut n = 0usize;
         let mut prev: Option<IndexEntry> = None;
         for i in 0..ix.entries {
-            let Some(b) = ix.entry_bytes(i) else { break };
-            let e = IndexEntry::read(b)?;
+            let Some(b) = ix.entry_layout(i) else { break };
+            let e = IndexEntry::read_layout(b)?;
             if ix.kind == IndexKind::Final
                 && let Some(p) = &prev
                 && !(p.precedes(&e) && (!same_list(p, &e) || in_file_order([p, &e])))
@@ -1347,22 +1331,15 @@ impl<'b> IndexBlock<'b> {
             return Err(IndexError::Kind);
         }
         let max = len.checked_sub(CRC_LEN).ok_or(IndexError::BadHeadCrc)?;
+        let h = fixed_part(header).ok_or(IndexError::BadHeadCrc)?;
         // a later kind may lay out its head another way: it is refused before its other fields
-        IndexKind::from_u8(le_u8(header, KIND_AT).ok_or(IndexError::BadHeadCrc)?)?;
-        let (Some(at), Some(lists), Some(dir_at), Some(list_len)) = (
-            file_u32(header, 32),
-            file_u32(header, 36),
-            file_u16(header, DIR_AT_AT),
-            file_u16(header, LIST_LEN_AT),
-        ) else {
-            return Err(IndexError::BadHeadCrc);
-        };
+        IndexKind::from_u8(h.kind)?;
         // read before the head CRC can be checked: out of range, the head can't be trusted
         let (Ok(at), Ok(lists), Ok(dir_at), Ok(list_len)) = (
-            at.within(max),
-            lists.within(max),
-            dir_at.within(max),
-            list_len.within(max),
+            FromFile::new(h.entries_at.get()).within(max),
+            FromFile::new(h.lists.get()).within(max),
+            FromFile::new(h.dir_at.get()).within(max),
+            FromFile::new(h.list_len.get()).within(max),
         ) else {
             return Err(IndexError::BadHeadCrc);
         };
@@ -1395,16 +1372,15 @@ impl<'b> IndexBlock<'b> {
         }
         let len = crate::block_len(bytes)?;
         let bad = IndexError::BadHead;
+        let h = fixed_part(bytes).ok_or(bad)?;
         // head_len took it within the block, at or past the directory's end
-        let entries_at = file_u32(bytes, 32).ok_or(bad)?.within(len)?;
-        let kind = IndexKind::from_u8(le_u8(bytes, KIND_AT).ok_or(bad)?)?;
+        let entries_at = FromFile::new(h.entries_at.get()).within(len)?;
+        let kind = IndexKind::from_u8(h.kind)?;
         // an index of no entries is shorter than one entry: bounded by the format, not the block
-        let entry_len = file_u16(bytes, 58).ok_or(bad)?.at_most(INDEX_LEN_MAX)?;
-        let row_len = |at: usize| -> Result<usize, IndexError> {
-            Ok(file_u16(bytes, at).ok_or(bad)?.at_most(INDEX_LEN_MAX)?)
-        };
-        let (dir_at, list_len) = (row_len(DIR_AT_AT)?, row_len(LIST_LEN_AT)?);
-        let (page_len, stretch_len) = (row_len(PAGE_LEN_AT)?, row_len(STRETCH_LEN_AT)?);
+        let row_len = |n: U16| FromFile::new(n.get()).at_most(INDEX_LEN_MAX);
+        let entry_len = row_len(h.entry_len)?;
+        let (dir_at, list_len) = (row_len(h.dir_at)?, row_len(h.list_len)?);
+        let (page_len, stretch_len) = (row_len(h.page_len)?, row_len(h.stretch_len)?);
         // each row at least as long as this build reads it; longer rows hold a later writer's fields after
         if entry_len < ENTRY_LEN
             || list_len < LIST_LEN
@@ -1413,13 +1389,11 @@ impl<'b> IndexBlock<'b> {
         {
             return Err(bad);
         }
-        let lists = file_u32(bytes, 36).ok_or(bad)?.within(len)?;
+        let lists = FromFile::new(h.lists.get()).within(len)?;
         let entries = file_u32(bytes, 12).ok_or(bad)?.within(len)?;
         let paged = kind == IndexKind::Final;
         let page_entries = if paged {
-            file_u32(bytes, 60)
-                .ok_or(bad)?
-                .at_most(u32_len(INDEX_PAGE_ENTRIES_MAX))?
+            FromFile::new(h.page_entries.get()).at_most(u32_len(INDEX_PAGE_ENTRIES_MAX))?
         } else {
             0
         };
@@ -1439,11 +1413,11 @@ impl<'b> IndexBlock<'b> {
         {
             return Err(bad);
         }
-        let dir = Rows::<LIST_LEN>::new(bytes.get(dir_at..dir_end).ok_or(bad)?, list_len);
+        let dir = Rows::<ListLayout>::new(bytes.get(dir_at..dir_end).ok_or(bad)?, list_len);
         // the rows each list states, bounded by the bytes they fill
         let mut page_rows = 0usize;
         let mut stretch_rows = 0usize;
-        for t in dir.iter().map(TrackList::decode) {
+        for t in dir.iter().map(TrackList::of_layout) {
             let count = crate::FromFile::new(t.count).within(entries)?;
             let n = crate::FromFile::new(t.stretches)
                 .within(rows_len.checked_div(stretch_len).ok_or(bad)?)?;
@@ -1486,8 +1460,8 @@ impl<'b> IndexBlock<'b> {
             stretch_rows,
             page_entries,
             kind,
-            self_offset: le_u64(bytes, 40).ok_or(bad)?,
-            prev: le_u64(bytes, 48).ok_or(bad)?,
+            self_offset: h.self_offset.get(),
+            prev: h.prev.get(),
         };
         // the lists run back to back over the entries, ascending track id then key, and their pages and stretches
         // over theirs; only a list of series chunks of level 0 states stretch rows
@@ -1589,18 +1563,16 @@ impl<'b> IndexBlock<'b> {
 
     /// Entry `i`, None past the last or when only the head was read.
     pub fn entry(&self, i: usize) -> Option<IndexEntry> {
-        self.entry_bytes(i).map(IndexEntry::decode)
+        self.entry_layout(i).map(IndexEntry::of_layout)
     }
 
-    /// The first [ENTRY_LEN] bytes of entry `i`, None past the last or when only the head was read.
-    fn entry_bytes(&self, i: usize) -> Option<&'b [u8; ENTRY_LEN]> {
+    /// Entry `i` in place, None past the last or when only the head was read.
+    fn entry_layout(&self, i: usize) -> Option<&'b EntryLayout> {
         if i >= self.entries {
             return None;
         }
         let at = self.entry_offset(i)?;
-        self.bytes
-            .get(at..at.checked_add(self.entry_len)?)?
-            .first_chunk::<ENTRY_LEN>()
+        row(self.bytes.get(at..at.checked_add(self.entry_len)?)?)
     }
 
     /// Every entry; none when only the head was read.
@@ -1669,7 +1641,10 @@ use pages::{checked_entries, pages_of};
 
 mod rows;
 pub use rows::RowLens;
-use rows::{Rows, put_row};
+use rows::{Rows, put_row, row};
+
+mod wire;
+use wire::{EntryLayout, HeadLayout, ListLayout, PageLayout, StretchLayout};
 
 mod stretches;
 #[cfg(feature = "alloc")]

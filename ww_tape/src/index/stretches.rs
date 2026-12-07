@@ -15,6 +15,9 @@
 use crate::series::{SCALE_LEN_MAX, SeriesGrid, read_scale, scale_bytes};
 use crate::{BlockKind, ItemNum, TrackId};
 
+use zerocopy::little_endian::{I64, U64};
+
+use super::wire::StretchLayout;
 use super::{CRC, IndexBlock, IndexEntry, IndexError, Rows, TrackList, u32_len};
 
 /// Bytes of one stretch row of a final index ([StretchRow]) this build writes, and the fewest it reads.
@@ -24,13 +27,6 @@ pub const STRETCH_SCALE_LEN_MAX: usize = 15;
 /// Bit 0 of a list's flags in a final index's directory: it states the stretches of its series chunks of level 0.
 pub(super) const TRACK_STRETCHES: u32 = 1;
 
-/// Where a row's scale length is: its bytes follow.
-const SCALE_AT: usize = 48;
-
-const _: () = assert!(
-    SCALE_AT + 1 + STRETCH_SCALE_LEN_MAX == STRETCH_LEN,
-    "the scale fills the row"
-);
 const _: () = assert!(
     STRETCH_SCALE_LEN_MAX <= SCALE_LEN_MAX,
     "a row's scale is one a chunk head holds"
@@ -93,57 +89,52 @@ impl StretchRow {
 
     /// The row's bytes as a final index holds them; None for a scale longer than [STRETCH_SCALE_LEN_MAX] bytes.
     pub fn encode(&self) -> Option<[u8; STRETCH_LEN]> {
-        let mut scale = [0u8; SCALE_LEN_MAX];
-        let n = scale_bytes(&self.grid.scale, &mut scale).ok()?;
-        let scale = scale
-            .get(..n)
-            .filter(|s| s.len() <= STRETCH_SCALE_LEN_MAX)?;
-        let mut out = [0u8; STRETCH_LEN];
-        let fields = self
-            .first_item
-            .get()
-            .to_le_bytes()
-            .into_iter()
-            .chain(self.end_item.get().to_le_bytes())
-            .chain(self.first_tick.to_le_bytes())
-            .chain(self.last_tick.to_le_bytes())
-            .chain(self.grid.grid_index.to_le_bytes())
-            .chain(self.grid.grid_tick.to_le_bytes())
-            .chain(u8::try_from(scale.len()).ok())
-            .chain(scale.iter().copied());
-        for (d, s) in out.iter_mut().zip(fields) {
-            *d = s;
-        }
-        Some(out)
+        Some(zerocopy::transmute!(self.layout()?))
+    }
+
+    /// The row as a final index holds it; None for a scale longer than [STRETCH_SCALE_LEN_MAX] bytes.
+    pub(super) fn layout(&self) -> Option<StretchLayout> {
+        let mut bytes = [0u8; SCALE_LEN_MAX];
+        let n = scale_bytes(&self.grid.scale, &mut bytes).ok()?;
+        let mut scale = [0u8; STRETCH_SCALE_LEN_MAX];
+        scale.get_mut(..n)?.copy_from_slice(bytes.get(..n)?);
+        Some(StretchLayout {
+            first_item: U64::new(self.first_item.get()),
+            end_item: U64::new(self.end_item.get()),
+            first_tick: I64::new(self.first_tick),
+            last_tick: I64::new(self.last_tick),
+            grid_index: U64::new(self.grid.grid_index),
+            grid_tick: I64::new(self.grid.grid_tick),
+            scale_len: u8::try_from(n).ok()?,
+            scale,
+        })
     }
 
     /// The row in `b`, checked: samples to hold, its grid at or before its first, a scale in exactly the bytes a
     /// writer writes for it, zero past its end ([IndexError::BadEntries] else).
     pub fn decode(b: &[u8; STRETCH_LEN]) -> Result<Self, IndexError> {
+        Self::of_layout(zerocopy::transmute_ref!(b))
+    }
+
+    /// [Self::decode] of a row in place.
+    fn of_layout(b: &StretchLayout) -> Result<Self, IndexError> {
         let bad = IndexError::BadEntries;
-        let (fixed, rest) = b.split_first_chunk::<SCALE_AT>().ok_or(bad)?;
-        let (len, scale) = rest.split_first().ok_or(bad)?;
-        let (scale, pad) = scale
-            .split_at_checked(usize::from(*len))
-            .filter(|_| usize::from(*len) <= STRETCH_SCALE_LEN_MAX)
+        let (scale, pad) = b
+            .scale
+            .split_at_checked(usize::from(b.scale_len))
             .ok_or(bad)?;
         if pad.iter().any(|b| *b != 0) {
             return Err(bad);
         }
-        let scale = read_scale(scale).ok().ok_or(bad)?;
-        let (words, _) = fixed.as_chunks::<8>();
-        let [first, end, first_tick, last_tick, grid_index, grid_tick] = words else {
-            return Err(bad);
-        };
         let row = Self {
-            first_item: ItemNum::new(u64::from_le_bytes(*first)),
-            end_item: ItemNum::new(u64::from_le_bytes(*end)),
-            first_tick: i64::from_le_bytes(*first_tick),
-            last_tick: i64::from_le_bytes(*last_tick),
+            first_item: ItemNum::new(b.first_item.get()),
+            end_item: ItemNum::new(b.end_item.get()),
+            first_tick: b.first_tick.get(),
+            last_tick: b.last_tick.get(),
             grid: SeriesGrid {
-                grid_index: u64::from_le_bytes(*grid_index),
-                grid_tick: i64::from_le_bytes(*grid_tick),
-                scale,
+                grid_index: b.grid_index.get(),
+                grid_tick: b.grid_tick.get(),
+                scale: read_scale(scale).ok().ok_or(bad)?,
             },
         };
         if row.end_item <= row.first_item || row.grid.grid_index > row.first_item.get() {
@@ -286,13 +277,10 @@ impl<'b> IndexBlock<'b> {
             .filter(is_stretched)
             .all(|e| {
                 // the rows ascend: the one that may hold the chunk is the last starting at or before it
-                let at = rows.partition_point(|r| {
-                    r.first_chunk::<8>()
-                        .is_some_and(|b| u64::from_le_bytes(*b) <= e.first_item.get())
-                });
+                let at = rows.partition_point(|r| r.first_item.get() <= e.first_item.get());
                 at.checked_sub(1)
                     .and_then(|i| rows.get(i))
-                    .and_then(|r| StretchRow::decode(r).ok())
+                    .and_then(|r| StretchRow::of_layout(r).ok())
                     .is_some_and(|r| r.holds(e.first_item, e.end_item()))
             });
         if held {
@@ -307,15 +295,16 @@ impl<'b> IndexBlock<'b> {
 /// when the list states none.
 fn stretch_rows<'e>(
     list: &TrackList,
-    rows: Rows<'e, STRETCH_LEN>,
+    rows: Rows<'e, StretchLayout>,
 ) -> Result<Option<impl Iterator<Item = StretchRow> + 'e>, IndexError> {
     if !list.stretches_known {
         return Ok(None);
     }
-    if rows.iter().any(|r| StretchRow::decode(r).is_err())
-        || !rows_valid(rows.iter().filter_map(|r| StretchRow::decode(r).ok()))
+    let read = |r| StretchRow::of_layout(r).ok();
+    if rows.iter().any(|r| StretchRow::of_layout(r).is_err())
+        || !rows_valid(rows.iter().filter_map(read))
     {
         return Err(IndexError::BadEntries);
     }
-    Ok(Some(rows.iter().filter_map(|r| StretchRow::decode(r).ok())))
+    Ok(Some(rows.iter().filter_map(read)))
 }

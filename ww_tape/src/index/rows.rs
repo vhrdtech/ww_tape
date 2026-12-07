@@ -1,8 +1,12 @@
 //! Rows of an index block whose length its head states: the directory's lists, the page rows, the stretch rows.
 //!
-//! A row is at least as long as this build's row of its kind, `N` bytes; a later writer's longer row holds new
-//! fields after them, and a reader reads its first `N` bytes. A head stating a shorter row is refused before any
-//! row is read ([IndexBlock::read_head](super::IndexBlock::read_head)).
+//! A row is at least as long as this build's row of its kind, the size of its layout ([wire](super::wire)); a later
+//! writer's longer row holds new fields after them, and a reader reads its layout's bytes in place. A head stating
+//! a shorter row is refused before any row is read ([IndexBlock::read_head](super::IndexBlock::read_head)).
+
+use core::marker::PhantomData;
+
+use zerocopy::{FromBytes, Immutable, KnownLayout, Unaligned};
 
 use super::{DIR_AT, ENTRY_LEN, LIST_LEN, PAGE_LEN, STRETCH_LEN};
 use crate::CRC_LEN;
@@ -70,18 +74,39 @@ pub(super) fn put_row(slot: &mut [u8], row: &[u8], fill: u8) {
     }
 }
 
-/// Rows `stride` bytes apart in `bytes`, each read by its first `N` bytes.
-#[derive(Copy, Clone, Debug)]
-pub(super) struct Rows<'b, const N: usize> {
+/// Rows `stride` bytes apart in `bytes`, each read in place by its first `size_of::<T>()` bytes.
+pub(super) struct Rows<'b, T> {
     bytes: &'b [u8],
-    /// At least `N`: a head refuses a shorter one, so no row reads short
+    /// At least `size_of::<T>()`: a head refuses a shorter one, so no row reads short
     stride: usize,
+    row: PhantomData<T>,
 }
 
-impl<'b, const N: usize> Rows<'b, N> {
-    /// The rows in `bytes`, `stride` bytes each: none when `stride` is below `N`.
+impl<T> Clone for Rows<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> Copy for Rows<'_, T> {}
+
+impl<T> core::fmt::Debug for Rows<'_, T> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Rows")
+            .field("bytes", &self.bytes)
+            .field("stride", &self.stride)
+            .finish()
+    }
+}
+
+impl<'b, T: FromBytes + KnownLayout + Immutable + Unaligned + 'b> Rows<'b, T> {
+    /// The rows in `bytes`, `stride` bytes each: none when `stride` is below the row's size.
     pub(super) fn new(bytes: &'b [u8], stride: usize) -> Self {
-        Self { bytes, stride }
+        Self {
+            bytes,
+            stride,
+            row: PhantomData,
+        }
     }
 
     /// Bytes from one row's start to the next's.
@@ -89,21 +114,21 @@ impl<'b, const N: usize> Rows<'b, N> {
         self.stride
     }
 
-    /// Rows held: none below `N` bytes a row.
+    /// Rows held: none below `size_of::<T>()` bytes a row.
     pub(super) fn count(&self) -> usize {
-        if self.stride < N {
+        if self.stride < size_of::<T>() {
             return 0;
         }
         self.bytes.len().checked_div(self.stride).unwrap_or(0)
     }
 
-    /// The first `N` bytes of row `i`; None past the last.
-    pub(super) fn get(&self, i: usize) -> Option<&'b [u8; N]> {
+    /// Row `i`; None past the last.
+    pub(super) fn get(&self, i: usize) -> Option<&'b T> {
         if i >= self.count() {
             return None;
         }
         let at = i.checked_mul(self.stride)?;
-        self.bytes.get(at..)?.first_chunk::<N>()
+        row(self.bytes.get(at..)?)
     }
 
     /// Rows `from..to`; None past the last.
@@ -117,18 +142,15 @@ impl<'b, const N: usize> Rows<'b, N> {
         Some(Self::new(bytes, self.stride))
     }
 
-    /// Every row's first `N` bytes, in order.
-    pub(super) fn iter(self) -> impl Iterator<Item = &'b [u8; N]> + 'b {
+    /// Every row, in order.
+    pub(super) fn iter(self) -> impl Iterator<Item = &'b T> + 'b {
         let rows = self.count();
         let (bytes, stride) = (self.bytes, self.stride.max(1));
-        bytes
-            .chunks_exact(stride)
-            .take(rows)
-            .filter_map(|r| r.first_chunk::<N>())
+        bytes.chunks_exact(stride).take(rows).filter_map(row)
     }
 
     /// Rows at the start for which `pred` holds, `pred` holding for a prefix of the rows, by binary search.
-    pub(super) fn partition_point(&self, pred: impl Fn(&[u8; N]) -> bool) -> usize {
+    pub(super) fn partition_point(&self, pred: impl Fn(&T) -> bool) -> usize {
         let (mut lo, mut hi) = (0usize, self.count());
         while lo < hi {
             let mid = lo.saturating_add(hi.saturating_sub(lo) / 2);
@@ -142,7 +164,7 @@ impl<'b, const N: usize> Rows<'b, N> {
     }
 
     /// The row whose key `key` gives is `want`, by binary search over rows ascending by key.
-    pub(super) fn find<K: Ord>(&self, want: &K, key: impl Fn(&[u8; N]) -> K) -> Option<usize> {
+    pub(super) fn find<K: Ord>(&self, want: &K, key: impl Fn(&T) -> K) -> Option<usize> {
         let (mut lo, mut hi) = (0usize, self.count());
         while lo < hi {
             // lo < hi: the midpoint is below hi, a row held
@@ -157,10 +179,15 @@ impl<'b, const N: usize> Rows<'b, N> {
     }
 }
 
-impl<const N: usize> Default for Rows<'_, N> {
+impl<'b, T: FromBytes + KnownLayout + Immutable + Unaligned + 'b> Default for Rows<'b, T> {
     fn default() -> Self {
-        Self::new(&[], N)
+        Self::new(&[], size_of::<T>())
     }
+}
+
+/// The row at the start of `bytes`, in place; None when they are shorter.
+pub(super) fn row<T: FromBytes + KnownLayout + Immutable + Unaligned>(bytes: &[u8]) -> Option<&T> {
+    T::ref_from_prefix(bytes).ok().map(|(r, _)| r)
 }
 
 #[cfg(test)]
@@ -170,7 +197,7 @@ mod tests {
     #[test]
     fn longer_rows_read_by_their_first_bytes() {
         let bytes: Vec<u8> = (0..12).collect();
-        let rows = Rows::<2>::new(&bytes, 3);
+        let rows = Rows::<[u8; 2]>::new(&bytes, 3);
         assert_eq!(rows.count(), 4);
         assert_eq!(rows.get(1), Some(&[3, 4]));
         assert_eq!(rows.get(4), None);
@@ -187,7 +214,7 @@ mod tests {
     #[test]
     fn rows_shorter_than_known_read_as_none() {
         let bytes = [0u8; 12];
-        let rows = Rows::<4>::new(&bytes, 3);
+        let rows = Rows::<[u8; 4]>::new(&bytes, 3);
         assert_eq!(rows.count(), 0);
         assert_eq!(rows.get(0), None);
         assert_eq!(rows.iter().count(), 0);

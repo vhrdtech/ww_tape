@@ -1,10 +1,11 @@
 //! Pages of a final index's lists: one row per page ([PageRow]), and a page's entries read and checked alone.
 
-use crate::bytes::{le_i64, le_u32, le_u64};
 use crate::{CRC, ItemNum, TrackId};
 use exact_units::units::Item;
 use exact_units::{Bytes, Count};
+use zerocopy::little_endian::{I64, U32, U64};
 
+use super::wire::{EntryLayout, PageLayout};
 use super::{
     ENTRY_LEN, IndexBlock, IndexEntry, IndexError, ListKey, PAGE_LEN, Rows, TrackList,
     in_file_order, u32_len,
@@ -220,13 +221,10 @@ impl PageRow {
             kept: Some(KeptFacts::NONE),
             number: None,
         };
-        if entry_len < ENTRY_LEN {
-            return row;
-        }
-        let entries = bytes
-            .chunks_exact(entry_len)
-            .filter_map(|e| e.first_chunk::<ENTRY_LEN>())
-            .map(IndexEntry::decode);
+        // an entry_len below ENTRY_LEN reads no entry
+        let entries = Rows::<EntryLayout>::new(bytes, entry_len)
+            .iter()
+            .map(IndexEntry::of_layout);
         let (mut prev_first, mut numbers) = (ItemNum::ZERO, None);
         for e in entries {
             row.first_item = row.first_item.min(e.first_item);
@@ -277,39 +275,39 @@ impl PageRow {
         Self::of_entries(&bytes, ENTRY_LEN)
     }
 
-    pub(super) fn decode(b: &[u8; PAGE_LEN]) -> Self {
-        let u32_at = |at| le_u32(b, at).unwrap_or(0);
-        let u64_at = |at| le_u64(b, at).unwrap_or(0);
-        let i64_at = |at| le_i64(b, at).unwrap_or(0);
-        let flags = u32_at(4);
+    pub(super) fn of_layout(b: &PageLayout) -> Self {
+        let flags = b.flags.get();
         let kept = (flags & PAGE_KEPT != 0).then(|| KeptFacts {
-            kept: u64::from(u32_at(64)),
-            copies: u64::from(u32_at(68)),
-            gaps: u64::from(u32_at(72)),
-            largest: Bytes::new(u32_at(76)),
-            items: Count::new(u64_at(80)),
-            bytes: Bytes::new(u64_at(88)),
-            step: Some(u64_at(96)).filter(|s| *s > 0),
-            end_item: ItemNum::new(u64_at(16)),
-            last_tick: i64_at(32),
+            kept: u64::from(b.kept.get()),
+            copies: u64::from(b.copies.get()),
+            gaps: u64::from(b.gaps.get()),
+            largest: Bytes::new(b.largest.get()),
+            items: Count::new(b.items.get()),
+            bytes: Bytes::new(b.bytes.get()),
+            step: Some(b.step.get()).filter(|s| *s > 0),
+            end_item: ItemNum::new(b.end_item.get()),
+            last_tick: b.last_tick.get(),
             sane: flags & PAGE_SANE != 0,
         });
         Self {
-            crc: u32_at(0),
-            first_item: ItemNum::new(u64_at(8)),
-            end_item: ItemNum::new(u64_at(16)),
-            first_tick: i64_at(24),
-            last_tick: i64_at(32),
-            latest_end: i64_at(40),
-            range: (flags & PAGE_RANGE != 0).then(|| (u64_at(48), u64_at(56))),
+            crc: b.crc.get(),
+            first_item: ItemNum::new(b.first_item.get()),
+            end_item: ItemNum::new(b.end_item.get()),
+            first_tick: b.first_tick.get(),
+            last_tick: b.last_tick.get(),
+            latest_end: b.latest_end.get(),
+            range: (flags & PAGE_RANGE != 0).then(|| (b.range_low.get(), b.range_high.get())),
             kept,
-            number: (flags & PAGE_NUMBER != 0).then(|| u32_at(104)),
+            number: (flags & PAGE_NUMBER != 0).then(|| b.number.get()),
         }
     }
 
     /// The row's bytes as a final index holds them.
     pub fn encode(&self) -> [u8; PAGE_LEN] {
-        let mut out = [0u8; PAGE_LEN];
+        zerocopy::transmute!(self.layout())
+    }
+
+    pub(super) fn layout(&self) -> PageLayout {
         let (lo, hi) = self.range.unwrap_or_default();
         let k = self.kept.unwrap_or(KeptFacts {
             sane: false,
@@ -325,31 +323,26 @@ impl PageRow {
         .filter(|(on, _)| *on)
         .fold(0, |f, (_, bit)| f | bit);
         // counts of one page, at most INDEX_PAGE_ENTRIES_MAX
-        let small = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
-        let fields = self
-            .crc
-            .to_le_bytes()
-            .into_iter()
-            .chain(flags.to_le_bytes())
-            .chain(self.first_item.get().to_le_bytes())
-            .chain(self.end_item.get().to_le_bytes())
-            .chain(self.first_tick.to_le_bytes())
-            .chain(self.last_tick.to_le_bytes())
-            .chain(self.latest_end.to_le_bytes())
-            .chain(lo.to_le_bytes())
-            .chain(hi.to_le_bytes())
-            .chain(small(k.kept).to_le_bytes())
-            .chain(small(k.copies).to_le_bytes())
-            .chain(small(k.gaps).to_le_bytes())
-            .chain(k.largest.get().to_le_bytes())
-            .chain(k.items.get().to_le_bytes())
-            .chain(k.bytes.get().to_le_bytes())
-            .chain(k.step.unwrap_or(0).to_le_bytes())
-            .chain(self.number.unwrap_or(0).to_le_bytes());
-        for (d, s) in out.iter_mut().zip(fields) {
-            *d = s;
+        let small = |n: u64| U32::new(u32::try_from(n).unwrap_or(u32::MAX));
+        PageLayout {
+            crc: U32::new(self.crc),
+            flags: U32::new(flags),
+            first_item: U64::new(self.first_item.get()),
+            end_item: U64::new(self.end_item.get()),
+            first_tick: I64::new(self.first_tick),
+            last_tick: I64::new(self.last_tick),
+            latest_end: I64::new(self.latest_end),
+            range_low: U64::new(lo),
+            range_high: U64::new(hi),
+            kept: small(k.kept),
+            copies: small(k.copies),
+            gaps: small(k.gaps),
+            largest: U32::new(k.largest.get()),
+            items: U64::new(k.items.get()),
+            bytes: U64::new(k.bytes.get()),
+            step: U64::new(k.step.unwrap_or(0)),
+            number: U32::new(self.number.unwrap_or(0)),
         }
-        out
     }
 }
 
@@ -401,8 +394,8 @@ impl<'b> IndexBlock<'b> {
         if bytes.len() != n || CRC.checksum(bytes) != list.rows_crc {
             return Err(IndexError::BadEntries);
         }
-        let rows = Rows::<PAGE_LEN>::new(bytes, self.pages.stride());
-        Ok(rows.iter().map(PageRow::decode))
+        let rows = Rows::<PageLayout>::new(bytes, self.pages.stride());
+        Ok(rows.iter().map(PageRow::of_layout))
     }
 
     /// The page rows of `list`, its first page first; none for a list of another block, or when the rows weren't
@@ -413,7 +406,7 @@ impl<'b> IndexBlock<'b> {
             .checked_add(self.page_count(list))
             .and_then(|end| self.pages.slice(first, end))
             .unwrap_or_default();
-        rows.iter().map(PageRow::decode)
+        rows.iter().map(PageRow::of_layout)
     }
 
     /// Where page `page` of `list` is in the block: offset and length in bytes, and its entries; None past its last
@@ -491,10 +484,10 @@ pub(super) fn checked_entries(
     (track_id, key): (TrackId, ListKey),
 ) -> Result<impl Iterator<Item = IndexEntry> + '_, IndexError> {
     // an entry_len below ENTRY_LEN reads no entry: a head refuses it before
-    let entry = |e: &[u8]| e.first_chunk::<ENTRY_LEN>().copied();
+    let entries = Rows::<EntryLayout>::new(bytes, entry_len);
     let mut prev = None;
-    for e in bytes.chunks_exact(entry_len.max(1)).filter_map(entry) {
-        let e = IndexEntry::read(&e)?;
+    for e in entries.iter() {
+        let e = IndexEntry::read_layout(e)?;
         if e.track_id != track_id
             || ListKey::of(&e) != key
             || !in_file_order(prev.iter().chain([&e]))
@@ -503,8 +496,5 @@ pub(super) fn checked_entries(
         }
         prev = Some(e);
     }
-    Ok(bytes
-        .chunks_exact(entry_len.max(1))
-        .filter_map(entry)
-        .map(|e| IndexEntry::decode(&e)))
+    Ok(entries.iter().map(IndexEntry::of_layout))
 }

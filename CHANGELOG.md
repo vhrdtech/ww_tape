@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- Index heads, entries, directory lists, page rows and stretch rows are read in place as zerocopy structs (FMT-25).
+
 ## [0.25.0] - 2026-12-07
 
 ### Breaking

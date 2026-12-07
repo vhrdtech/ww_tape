@@ -10,3 +10,8 @@ unknown-registry = "deny"
 unknown-git = "deny"
 # The format's own family takes its siblings by git (AGENTS.md, Dependencies).
 allow-org = { github = ["romixlab", "vhrdtech"] }
+
+[bans]
+# zerocopy-derive takes syn 2 while the rest of the tree is on syn 3: a build-time proc-macro only, kept to derive
+# the fixed layouts (FMT-25) until zerocopy-derive moves to syn 3.
+skip = [{ crate = "syn@2", reason = "zerocopy-derive needs syn 2; build time only" }]

@@ -215,7 +215,8 @@ fn a_row_reads_back_as_written() {
         for (page, row) in entries.chunks(page_len).zip(rows_of(&e, p as u32)) {
             let of = PageRow::of_entries(page, ENTRY_LEN);
             assert_eq!(of, row);
-            assert_eq!(PageRow::decode(&of.encode()), of);
+            let bytes = of.encode();
+            assert_eq!(PageRow::of_layout(zerocopy::transmute_ref!(&bytes)), of);
         }
     }
 }

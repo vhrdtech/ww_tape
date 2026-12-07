@@ -73,6 +73,8 @@ tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-t
 # ww_tape_fs on Windows: the mapped read's section and view, and a file's id (FILE_ID_INFO); already in the lock
 # through clap, where memmap2 would add a crate for the mapping alone
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Memory"] }
+# ww_tape's fixed layouts (index entries and rows, block heads) as structs of little-endian fields, read in place
+zerocopy = { version = "0.8", default-features = false, features = ["derive"] }
 
 # exact_units' panic-class lints for every crate: no panic, overflow or unchecked index reachable from file bytes
 # (READ-2). Every exception is an #[expect(.., reason = "..")] naming its invariant. Tests, benches, the figures and

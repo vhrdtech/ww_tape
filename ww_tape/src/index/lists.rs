@@ -9,9 +9,11 @@ use core::cmp::Ordering;
 
 use crate::{BlockKind, CRC, TrackId};
 
+use zerocopy::little_endian::{U32, U64};
+
+use super::wire::ListLayout;
 use super::{
-    IndexBlock, IndexEntry, IndexError, LIST_LEN, STATE_TRACK_ID, TRACK_STRETCHES, checked_entries,
-    u32_len,
+    IndexBlock, IndexEntry, IndexError, STATE_TRACK_ID, TRACK_STRETCHES, checked_entries, u32_len,
 };
 
 /// What one list of a final index holds of its track: the entries of one block kind, summary tree and level, and
@@ -142,9 +144,6 @@ pub struct TrackList {
     pub stretches_crc: u32,
 }
 
-/// Where a row's key is: after the track id.
-const KEY_AT: usize = 8;
-
 impl TrackList {
     /// The list's directory order: track id, then key.
     pub fn order(&self) -> (TrackId, ListKey) {
@@ -156,96 +155,82 @@ impl TrackList {
         e.track_id == self.track_id && ListKey::of(e) == self.key
     }
 
-    pub(super) fn decode(b: &[u8; LIST_LEN]) -> Self {
-        // the key's bytes and a reserved byte take the third word, its state track the fourth; the words after them
-        // follow
-        let (words, _) = b.as_chunks::<4>();
-        let word = |i: usize| words.get(i).copied().map_or(0, u32::from_le_bytes);
-        let id = b.first_chunk::<8>().copied().map_or(0, u64::from_le_bytes);
-        let [kind, tree, level] = b
-            .get(KEY_AT..)
-            .and_then(<[u8]>::first_chunk::<3>)
-            .copied()
-            .unwrap_or_default();
-        let [a, b, c, d] = word(3).to_le_bytes();
+    pub(super) fn of_layout(b: &ListLayout) -> Self {
         Self {
-            track_id: TrackId::new(id),
-            key: ListKey::from_bytes([kind, tree, level, a, b, c, d]),
-            first: word(4),
-            count: word(5),
-            crc: word(6),
-            first_page: word(7),
-            rows_crc: word(8),
-            stretches_known: word(9) & TRACK_STRETCHES != 0,
-            first_stretch: word(10),
-            stretches: word(11),
-            stretches_crc: word(12),
+            track_id: TrackId::new(b.track_id.get()),
+            key: ListKey {
+                kind: BlockKind::from_u8(b.kind),
+                tree: b.tree,
+                level: b.level,
+                state_track: b.state_track.get(),
+            },
+            first: b.first.get(),
+            count: b.count.get(),
+            crc: b.crc.get(),
+            first_page: b.first_page.get(),
+            rows_crc: b.rows_crc.get(),
+            stretches_known: b.flags.get() & TRACK_STRETCHES != 0,
+            first_stretch: b.first_stretch.get(),
+            stretches: b.stretches.get(),
+            stretches_crc: b.stretches_crc.get(),
         }
     }
 
-    pub(super) fn encode(&self) -> [u8; LIST_LEN] {
-        let mut out = [0u8; LIST_LEN];
+    pub(super) fn layout(&self) -> ListLayout {
         let flags = if self.stretches_known {
             TRACK_STRETCHES
         } else {
             0
         };
-        // the key's bytes, a reserved byte, 0, then its state track
-        let [kind, tree, level, a, b, c, d] = self.key.to_bytes();
-        let fields = self
-            .track_id
-            .get()
-            .to_le_bytes()
-            .into_iter()
-            .chain([kind, tree, level, 0, a, b, c, d])
-            .chain(self.first.to_le_bytes())
-            .chain(self.count.to_le_bytes())
-            .chain(self.crc.to_le_bytes())
-            .chain(self.first_page.to_le_bytes())
-            .chain(self.rows_crc.to_le_bytes())
-            .chain(flags.to_le_bytes())
-            .chain(self.first_stretch.to_le_bytes())
-            .chain(self.stretches.to_le_bytes())
-            .chain(self.stretches_crc.to_le_bytes());
-        for (d, s) in out.iter_mut().zip(fields) {
-            *d = s;
+        ListLayout {
+            track_id: U64::new(self.track_id.get()),
+            kind: self.key.kind.to_u8(),
+            tree: self.key.tree,
+            level: self.key.level,
+            reserved: 0,
+            state_track: U32::new(self.key.state_track),
+            first: U32::new(self.first),
+            count: U32::new(self.count),
+            crc: U32::new(self.crc),
+            first_page: U32::new(self.first_page),
+            rows_crc: U32::new(self.rows_crc),
+            flags: U32::new(flags),
+            first_stretch: U32::new(self.first_stretch),
+            stretches: U32::new(self.stretches),
+            stretches_crc: U32::new(self.stretches_crc),
         }
-        out
     }
 }
 
 impl<'b> IndexBlock<'b> {
     /// The directory of a final index: its lists, ascending track id, then key.
     pub fn lists(&self) -> impl Iterator<Item = TrackList> + 'b {
-        self.dir.iter().map(TrackList::decode)
+        self.dir.iter().map(TrackList::of_layout)
     }
 
     /// The lists of track `track_id`, ascending key, by binary search: none for a track this block doesn't list.
     pub fn track_lists(&self, track_id: TrackId) -> impl Iterator<Item = TrackList> + 'b {
-        let id = |r: &[u8; LIST_LEN]| TrackList::decode(r).track_id;
+        let id = |r: &ListLayout| TrackId::new(r.track_id.get());
         let from = self.dir.partition_point(|r| id(r) < track_id);
         let to = self.dir.partition_point(|r| id(r) <= track_id);
         self.dir
             .slice(from, to.max(from))
             .unwrap_or_default()
             .iter()
-            .map(TrackList::decode)
+            .map(TrackList::of_layout)
     }
 
     /// The lists of the state records of state track `n` ([ListKey::state_track], 0: the definitions), ascending key,
     /// by binary search: one per block kind its records are in.
     pub fn state_lists(&self, n: u32) -> impl Iterator<Item = TrackList> + 'b {
-        let at = |r: &[u8; LIST_LEN]| {
-            let t = TrackList::decode(r);
-            (t.track_id, t.key.state_track)
-        };
+        let at = |r: &ListLayout| (TrackId::new(r.track_id.get()), r.state_track.get());
         let from = self.dir.partition_point(|r| at(r) < (STATE_TRACK_ID, n));
         let to = self.dir.partition_point(|r| at(r) <= (STATE_TRACK_ID, n));
         self.dir
             .slice(from, to.max(from))
             .unwrap_or_default()
             .iter()
-            .map(TrackList::decode)
+            .map(TrackList::of_layout)
             .filter(move |t| t.key.is_state_track(n))
     }
 
@@ -253,8 +238,8 @@ impl<'b> IndexBlock<'b> {
     pub fn list(&self, track_id: TrackId, key: ListKey) -> Option<TrackList> {
         let i = self
             .dir
-            .find(&(track_id, key), |t| TrackList::decode(t).order())?;
-        self.dir.get(i).map(TrackList::decode)
+            .find(&(track_id, key), |t| TrackList::of_layout(t).order())?;
+        self.dir.get(i).map(TrackList::of_layout)
     }
 
     /// Where `list`'s entries are in the block: offset and length in bytes. A list of this block's directory is
