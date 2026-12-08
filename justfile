@@ -82,7 +82,7 @@ api-check:
     fi
     {{ ww }} api check ww_tape
 
-# Rewrite the golden files of ww_tape and ww_tape_summary (golden/v1*.hex) after a deliberate format change (TRACK-1, FMT-3, CODEC-2, SUM-1, TRACK-3)
+# Rewrite the golden files of ww_tape and ww_tape_summary (golden/v{VERSION}*.hex) after a deliberate format change; a golden the latest v* tag holds is refused (TRACK-1, FMT-3, CODEC-2, SUM-1, TRACK-3)
 tape-golden-update:
     WW_TAPE_GOLDEN=update cargo nextest run -p ww_tape -p ww_tape_summary -p ww_tape_tests golden
 

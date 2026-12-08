@@ -636,7 +636,7 @@ fn series_timeline_reads_the_index_and_grid_start_heads() {
     _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The same recording gives the same bytes, and they are golden/v1-series.hex's (`WW_TAPE_GOLDEN=update` rewrites
+/// The same recording gives the same bytes, and they are golden `series` (`WW_TAPE_GOLDEN=update` rewrites
 /// it): one block per line, in hex.
 #[test]
 fn series_file_is_deterministic_and_golden() {
@@ -656,18 +656,13 @@ fn series_file_is_deterministic_and_golden() {
         push_hex(&mut hex, block.unwrap().bytes());
         hex.push('\n');
     }
-    let golden =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ww_tape/golden/v1-series.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-series.hex: run with WW_TAPE_GOLDEN=update");
-    assert_eq!(
-        hex, want,
-        "the format changed: bytes differ from golden/v1-series.hex"
+    ww_tape_golden::check(
+        &crate::reclose::golden_dir(),
+        ww_tape::VERSION,
+        "series",
+        &hex,
     );
-    let want: Vec<u8> = want
+    let want: Vec<u8> = hex
         .lines()
         .flat_map(|l| {
             (0..l.len())

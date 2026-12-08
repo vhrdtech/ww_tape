@@ -1,0 +1,9 @@
+# ww_tape_golden
+
+Tests only: the golden files of `ww_tape` and `ww_tape_summary`. A golden file pins the bytes a fixed input writes,
+and its name starts with the format version it was written in (`v2-index.hex`). `check` compares a test's text with
+the golden; `WW_TAPE_GOLDEN=update` (`just tape-golden-update`) writes it first.
+
+The update refuses to change a golden that the latest release tag (`v*`) holds with other bytes. Such a change is a
+format change: raise `ww_tape::VERSION`, and the update writes goldens of the new version. The goldens of older
+versions stay as fixtures, which a test reads and expects refused.

@@ -31,7 +31,7 @@ chapter reads and how it marks terms, links code and includes tested code.
 | `ww_tape_summary/` | summary nodes above the core: `EventTree`, `SeriesSummaries`, `Summary` read in place, `EventNode`, `ChannelStats`, scales; re-exports the head types; `golden/` its golden file |
 | `ww_tape_mux/` | `TapeMux`: a chain written from its own thread; handles (`EventsHandle`, `GridHandle`, `ChunkSender`, `RecordsHandle`, `RelayHandle`, `StateHandle`) send through a byte-bounded queue; `ProgressWatch` for readers in its process |
 | `ww_tape_fs/` | everything that names a path: `FileSink`, `FilePieces`, `FileSource`, the lock on the open file and its fork handler, `writer::{create, append, resume, cut}`, `chain::{create, resume}`, `mux::{create, resume}`, `follow` (`ChainFollower`, `TrackFollower`, `TimeMerge`), `mapped` (`MappedTape`: items as slices of a mapped file) |
-| `ww_tape_tests/`, `ww_tape_testalloc/` | the integration tests (`tests/it`), through the public API; the book pages against the code and the code they include (`tests/it/book_pages.rs`); `Counting`, the global allocator that counts the heap for heap tests, the memory bench and fuzz cases |
+| `ww_tape_tests/`, `ww_tape_testalloc/`, `ww_tape_golden/` | the integration tests (`tests/it`), through the public API; the book pages against the code and the code they include (`tests/it/book_pages.rs`); `Counting`, the global allocator that counts the heap for heap tests, the memory bench and fuzz cases; `check`, a test's bytes against its golden file and the guard on their update |
 | `ww_tape_book_outputs/` | `check`: a program's output the book shows, in `docs/generated/`; a stale file fails its test, `just book-outputs` writes it |
 | `ww_tape_fuzz/` | the fuzz target bodies (`targets`), hostile block builders (`hostile`), `seeds/` and their replay as tests, `ww_tape_fuzz_seeds` |
 | `ww_tape_bench/` | what every bench binary shares: `--json`, `--color`, `--version`, completion, the timing loop, the run's report |
@@ -85,11 +85,11 @@ just book-refs            # vz prep: checks docs/glossary.toml, indexes the code
 
 ## The format is a contract
 
-- Golden files (`ww_tape/golden/v1*.hex`, `ww_tape_summary/golden/`) and a determinism test pin the bytes of every
-  block kind. The same input gives the same bytes.
-- A change of what any input writes is a format change. Say so in a breaking CHANGELOG entry and rewrite the goldens
-  with `just tape-golden-update` in the same commit.
-- After a format change, check the version byte and the readers of old files.
+- Golden files (`golden/v{VERSION}*.hex` of `ww_tape` and `ww_tape_summary`) and a determinism test pin the bytes of
+  every block kind. The same input gives the same bytes.
+- A change of what any input writes is a format change: a breaking CHANGELOG entry, `just tape-golden-update` in the
+  same commit. The update refuses a golden the latest `v*` tag holds: raise `VERSION`, and it writes new goldens.
+- The goldens of older versions stay as fixtures; a test expects each refused (`ReadError::Version`).
 - Readers take damaged or hostile bytes. A number read from a block is a `FromFile<T>` (READ-2).
 - Such a number reaches a length, an allocation or a loop only through a named cap or a length already known. The
   caps are `pub const`s listed in the crate docs' table of caps.

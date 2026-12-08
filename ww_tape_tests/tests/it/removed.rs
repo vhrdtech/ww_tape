@@ -208,7 +208,7 @@ fn golden_removed() {
     let bytes = close(w);
     let r = TapeReader::open(&bytes[..]).unwrap();
     assert_eq!(r.pieces()[0].removed, gone);
-    crate::reclose::golden(&bytes, "v1-removed.hex");
+    crate::reclose::golden(&bytes, "removed");
 }
 
 /// Files written before closes could name removed pieces (`data/before-removed/`, the fuzz seeds of that writer):

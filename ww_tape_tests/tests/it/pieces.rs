@@ -838,15 +838,11 @@ fn index_golden() {
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ww_tape/golden/v1-index.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-index.hex: run with WW_TAPE_GOLDEN=update");
-    assert!(
-        hex == want,
-        "the format changed: bytes differ from golden/v1-index.hex"
+    ww_tape_golden::check(
+        &crate::reclose::golden_dir(),
+        ww_tape::VERSION,
+        "index",
+        &hex,
     );
 }
 
@@ -932,15 +928,11 @@ fn incomplete_golden() {
         hex.push('\n');
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ww_tape/golden/v1-incomplete.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-incomplete.hex: run with WW_TAPE_GOLDEN=update");
-    assert!(
-        hex == want,
-        "the format changed: bytes differ from golden/v1-incomplete.hex"
+    ww_tape_golden::check(
+        &crate::reclose::golden_dir(),
+        ww_tape::VERSION,
+        "incomplete",
+        &hex,
     );
 }
 

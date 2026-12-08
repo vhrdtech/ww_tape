@@ -11,7 +11,7 @@ use ww_tape::{
 };
 
 use crate::definitions::{CLOCK, base_defs};
-use crate::pieces::{chunk, column, push_hex};
+use crate::pieces::{chunk, column};
 
 /// A chain of three pieces in memory: tracks 1 and 2 give data in the first, then only track 2. The bytes of each
 /// piece, oldest first.
@@ -208,28 +208,14 @@ fn not_carried_golden() {
     let row = rows.iter().position(|t| t.not_carried).unwrap();
     // the head row's flags: bit 1, not carried
     assert_eq!(bytes[152 + row * 96 + 12..][..4], 2u32.to_le_bytes());
-    golden(&bytes, "v1-not-carried.hex");
+    golden(&bytes, "not-carried");
 }
 
-/// `bytes` as the golden file `name` holds them in hex, 64 bytes a line; `WW_TAPE_GOLDEN=update` rewrites it.
+/// `bytes` as ww_tape's golden `name` of this format version holds them in hex, 64 bytes a line;
+/// `WW_TAPE_GOLDEN=update` rewrites it.
 pub(crate) fn golden(bytes: &[u8], name: &str) {
-    let mut hex = String::new();
-    for line in bytes.chunks(64) {
-        push_hex(&mut hex, line);
-        hex.push('\n');
-    }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ww_tape/golden")
-        .join(name);
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&path, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("golden/{name}: run with WW_TAPE_GOLDEN=update"));
-    assert!(
-        hex == want,
-        "the format changed: bytes differ from golden/{name}"
-    );
+    let hex = ww_tape_golden::lines(bytes.chunks(64));
+    ww_tape_golden::check(&crate::reclose::golden_dir(), ww_tape::VERSION, name, &hex);
 }
 
 /// A chain whose index policy is lowered mid-piece cuts all the same and writes on.
@@ -1252,7 +1238,7 @@ fn a_new_piece_carries_a_quiet_state_and_its_definition() {
 #[test]
 fn carried_state_golden() {
     let pieces = state_chain(&defs_with_state());
-    golden(&pieces[1], "v1-carried-state.hex");
+    golden(&pieces[1], "carried-state");
 }
 
 /// A label long enough that a carried block holds one definition: a cut carrying 4000 tracks fills most of a run of

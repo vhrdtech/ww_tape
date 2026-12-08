@@ -252,14 +252,10 @@ fn samples_golden() {
     }
     lines.push(format!("chunk: {}", crate::tests::hex(&block)));
     let text = lines.join("\n") + "\n";
-    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/v1-samples.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &text).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-samples.hex: run with WW_TAPE_GOLDEN=update");
-    assert!(
-        text == want,
-        "the format changed: bytes differ from golden/v1-samples.hex"
+    ww_tape_golden::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
+        crate::VERSION,
+        "samples",
+        &text,
     );
 }

@@ -24,6 +24,8 @@ smol.workspace = true
 tokio.workspace = true
 ww_tape = { workspace = true, features = ["std"] }
 ww_tape_fs = { workspace = true, features = ["parallel"] }
+# the golden files, named by format version
+ww_tape_golden.workspace = true
 ww_tape_mux.workspace = true
 ww_tape_summary = { workspace = true, features = ["std"] }
 # tests/writer_allocations: the allocations of a writer, counted by the global allocator

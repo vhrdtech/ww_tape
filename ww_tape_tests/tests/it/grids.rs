@@ -436,7 +436,7 @@ fn golden_grids() {
         assert!(r.verify(0).unwrap().holds);
         let entries = r.track_entries(0, g.id).unwrap();
         assert!(entries.iter().all(|e| e.tile.is_some()));
-        crate::reclose::golden(&g.bytes, &format!("v1-grid-{n}.hex"));
+        crate::reclose::golden(&g.bytes, &format!("grid-{n}"));
     }
 }
 

@@ -339,7 +339,7 @@ fn golden_overview() {
         [(0, tile(0)), (1, tile(0)), (0, tile(1)), (1, tile(1))],
         "each tile chunk, then its overview"
     );
-    crate::reclose::golden(&pieces[0], "v1-overview.hex");
+    crate::reclose::golden(&pieces[0], "overview");
 }
 
 /// Every tile chunk has one overview chunk per level of the same time steps, found by a box of that level; each

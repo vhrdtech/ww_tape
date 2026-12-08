@@ -386,9 +386,9 @@ fn golden_piece(level: Integrity) -> Vec<u8> {
 fn golden_levels() {
     let full = golden_piece(Integrity::Full);
     for (level, name) in [
-        (Integrity::Full, "v1-level-full.hex"),
-        (Integrity::CrcOnly, "v1-level-crc-only.hex"),
-        (Integrity::None, "v1-level-none.hex"),
+        (Integrity::Full, "level-full"),
+        (Integrity::CrcOnly, "level-crc-only"),
+        (Integrity::None, "level-none"),
     ] {
         let bytes = golden_piece(level);
         crate::reclose::golden(&bytes, name);

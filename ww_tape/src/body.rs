@@ -463,15 +463,11 @@ mod tests {
             hex.push_str(&crate::tests::hex(b));
             hex.push('\n');
         }
-        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/v1-coded.hex");
-        if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-            std::fs::write(&golden, &hex).unwrap();
-        }
-        let want = std::fs::read_to_string(&golden)
-            .expect("golden/v1-coded.hex: run with WW_TAPE_GOLDEN=update");
-        assert_eq!(
-            hex, want,
-            "the format changed: bytes differ from golden/v1-coded.hex"
+        ww_tape_golden::check(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
+            crate::VERSION,
+            "coded",
+            &hex,
         );
     }
 }

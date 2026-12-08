@@ -196,15 +196,10 @@ fn grid_summary_golden() {
         push_hex(&mut hex, b);
         hex.push('\n');
     }
-    let golden =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/v1-grid-summary.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-grid-summary.hex: run with WW_TAPE_GOLDEN=update");
-    assert!(
-        hex == want,
-        "the format changed: bytes differ from golden/v1-grid-summary.hex"
+    ww_tape_golden::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
+        ww_tape::VERSION,
+        "grid-summary",
+        &hex,
     );
 }

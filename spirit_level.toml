@@ -509,6 +509,7 @@ example_thermal = { layer = "examples" }
 example_wideband = { layer = "examples" }
 ww_tape_fuzz = { layer = "fuzz" }
 ww_tape_tests = { layer = "tests" }
+ww_tape_golden = { layer = "tests" }
 ww_tape_testalloc = { layer = "tests", unsafe = true }
 ww_tape_book_outputs = { layer = "tests" }
 ww_tape_bench_report = { layer = "benches" }

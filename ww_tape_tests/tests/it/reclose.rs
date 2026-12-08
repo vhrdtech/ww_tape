@@ -1011,10 +1011,11 @@ fn golden_append() {
     let tape = w.sink().tape();
     w.close_with_summary(ww_tape::piece::CloseReason::Closed, b"two")
         .unwrap();
-    golden(&tape.to_vec().unwrap(), "v1-append.hex");
+    golden(&tape.to_vec().unwrap(), "append");
 }
 
-/// The blocks of `bytes`, one line of hex each, against `ww_tape/golden/NAME` (`WW_TAPE_GOLDEN=update` rewrites it).
+/// The blocks of `bytes`, one line of hex each, against ww_tape's golden `name` of this format version
+/// (`WW_TAPE_GOLDEN=update` rewrites it).
 pub(crate) fn golden(bytes: &[u8], name: &str) {
     let mut hex = String::new();
     let mut rd = FileBlocks::new(bytes);
@@ -1022,18 +1023,12 @@ pub(crate) fn golden(bytes: &[u8], name: &str) {
         push_hex(&mut hex, b.unwrap().bytes());
         hex.push('\n');
     }
-    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../ww_tape/golden")
-        .join(name);
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .unwrap_or_else(|_| panic!("golden/{name}: run with WW_TAPE_GOLDEN=update"));
-    assert!(
-        hex == want,
-        "the format changed: bytes differ from golden/{name}"
-    );
+    ww_tape_golden::check(&golden_dir(), ww_tape::VERSION, name, &hex);
+}
+
+/// ww_tape's golden files.
+pub(crate) fn golden_dir() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ww_tape/golden")
 }
 
 /// A piece closed and written on again, read while it grows: the close in force, the unclosed tail after it, the

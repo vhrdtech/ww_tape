@@ -708,7 +708,7 @@ fn bytes_golden() {
         read_from(std::slice::from_ref(&file), empty.id).unwrap().0,
         b""
     );
-    crate::quiet::golden(&file, "v1-bytes.hex");
+    crate::quiet::golden(&file, "bytes");
 }
 
 /// Through a mux: a value's parts go through the queue as chunks, a cut falls inside the value, and the value reads

@@ -709,7 +709,7 @@ fn golden_blocks() -> Vec<Vec<u8>> {
     out
 }
 
-/// The same times give the same bytes, and they are golden/v1-times.hex's (`WW_TAPE_GOLDEN=update` rewrites it):
+/// The same times give the same bytes, and they are golden `times` (`WW_TAPE_GOLDEN=update` rewrites it):
 /// one chunk block per line, in hex.
 #[test]
 fn times_deterministic_and_golden() {
@@ -720,15 +720,11 @@ fn times_deterministic_and_golden() {
         hex.push_str(&crate::tests::hex(b));
         hex.push('\n');
     }
-    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/v1-times.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want = std::fs::read_to_string(&golden)
-        .expect("golden/v1-times.hex: run with WW_TAPE_GOLDEN=update");
-    assert_eq!(
-        hex, want,
-        "the format changed: bytes differ from golden/v1-times.hex"
+    ww_tape_golden::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
+        crate::VERSION,
+        "times",
+        &hex,
     );
     // and the golden blocks read back to the workloads' starts
     let starts: Vec<Vec<i64>> = workloads()
@@ -738,7 +734,7 @@ fn times_deterministic_and_golden() {
             s
         })
         .collect();
-    for line in want.lines() {
+    for line in hex.lines() {
         let b: Vec<u8> = (0..line.len())
             .step_by(2)
             .map(|i| u8::from_str_radix(&line[i..i + 2], 16).unwrap())

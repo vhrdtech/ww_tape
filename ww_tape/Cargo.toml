@@ -34,6 +34,8 @@ zerocopy.workspace = true
 exact_units = { workspace = true, features = ["counting", "electrical", "shrink_wrap", "std", "time"] }
 # tests/evolution.rs: the source against api_snapshots/
 wire_weaver_evolution.workspace = true
+# the golden files, named by format version
+ww_tape_golden.workspace = true
 
 [lints]
 workspace = true

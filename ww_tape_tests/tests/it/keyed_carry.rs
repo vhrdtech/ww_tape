@@ -1049,7 +1049,7 @@ fn keyed_carried_golden() {
     let second = piece_bytes(&mem, pieces[1].tape);
     assert!(keyed_row(&second).unwrap().keys_carried);
     assert_eq!(keys_of(&second, 0), (model, true));
-    crate::quiet::golden(&second, "v1-keyed-carried.hex");
+    crate::quiet::golden(&second, "keyed-carried");
 }
 
 /// A first piece with keys /a and /b and data past a checkpoint, dropped unclosed, then every block between its head

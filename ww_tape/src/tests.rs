@@ -1595,7 +1595,7 @@ fn write_sample_tape(describe: &[Describe<'static>]) -> Vec<u8> {
     let len = w.bytes() as usize;
     w.close().unwrap();
     let bytes = tape.to_vec().unwrap();
-    // the writer's final index, close and tail follow; their golden file is golden/v1-index.hex
+    // the writer's final index, close and tail follow; their golden is `index`
     bytes[..len].to_vec()
 }
 
@@ -1618,16 +1618,11 @@ fn deterministic_and_golden() {
     assert_eq!(a, b, "two writes of the same input");
 
     let hex = to_hex_lines(&a);
-    let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden/v1.hex");
-    if std::env::var("WW_TAPE_GOLDEN").as_deref() == Ok("update") {
-        std::fs::create_dir_all(golden.parent().unwrap()).unwrap();
-        std::fs::write(&golden, &hex).unwrap();
-    }
-    let want =
-        std::fs::read_to_string(&golden).expect("golden/v1.hex: run with WW_TAPE_GOLDEN=update");
-    assert_eq!(
-        hex, want,
-        "the format changed: bytes differ from golden/v1.hex"
+    ww_tape_golden::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
+        crate::VERSION,
+        "",
+        &hex,
     );
 
     // and the golden file reads back to the same records: the definitions the data and items use (the writer's

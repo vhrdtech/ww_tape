@@ -412,7 +412,7 @@ fn reseal(b: &mut [u8]) {
 /// The piece of [store], pinned byte for byte.
 #[test]
 fn keyed_golden() {
-    crate::quiet::golden(&store(), "v1-keyed.hex");
+    crate::quiet::golden(&store(), "keyed");
 }
 
 /// A chain resumed after keyed puts, without a close: the writer takes the keys it finds as written, so the same key
