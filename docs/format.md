@@ -4,7 +4,7 @@ level: nomicon
 
 # Format reference
 
-This page describes format version 1 of a tape, block by block. It starts with files, blocks and their layouts, then
+This page describes format version 2 of a tape, block by block. It starts with files, blocks and their layouts, then
 covers definitions, state, the index and the end of a piece.
 
 Later sections cover resuming after a crash, reading by position, sessions and damage, and the codecs of chunk columns.
@@ -109,7 +109,7 @@ crate docs](https://github.com/vhrdtech/ww_tape/blob/main/ww_tape/src/lib.rs)):
 | Offset | Size | Field | Meaning |
 |---:|---|---|---|
 | 0 | [4] | magic | `"WWTP"` |
-| 4 | u8 | version | 1 |
+| 4 | u8 | version | 2 |
 | 5 | u8 | kind | what the body holds, see [Block kinds](#block-kinds) |
 | 6 | u16 | flags | see [Header flags](#header-flags) |
 | 8 | u32 | len | the whole block, header and CRC included |
@@ -189,7 +189,7 @@ loses only what the mark tells.
 
 A body that reads another way is a block kind of its own ([Block kinds](#block-kinds)), never a flag. A reader that
 doesn't know the kind skips the block as good and never misreads it. A reader ignores the bits it doesn't know. A
-retired bit is written 0 and never given another meaning in version 1.
+retired bit is written 0 and never given another meaning in version 2.
 
 The bits from 10 up have no meaning yet, and a writer writes them 0.
 
@@ -2418,10 +2418,17 @@ The check ends at the close in force. `Verification::unchecked` names the bytes 
 The [block contract](#tape-blocks) stays the same in every version: a later version changes only the body. A block of
 another version that goes on with the data ends the piece the reader is in and starts a piece of that version.
 
-The reader lists that piece with its version (`PieceInfo::version`) and refuses to read it. A reader skips a block of a
-kind it doesn't know by its length, as it skips definitions of a variant it doesn't know. New kinds and new flags are
-added within a version the same way. Header bits 1 and 3 belong to the contract, and every other flag only marks
-([Header flags](#header-flags)).
+The reader lists that piece with its version (`PieceInfo::version`) and refuses to read it. An older version is refused
+the same as a newer one: every lookup, `verify`, `chain` and a writer's resume of that piece return
+`ReadError::Version`. The reader never reads the body of another version with its own layout.
+
+Version 2 changed only the final index of version 1. Its entries are listed by kind, tree and level, and its page rows
+state their group's facts and count state puts. State puts are listed by state track. Every release up to ww_tape 0.27
+wrote version 1. Releases 0.23 to 0.27 wrote parts of this index under that byte, so a reader refuses them all.
+
+A reader skips a block of a kind it doesn't know by its length, as it skips definitions of a variant it doesn't know.
+New kinds and new flags are added within a version the same way. Header bits 1 and 3 belong to the contract, and every
+other flag only marks ([Header flags](#header-flags)).
 
 A summary block of a tree the reader doesn't know (byte 44) reads by its CRC too. The index lists it with that byte and
 no track, and `Summary::read` says `UnknownTree`. A seal copies a block of a kind it doesn't know as it is, unless bit

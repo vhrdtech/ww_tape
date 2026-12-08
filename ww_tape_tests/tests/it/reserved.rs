@@ -83,7 +83,7 @@ fn raw_block(kind: u8, id: BlockId, body: usize) -> Vec<u8> {
     let len = 32 + body + 4;
     let mut b = vec![0u8; len];
     b[..4].copy_from_slice(b"WWTP");
-    b[4] = 1;
+    b[4] = ww_tape::VERSION;
     b[5] = kind;
     b[8..12].copy_from_slice(&(len as u32).to_le_bytes());
     b[16..24].copy_from_slice(&id.seq.to_le_bytes());
@@ -171,6 +171,35 @@ fn a_summary_of_an_unknown_tree_reads_as_a_block() {
     assert_eq!(listed(&r), (BlockKind::Summary, 9, 0));
 }
 
+/// The closed piece `bytes` with its final index made one of `kind` (byte 56), the close naming that kind (byte 33)
+/// and the close's and tail's content hash made good again.
+pub(crate) fn with_final_index_of_kind(bytes: &[u8], kind: u8) -> Vec<u8> {
+    let known = TapeReader::open(bytes).unwrap();
+    let fin = known.pieces()[0].close.as_ref().unwrap().0.final_index;
+    let at = usize::try_from(fin.unwrap()).unwrap();
+    let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
+    let mut unknown = bytes.to_vec();
+    unknown[at + 56] = kind;
+    reseal(&mut unknown[at..at + len]);
+    // the close names the kind of the final index it points at
+    let close_at = usize::try_from(known.pieces()[0].close_offset.unwrap()).unwrap();
+    let close_len = u32::from_le_bytes(unknown[close_at + 8..close_at + 12].try_into().unwrap());
+    assert_eq!(unknown[close_at + 33], 1);
+    assert_eq!(
+        unknown[close_at + 40..close_at + 72],
+        content_hash(bytes, close_at)
+    );
+    unknown[close_at + 33] = kind;
+    let hash = content_hash(&unknown, close_at);
+    unknown[close_at + 40..close_at + 72].copy_from_slice(&hash);
+    // the tail states the hash too
+    let tail_at = bytes.len() - ww_tape::piece::TAIL_LEN;
+    unknown[tail_at + 56..tail_at + 88].copy_from_slice(&hash);
+    reseal(&mut unknown[tail_at..]);
+    reseal(&mut unknown[close_at..close_at + close_len as usize]);
+    unknown
+}
+
 /// A final index of a kind this build doesn't know (byte 56), its CRC good: the piece is found by its tail and names
 /// the kind, its blocks come from its checkpoints, or from a scan without any, and every track reads as before.
 #[test]
@@ -194,29 +223,7 @@ fn a_final_index_of_an_unknown_kind_is_skipped() {
         w.close().unwrap();
         let bytes = tape.to_vec().unwrap();
         let known = TapeReader::open(&bytes[..]).unwrap();
-        let fin = known.pieces()[0].close.as_ref().unwrap().0.final_index;
-        let at = usize::try_from(fin.unwrap()).unwrap();
-        let len = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap()) as usize;
-        let mut unknown = bytes.clone();
-        unknown[at + 56] = 4;
-        reseal(&mut unknown[at..at + len]);
-        // the close names the kind of the final index it points at
-        let close_at = usize::try_from(known.pieces()[0].close_offset.unwrap()).unwrap();
-        let close_len =
-            u32::from_le_bytes(unknown[close_at + 8..close_at + 12].try_into().unwrap());
-        assert_eq!(unknown[close_at + 33], 1);
-        assert_eq!(
-            unknown[close_at + 40..close_at + 72],
-            content_hash(&bytes, close_at)
-        );
-        unknown[close_at + 33] = 4;
-        let hash = content_hash(&unknown, close_at);
-        unknown[close_at + 40..close_at + 72].copy_from_slice(&hash);
-        // the tail states the hash too
-        let tail_at = bytes.len() - ww_tape::piece::TAIL_LEN;
-        unknown[tail_at + 56..tail_at + 88].copy_from_slice(&hash);
-        reseal(&mut unknown[tail_at..]);
-        reseal(&mut unknown[close_at..close_at + close_len as usize]);
+        let unknown = with_final_index_of_kind(&bytes, 4);
         let r = TapeReader::open(&unknown[..]).unwrap();
         let p = &r.pieces()[0];
         assert_eq!(

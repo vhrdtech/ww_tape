@@ -1553,48 +1553,35 @@ fn a_sink_of_one_piece_takes_no_cut_in_place() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A closed piece an earlier ww_tape wrote (`data/other-layout.wwt`, its second piece): this reader takes its blocks
-/// up to the close. Its tail is whole but ends no close this reader takes: a resume refuses and keeps every byte. Cut
-/// short anywhere in its close or tail, the end is torn: a resume cuts off the close and what follows, never a block
-/// before them.
+/// A closed piece whose close this reader refuses (rows of another length, its CRC good): its tail is whole but ends
+/// no close this reader takes, so a resume refuses and keeps every byte. Cut short anywhere in its close or tail, the
+/// end is torn: a resume cuts off the final index, the close and what follows, never a block before them.
 #[test]
-fn a_resume_of_another_layout_cuts_off_only_a_torn_end() {
-    let bytes =
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/data/other-layout.wwt"))
-            .unwrap();
-    let r = TapeReader::open(&bytes[..]).unwrap();
-    let p1 = r.pieces()[1].start as usize;
-    let piece = &bytes[p1..];
-    // the blocks by their headers: the close and the tail end it
-    let mut blocks = Vec::new();
-    let mut at = 0;
-    while at + 32 <= piece.len() {
-        let len = u32::from_le_bytes(piece[at + 8..at + 12].try_into().unwrap()) as usize;
-        blocks.push((at, piece[at + 5]));
-        at += len;
-    }
-    let close_at = blocks.iter().find(|(_, k)| *k == 8).unwrap().0;
-    let tail_at = blocks.iter().find(|(_, k)| *k == 9).unwrap().0;
+fn a_resume_of_a_refused_close_cuts_off_only_a_torn_end() {
+    let mut w = begin(0);
+    crate::reclose::write(&mut w, 0..20);
+    let mut piece = crate::reclose::close(w);
+    let (close_at, final_at) = {
+        let r = TapeReader::open(&piece[..]).unwrap();
+        let p = &r.pieces()[0];
+        let fin = p.close.as_ref().unwrap().0.final_index.unwrap();
+        (p.close_offset.unwrap() as usize, fin as usize)
+    };
+    assert!(final_at < close_at, "the final index before the close");
+    // the close's row length at +34
+    piece[close_at + 34..close_at + 36].copy_from_slice(&128u16.to_le_bytes());
+    crate::reader::reseal_block(&mut piece, close_at);
+    assert!(
+        TapeReader::open(&piece[..]).unwrap().pieces()[0]
+            .close_error
+            .is_some()
+    );
+    let tail_at = piece.len() - ww_tape::piece::TAIL_LEN;
     let resume = |cut: usize| {
         let mut sink = MemSink::new();
         sink.write_all(&piece[..cut]).unwrap();
         let tape = sink.tape();
-        let r = TapeWriter::resume_on(
-            sink,
-            WriterOptions {
-                // the layout the earlier ww_tape wrote: one copy of each definition
-                layout: Layout {
-                    definitions: ww_tape::StatePolicy {
-                        copies: exact_units::Count::new(1),
-                        ..ww_tape::StatePolicy::DEFAULT
-                    },
-                    ..Layout::UNALIGNED
-                },
-                producer: String::new(),
-                ..options(0)
-            },
-        )
-        .map(|(_, r)| r);
+        let r = TapeWriter::resume_on(sink, options(0)).map(|(_, r)| r);
         (r, tape.to_vec().unwrap())
     };
     match resume(piece.len()) {
@@ -1604,12 +1591,12 @@ fn a_resume_of_another_layout_cuts_off_only_a_torn_end() {
         }
         (other, _) => panic!("{other:?}"),
     }
-    for cut in [piece.len() - 1, piece.len() - 300, close_at + 10] {
+    for cut in [piece.len() - 1, tail_at + 10, tail_at - 10, close_at + 10] {
         let resumed = resume(cut).0.unwrap();
-        assert_eq!(resumed.kept_bytes, close_at as u64, "cut at {cut}");
+        assert_eq!(resumed.kept_bytes, final_at as u64, "cut at {cut}");
         assert_eq!(
             resumed.dropped_bytes,
-            (cut - close_at) as u64,
+            (cut - final_at) as u64,
             "cut at {cut}"
         );
     }

@@ -133,10 +133,13 @@ fn head_read_checks_the_header() {
         changed(0, b'X'),
         Err(SummaryError::NotSummary(NotSummary::Magic))
     );
-    assert_eq!(
-        changed(4, 2),
-        Err(SummaryError::NotSummary(NotSummary::Version(2)))
-    );
+    // an older version and a newer one alike
+    for v in [crate::VERSION - 1, crate::VERSION + 1] {
+        assert_eq!(
+            changed(4, v),
+            Err(SummaryError::NotSummary(NotSummary::Version(v)))
+        );
+    }
     assert_eq!(
         changed(5, crate::BlockKind::Events.to_u8()),
         Err(SummaryError::NotSummary(NotSummary::Kind(

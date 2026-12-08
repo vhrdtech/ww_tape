@@ -171,7 +171,7 @@ fn an_entry_longer_than_any_block_is_refused_before_reading() {
 }
 
 /// The block at `at` with its block CRC made good again.
-fn reseal_block(bytes: &mut [u8], at: usize) {
+pub(crate) fn reseal_block(bytes: &mut [u8], at: usize) {
     let len = ww_tape::block_len(&bytes[at..]).unwrap();
     let crc = crc32c(&[&bytes[at..at + len - 4]]);
     bytes[at + len - 4..at + len].copy_from_slice(&crc.to_le_bytes());

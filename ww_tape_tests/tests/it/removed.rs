@@ -211,43 +211,6 @@ fn golden_removed() {
     crate::reclose::golden(&bytes, "removed");
 }
 
-/// Files written before closes could name removed pieces (`data/before-removed/`, the fuzz seeds of that writer):
-/// every close reads, with no rows, and the chain of several pieces is whole. Their track definitions, written before
-/// TrackDef::items (TRACK-4), no longer decode, so the content check no longer holds for them.
-#[test]
-fn files_written_before_removed_rows_read() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/data/before-removed");
-    for (name, closes) in [
-        ("one-file-chain.wwt", None),
-        ("closed-four-times.wwt", Some(4)),
-        ("closed-with-a-close-summary.wwt", Some(3)),
-        ("golden-v1-index-piece.wwt", None),
-    ] {
-        let bytes = std::fs::read(dir.join(name)).unwrap();
-        let r = TapeReader::open(&bytes[..]).unwrap();
-        for (i, p) in r.pieces().iter().enumerate() {
-            assert!(
-                p.close_error.is_none(),
-                "{name} piece {i}: {:?}",
-                p.close_error
-            );
-            assert!(p.close.is_some() && p.is_closed(), "{name} piece {i}");
-            assert!(p.removed.is_empty(), "{name} piece {i}");
-        }
-        if let Some(n) = closes {
-            assert_eq!(r.closes(0).unwrap().len(), n, "{name}");
-        }
-        let c = r.chain().unwrap();
-        assert!(
-            !matches!(c.end, ww_tape::piece::ChainEnd::Unclosed),
-            "{name}: {c:?}"
-        );
-        if name == "one-file-chain.wwt" {
-            assert!(c.is_whole(), "{name}: {c:?}");
-        }
-    }
-}
-
 /// Pieces 1 and 2 left out of the chain `p`, its last piece given as `last_bytes`.
 fn without_1_2(p: &[Vec<u8>], last_bytes: &[u8]) -> Vec<u8> {
     let mut rest = p[0].clone();

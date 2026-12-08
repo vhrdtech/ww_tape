@@ -375,6 +375,19 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   `series.rs`, `grid_starts.rs`; fuzz target `tape-series-hostile` (rows against every head).
 - Docs: [Reading the timeline](docs/format.md#reading-the-timeline).
 
+### ✅ FMT-28 format-version-two
+
+- `VERSION` is 2. Version 2 is version 1 with the final index of FMT-22, FMT-23, FMT-24 and FMT-26.
+- A piece of any other version, older or newer, is listed with its version and refused (`ReadError::Version`).
+  Its head, entries, verify and `chain` are refused, as are a writer's, file writer's and chain's resume.
+- The goldens are named by version (`golden/v{VERSION}*.hex`); those of version 1 stay as fixtures.
+- `ww_tape_golden::check` compares a test's bytes against its golden; its update refuses to change a golden the
+  latest `v*` tag holds.
+- Lives in: `ww_tape` (`VERSION`, `reader`), `ww_tape_golden`.
+- Tested: `old_versions.rs` (every older golden and each tape of `tests/it/data/` refused), `ww_tape_golden` tests
+  (a released golden refused in a scratch repository).
+- Docs: [Versions and unknown blocks](docs/format.md#versions-and-unknown-blocks).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate

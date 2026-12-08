@@ -1,9 +1,7 @@
 //! The hash of a range of a track's chunks from the index ([TapeReader::range_hash]) against a fold that reads them.
 
-use std::path::Path;
 use ww_tape::ItemNum;
 use ww_tape::TrackId;
-use ww_tape::index::{RECORDS_TRACK_ID, STATE_TRACK_ID};
 
 use crate::definitions::base_defs;
 use crate::pieces::{chunk, column, records};
@@ -1097,8 +1095,8 @@ fn verify_refuses_a_chunk_its_index_lists_past_the_blocks() {
     assert!(!r.verify(i).map(|v| v.holds).unwrap());
 }
 
-/// A range hash over pieces whose head doesn't read says so (`RangeHash::headless`): the older layout's file, both
-/// heads lost to it, and a file of this layout with one head damaged; 0 over whole heads.
+/// A range hash over pieces whose head doesn't read says so (`RangeHash::headless`): one head damaged, then every
+/// head; 0 over whole heads.
 #[test]
 fn a_range_hash_over_pieces_without_a_head_says_so() {
     let (_, files) = write(PieceTapes::One, 0x5eed);
@@ -1126,19 +1124,24 @@ fn a_range_hash_over_pieces_without_a_head_says_so() {
         TrackHash::START,
     );
     assert_eq!(got.map(|g| g.headless).ok(), Some(1));
-    let other =
-        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/data/other-layout.wwt"))
-            .unwrap();
-    let r = TapeReader::open(&other[..]).unwrap();
-    let id = (0..r.pieces().len())
-        .flat_map(|i| r.entries(i).unwrap_or_default())
-        .map(|e| e.track_id)
-        .find(|t| *t != RECORDS_TRACK_ID && *t != STATE_TRACK_ID)
-        .unwrap();
+    // every head damaged
+    let mut bytes = files[0].clone();
+    let starts: Vec<usize> = TapeReader::open(&bytes[..])
+        .unwrap()
+        .pieces()
+        .iter()
+        .map(|p| p.start as usize)
+        .collect();
+    assert!(starts.len() > 1, "{starts:?}");
+    for s in starts {
+        bytes[s + 100] ^= 1;
+    }
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let id = id_of(t);
     let headless = (0..r.pieces().len())
         .filter(|i| r.head(*i).unwrap().head.is_none())
         .count() as u64;
-    assert!(headless > 0);
+    assert_eq!(headless, r.pieces().len() as u64);
     let g = r
         .range_hash(
             id,

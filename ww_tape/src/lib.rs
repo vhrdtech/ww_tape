@@ -15,7 +15,7 @@
 //! ```text
 //! off size field
 //!   0   4  magic "WWTP"
-//!   4  u8  version, 1
+//!   4  u8  version, 2
 //!   5  u8  kind: 1 records, 3 and up other kinds (BlockKind); 2 is reserved (RESERVED_KIND)
 //!   6 u16  flags. Bits 1 and 3 are part of the block contract, as len and the CRC are. Bit 1 (FLAG_REPEAT): the
 //!          block holds state records a writer put or copied, not data, and carries the seq of the block before it.
@@ -341,8 +341,9 @@ pub use writer::{
 
 /// `WWTP`
 pub const MAGIC: [u8; 4] = *b"WWTP";
-/// The format version: 1, the first.
-pub const VERSION: u8 = 1;
+/// The format version: 2. Version 1, written up to ww_tape 0.27, lays out the final index otherwise; a reader refuses
+/// a piece of any other version, older or newer ([reader::ReadError::Version]).
+pub const VERSION: u8 = 2;
 /// The wire version of this crate's saved types: [Describe] and the types it names.
 ///
 /// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
@@ -1089,7 +1090,7 @@ impl core::error::Error for BlockError {}
 /// A block read from bytes, CRC checked. Records are read in place, see [Block::records].
 #[derive(Copy, Clone, Debug)]
 pub struct Block<'b> {
-    /// The format version it was written with, [VERSION] or a later one.
+    /// The format version it was written with: [VERSION], or another whose body this reader doesn't read.
     pub version: u8,
     pub kind: BlockKind,
     pub seq: u64,

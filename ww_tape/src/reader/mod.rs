@@ -979,7 +979,7 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// How the pieces with a head link up ([Self::summary]); its indices are into [Self::pieces]. Reads each head an
-    /// open left for later.
+    /// open left for later. A piece of another format version is [ReadError::Version]: its head doesn't read.
     pub fn chain(&self) -> R<ChainReport, S> {
         let mut at = Vec::new();
         let mut s = Vec::new();
@@ -1006,7 +1006,7 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// How the block at piece `i`'s start read as its head. A closed piece found by its tail whose close names its
     /// ident has its head read here, on first need, and kept; [Self::chain], [Self::summary], [Self::verify] and every
-    /// lookup in the piece read it so.
+    /// lookup in the piece read it so. A piece of another format version is [ReadError::Version].
     pub fn head(&self, i: usize) -> R<&HeadRead, S> {
         self.head_of(self.pieces.get(i).ok_or(ReadError::NoPiece(i))?)
     }
@@ -1019,15 +1019,16 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(p.summary_of(self.head_of(p)?))
     }
 
-    /// How the block at piece `p`'s start read as its head: read now and kept, where the open left it.
+    /// How the block at piece `p`'s start read as its head: read now and kept, where the open left it. A piece of
+    /// another format version is [ReadError::Version]: its head would read with this version's layout.
     fn head_of<'p>(&self, p: &'p PieceInfo) -> R<&'p HeadRead, S> {
+        p.of_this_version()?;
         p.head_with(|at, n| self.read(at, n))
     }
 
     /// Piece `i`, one of this reader's version and an integrity level it handles.
     fn piece(&self, i: usize) -> R<&PieceInfo, S> {
         let p = self.pieces.get(i).ok_or(ReadError::NoPiece(i))?;
-        p.of_this_version()?;
         p.readable(self.head_of(p)?)?;
         Ok(p)
     }

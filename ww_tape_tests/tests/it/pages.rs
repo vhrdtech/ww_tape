@@ -125,17 +125,15 @@ fn a_scanned_piece_pages_its_entries() {
     assert!(c.page_entries(0, &pages[0]).is_err());
 }
 
-/// A piece whose final index was written before pages (`data/before-head-copies/`): its close names the index by kind
-/// 0, which this build doesn't read, so its tracks are paged from a scan, the same as a raw scan's; a scan pages each
-/// track's list as a scanned piece's, each page read again alone and checked by its row.
+/// A closed piece whose final index is of a kind this build doesn't read: its tracks are paged from a scan, the same
+/// as a raw scan's; a scan pages each track's list as a scanned piece's, each page read again alone and checked by its
+/// row.
 #[test]
-fn an_index_written_before_pages_is_skipped_and_a_scan_pages_its_lists() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/it/data/before-head-copies/head-copies.wwt");
-    let bytes = std::fs::read(path).unwrap();
+fn an_index_of_an_unknown_kind_is_skipped_and_a_scan_pages_its_lists() {
+    let bytes = crate::reserved::with_final_index_of_kind(&write(true), 4);
     let by_tail = TapeReader::open(&bytes[..]).unwrap();
     assert!(by_tail.pieces()[0].close.is_some());
-    assert_eq!(by_tail.pieces()[0].unknown_index, Some(0));
+    assert_eq!(by_tail.pieces()[0].unknown_index, Some(4));
     let scan = ww_tape::OpenOptions {
         medium: ww_tape::Medium::Raw,
         ..ww_tape::OpenOptions::default()

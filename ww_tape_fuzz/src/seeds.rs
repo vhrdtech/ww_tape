@@ -158,7 +158,7 @@ pub const FIXED_INPUTS: &[(&str, &str, &str)] = &[
     (
         "tape-reader",
         "salvage-misses-a-prefix-block",
-        "57575450010a00009c00000000000000000000000000000002000d60000000000202020202020202020202020202020201010101010101010101010101010101010101010101010101010101010101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000008e297a4457575450010100004500000002000000000000000000000002000d6000000000000008006d6564696105060014600000000000100000000200000000000201052aa15eba1357575450010100005100000001000000010000000000000000000000000000000000000000000000000000000000000000000000000060000000000000007d6ad47257575450010106004000000002000000000000000000000013d3c00b00000000000014600000000000000000010000000000000201052a0003000001dec8d0315757545001010600000000030000000000000002000d6000000000010109062803030303030303030303030303030303030303030303030303030303030303030303030303030303624adc215700000000000013d304040000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000057570000000000000000000057575450010100005100000001000000030000000000000002000d6000000000010109062803030303030303030303030303030303030303030303030303030303030303030303030303030303624adc215700000000000013d3",
+        "57575450020a00009c00000000000000000000000000000002000d60000000000202020202020202020202020202020201010101010101010101010101010101010101010101010101010101010101010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000060000000000000004fa2f21057575450020100004500000002000000000000000000000002000d6000000000000008006d6564696105060014600000000000100000000200000000000201052a84763c4f57575450020100005100000001000000010000000000000000000000000000000000000000000000000000000000000000000000000060000000000000007d6ad47257575450020106004000000002000000000000000000000013d3c00b00000000000014600000000000000000010000000000000201052a000300000127d8e3965757545002010600000000030000000000000002000d6000000000010109062803030303030303030303030303030303030303030303030303030303030303030303030303030303624adc215700000000000013d304040000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000057570000000000000000000057575450020100005100000001000000030000000000000002000d6000000000010109062803030303030303030303030303030303030303030303030303030303030303030303030303030303446461f85700000000000013d3",
     ),
     (
         "tape-grid",
@@ -209,27 +209,27 @@ fn golden(text: &str) -> Vec<Vec<u8>> {
         .collect()
 }
 
-const GOLDEN_V1: &str = include_str!("../../ww_tape/golden/v1.hex");
-const GOLDEN_CHUNKS: &str = include_str!("../../ww_tape/golden/v1-chunks.hex");
-const GOLDEN_INDEX: &str = include_str!("../../ww_tape/golden/v1-index.hex");
-const GOLDEN_PAYLOADS: &str = include_str!("../../ww_tape/golden/v1-payloads.hex");
-const GOLDEN_SAMPLES: &str = include_str!("../../ww_tape/golden/v1-samples.hex");
-const GOLDEN_SERIES: &str = include_str!("../../ww_tape/golden/v1-series.hex");
-const GOLDEN_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-summary.hex");
-const GOLDEN_GRID_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-grid-summary.hex");
-const GOLDEN_BIT_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v1-bit-summary.hex");
-const GOLDEN_TIMES: &str = include_str!("../../ww_tape/golden/v1-times.hex");
-const GOLDEN_KEYED: &str = include_str!("../../ww_tape/golden/v1-keyed.hex");
-const GOLDEN_CODED: &str = include_str!("../../ww_tape/golden/v1-coded.hex");
-const GOLDEN_BYTES: &str = include_str!("../../ww_tape/golden/v1-bytes.hex");
-const GOLDEN_CRC_ONLY: &str = include_str!("../../ww_tape/golden/v1-level-crc-only.hex");
-const GOLDEN_NONE: &str = include_str!("../../ww_tape/golden/v1-level-none.hex");
+const GOLDEN_V2: &str = include_str!("../../ww_tape/golden/v2.hex");
+const GOLDEN_CHUNKS: &str = include_str!("../../ww_tape/golden/v2-chunks.hex");
+const GOLDEN_INDEX: &str = include_str!("../../ww_tape/golden/v2-index.hex");
+const GOLDEN_PAYLOADS: &str = include_str!("../../ww_tape/golden/v2-payloads.hex");
+const GOLDEN_SAMPLES: &str = include_str!("../../ww_tape/golden/v2-samples.hex");
+const GOLDEN_SERIES: &str = include_str!("../../ww_tape/golden/v2-series.hex");
+const GOLDEN_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v2-summary.hex");
+const GOLDEN_GRID_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v2-grid-summary.hex");
+const GOLDEN_BIT_SUMMARY: &str = include_str!("../../ww_tape_summary/golden/v2-bit-summary.hex");
+const GOLDEN_TIMES: &str = include_str!("../../ww_tape/golden/v2-times.hex");
+const GOLDEN_KEYED: &str = include_str!("../../ww_tape/golden/v2-keyed.hex");
+const GOLDEN_CODED: &str = include_str!("../../ww_tape/golden/v2-coded.hex");
+const GOLDEN_BYTES: &str = include_str!("../../ww_tape/golden/v2-bytes.hex");
+const GOLDEN_CRC_ONLY: &str = include_str!("../../ww_tape/golden/v2-level-crc-only.hex");
+const GOLDEN_NONE: &str = include_str!("../../ww_tape/golden/v2-level-none.hex");
 /// The golden grids by their count of fixed axes.
 const GOLDEN_GRIDS: [(u32, &str); 4] = [
-    (1, include_str!("../../ww_tape/golden/v1-grid-1.hex")),
-    (2, include_str!("../../ww_tape/golden/v1-grid-2.hex")),
-    (5, include_str!("../../ww_tape/golden/v1-grid-5.hex")),
-    (31, include_str!("../../ww_tape/golden/v1-grid-31.hex")),
+    (1, include_str!("../../ww_tape/golden/v2-grid-1.hex")),
+    (2, include_str!("../../ww_tape/golden/v2-grid-2.hex")),
+    (5, include_str!("../../ww_tape/golden/v2-grid-5.hex")),
+    (31, include_str!("../../ww_tape/golden/v2-grid-31.hex")),
 ];
 
 /// Each block of a golden file as a seed of `target`.
@@ -267,7 +267,7 @@ fn golden_samples() -> Vec<Seed> {
         b.extend_from_slice(&count.to_le_bytes());
         b.extend_from_slice(&0u16.to_le_bytes());
         b.extend(unhex(hex.trim()));
-        out.push(seed("tape-samples", format!("golden-v1-samples-{i:02}"), b));
+        out.push(seed("tape-samples", format!("golden-v2-samples-{i:02}"), b));
     }
     out
 }
@@ -289,7 +289,7 @@ fn golden_series() -> Vec<Seed> {
             let n = out.len();
             out.push(seed(
                 "tape-series",
-                format!("golden-v1-series-{name}-{n:02}"),
+                format!("golden-v2-series-{name}-{n:02}"),
                 r.item.to_vec(),
             ));
         }
@@ -305,7 +305,7 @@ fn golden_grids() -> Vec<Seed> {
         let blocks = golden(text);
         out.push(seed(
             "tape-reader",
-            format!("golden-v1-grid-{n}"),
+            format!("golden-v2-grid-{n}"),
             blocks.concat(),
         ));
         for (i, b) in blocks.iter().enumerate() {
@@ -313,7 +313,7 @@ fn golden_grids() -> Vec<Seed> {
             if block.chunk().is_some() {
                 out.push(seed(
                     "tape-chunk",
-                    format!("golden-v1-grid-{n}-{i:02}"),
+                    format!("golden-v2-grid-{n}-{i:02}"),
                     b.clone(),
                 ));
                 continue;
@@ -330,7 +330,7 @@ fn golden_grids() -> Vec<Seed> {
                     let def = g.to_ww_bytes(&mut buf).expect("a grid fits a seed");
                     out.push(seed(
                         "tape-grid",
-                        format!("golden-v1-grid-{n}-def"),
+                        format!("golden-v2-grid-{n}-def"),
                         def.to_vec(),
                     ));
                 }
@@ -343,7 +343,7 @@ fn golden_grids() -> Vec<Seed> {
 /// The golden keyed piece: whole as a `tape-reader` input, each keyed record's item as a `tape-keyed` input.
 fn golden_keyed() -> Vec<Seed> {
     let piece = golden(GOLDEN_KEYED).concat();
-    let mut out = vec![seed("tape-reader", "golden-v1-keyed", piece.clone())];
+    let mut out = vec![seed("tape-reader", "golden-v2-keyed", piece.clone())];
     let mut rd = ww_tape::FileBlocks::with_recovery(&piece[..], ww_tape::Recovery::Prefix);
     while let Some(Ok(block)) = rd.next_block() {
         if !block.is_keyed() {
@@ -353,7 +353,7 @@ fn golden_keyed() -> Vec<Seed> {
             let n = out.len();
             out.push(seed(
                 "tape-keyed",
-                format!("golden-v1-keyed-{n:02}"),
+                format!("golden-v2-keyed-{n:02}"),
                 r.item.to_vec(),
             ));
         }
@@ -366,8 +366,8 @@ fn golden_keyed() -> Vec<Seed> {
 fn bytes_files() -> Vec<Seed> {
     let piece = golden(GOLDEN_BYTES).concat();
     let mut out = vec![
-        seed("tape-reader", "golden-v1-bytes", piece.clone()),
-        seed("tape-bytes", "golden-v1-bytes", piece),
+        seed("tape-reader", "golden-v2-bytes", piece.clone()),
+        seed("tape-bytes", "golden-v2-bytes", piece),
         seed(
             "tape-bytes",
             "chain",
@@ -411,7 +411,7 @@ fn golden_flags() -> Vec<Seed> {
         let n = out.len();
         out.push(seed(
             "tape-flags",
-            format!("golden-v1-series-runs-{n:02}"),
+            format!("golden-v2-series-runs-{n:02}"),
             input,
         ));
     }
@@ -1062,21 +1062,21 @@ fn seal_seeds() -> Vec<Seed> {
 pub fn all() -> Vec<Seed> {
     let mut out = vec![];
     let concat = |text: &str| golden(text).concat();
-    out.push(seed("tape-reader", "golden-v1-file", concat(GOLDEN_V1)));
-    out.push(seed("tape-reader", "golden-v1-coded", concat(GOLDEN_CODED)));
+    out.push(seed("tape-reader", "golden-v2-file", concat(GOLDEN_V2)));
+    out.push(seed("tape-reader", "golden-v2-coded", concat(GOLDEN_CODED)));
     out.push(seed(
         "tape-reader",
-        "golden-v1-level-crc-only",
+        "golden-v2-level-crc-only",
         concat(GOLDEN_CRC_ONLY),
     ));
     out.push(seed(
         "tape-reader",
-        "golden-v1-level-none",
+        "golden-v2-level-none",
         concat(GOLDEN_NONE),
     ));
     out.push(seed(
         "tape-reader",
-        "golden-v1-index-piece",
+        "golden-v2-index-piece",
         concat(GOLDEN_INDEX),
     ));
     out.extend(media_fixes());
@@ -1087,17 +1087,17 @@ pub fn all() -> Vec<Seed> {
     out.extend(chain_seeds());
     out.extend(torn_carry_seeds());
     out.extend(carried_tape_seeds());
-    out.extend(golden_blocks("tape-chunk", "v1-chunks", GOLDEN_CHUNKS));
-    out.extend(golden_blocks("tape-index", "v1-index", GOLDEN_INDEX));
+    out.extend(golden_blocks("tape-chunk", "v2-chunks", GOLDEN_CHUNKS));
+    out.extend(golden_blocks("tape-index", "v2-index", GOLDEN_INDEX));
     out.push(seed(
         "tape-index",
-        "golden-v1-index-piece",
+        "golden-v2-index-piece",
         concat(GOLDEN_INDEX),
     ));
     out.extend(index_fixes());
     out.extend(golden_blocks(
         "tape-payloads",
-        "v1-payloads",
+        "v2-payloads",
         GOLDEN_PAYLOADS,
     ));
     out.extend(golden_samples());
@@ -1108,18 +1108,18 @@ pub fn all() -> Vec<Seed> {
     out.extend(golden_keyed());
     out.extend(bytes_files());
     out.extend(encoding_seeds());
-    out.extend(golden_blocks("tape-summary", "v1-summary", GOLDEN_SUMMARY));
+    out.extend(golden_blocks("tape-summary", "v2-summary", GOLDEN_SUMMARY));
     out.extend(golden_blocks(
         "tape-summary",
-        "v1-grid-summary",
+        "v2-grid-summary",
         GOLDEN_GRID_SUMMARY,
     ));
     out.extend(golden_blocks(
         "tape-summary",
-        "v1-bit-summary",
+        "v2-bit-summary",
         GOLDEN_BIT_SUMMARY,
     ));
-    out.extend(golden_blocks("tape-times", "v1-times", GOLDEN_TIMES));
+    out.extend(golden_blocks("tape-times", "v2-times", GOLDEN_TIMES));
     out.extend(times_fixes());
     out.extend(grid_files());
     out.extend(stream("tape-runs", 0x5275_6e73_0000_0001));

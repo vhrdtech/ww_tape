@@ -303,55 +303,6 @@ fn a_full_piece_skips_the_copy_and_refuses_nothing() {
     assert!(r.verify(0).unwrap().holds);
 }
 
-/// A piece written by the writer before TRACK-6 (`data/before-head-copies/`, the recipe `piece(1024,
-/// Layout::UNALIGNED, 100, true)` at main 3be9dcb, its track definitions in the TRACK-4 shape): its close names its
-/// final index by kind 0, which this build doesn't read, so verify checks its hashes and rows without it; a scan reads
-/// it, its layout and producer put once; the same recipe now adds their copies.
-#[test]
-fn a_piece_written_before_head_copies_reads() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/it/data/before-head-copies/head-copies.wwt");
-    let bytes = std::fs::read(path).unwrap();
-    let by_tail = TapeReader::open(&bytes[..]).unwrap();
-    assert_eq!(by_tail.pieces().len(), 1);
-    let v = by_tail.verify(0).unwrap();
-    assert_eq!((v.holds, v.final_unknown), (true, Some(0)));
-    let scan = ww_tape::OpenOptions {
-        medium: Medium::Raw,
-        ..ww_tape::OpenOptions::default()
-    };
-    let r = TapeReader::open_with(&bytes[..], scan).unwrap();
-    assert_eq!(r.pieces().len(), 1);
-    let at = r.definitions_at(0, u64::MAX).unwrap();
-    for slot in [
-        Slot::Layout,
-        Slot::Producer,
-        Slot::Track {
-            number: TrackNum::new(9),
-        },
-    ] {
-        assert!(at.items.contains_key(&slot), "{slot:?}");
-    }
-    for slot in [Slot::Layout, Slot::Producer] {
-        assert_eq!(writes_of(&bytes, slot).len(), 1, "{slot:?}");
-    }
-    let now = piece(1024, Layout::UNALIGNED, 100, true);
-    assert_ne!(bytes, now);
-    // the puts differ only by the layout's policy, which now asks for two copies, by the wire version the track's
-    // definition now states (TRACK-14), one byte more, and by the producer's wire line, two more
-    let head = |b: &[u8]| u32::from_le_bytes(b[8..12].try_into().unwrap()) as usize;
-    assert_eq!(
-        bytes[..head(&bytes)],
-        now[..head(&now)],
-        "the head is the same"
-    );
-    assert_eq!(
-        first_data(&bytes) + 3,
-        first_data(&now),
-        "the puts take the same bytes but the wire version"
-    );
-}
-
 /// Under the default policies a piece far under 1 MiB, its first 4 KiB lost, still names every definition, and a raw
 /// walk from past the loss with no gap rules of a medium layer takes them at the layout's first copy, 4 KiB on: a
 /// blank sector after it is a gap the data goes on after.
