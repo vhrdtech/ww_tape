@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.28.1] - 2026-12-08
+
 ### Features
 
 - `just coverage`: line coverage of the nextest suite, lcov and a table per crate in `target/coverage/` (REPO-87).
