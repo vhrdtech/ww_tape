@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-08
+
 ### Features
 
 - `series_timeline` of a piece stating stretches reads only the stretch rows again, no entries or heads (FMT-27).
