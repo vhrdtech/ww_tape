@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-08
+
 ### Breaking
 
 - Tapes of format version 1, written up to 0.27, are refused (`ReadError::Version`); record them again (FMT-28).
