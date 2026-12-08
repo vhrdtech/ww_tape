@@ -11,6 +11,9 @@ benchmarks, golden files and book pages.
 ### Breaking
 
 - Tapes of format version 1, written up to 0.27, are refused (`ReadError::Version`); record them again (FMT-28).
+### Features
+
+- `just coverage`: line coverage of the nextest suite, lcov and a table per crate in `target/coverage/` (REPO-87).
 
 ## [0.27.1] - 2026-12-08
 

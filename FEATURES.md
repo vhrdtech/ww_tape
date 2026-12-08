@@ -1285,6 +1285,15 @@ Crates, checks, fuzzing and benches.
 - Clippy's pedantic and cargo groups are on.
 - Lives in: `spirit_level.toml`, `Cargo.toml` (`[workspace.lints]`), `ww_tape_testalloc`.
 
+### ✅ REPO-87 test-coverage
+
+- `just coverage` runs nextest under cargo-llvm-cov: lcov in `target/coverage/lcov.info`, and line coverage per crate
+  as a Markdown table (`ww-tape-coverage`).
+- CI's coverage job uploads the lcov to Codecov, puts the table in the job summary and keeps the lcov as an artifact.
+- Doctests are not measured: cargo-llvm-cov runs them only on a nightly rustdoc.
+- Lives in: `justfile` (`coverage`), `ww_tape_coverage`, `.github/workflows/ci.yml` (`coverage`).
+- Tested: `ww_tape_coverage` unit tests and `tests/it/main.rs` (the binary on an lcov file).
+
 ## Dropped and superseded
 
 Nothing yet.

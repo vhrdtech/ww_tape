@@ -1,6 +1,7 @@
 name: CI
 
-# The checks of `just lint` (spl check among them), `just test`, `just check` and `just book-check`, one job each.
+# The checks of `just lint` (spl check among them), `just test`, `just check`, `just coverage` and `just book-check`, one
+# job each.
 
 on:
   merge_group:
@@ -107,6 +108,34 @@ jobs:
       - run: cargo nextest run --workspace --all-targets --profile ci
       # nextest does not run doctests
       - run: cargo test --workspace --doc
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    env:
+      NEXTEST_PROFILE: ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          components: llvm-tools
+      # uv runs the book kit's `vz check` in ww_tape_tests (book_frame)
+      - uses: astral-sh/setup-uv@v10.2.0
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest,cargo-llvm-cov@0.9.2,just
+      # nextest under cargo-llvm-cov: target/coverage/lcov.info and the table per crate in target/coverage/summary.md
+      - run: just coverage
+      - run: cat target/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lcov
+          path: target/coverage/lcov.info
+      - uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: target/coverage/lcov.info
+          fail_ci_if_error: false
 
   wasm:
     name: positional reader on wasm32

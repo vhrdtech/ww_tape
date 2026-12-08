@@ -7,11 +7,10 @@ Guidance for AI code assistants working in this repository.
 ww_tape is the tape format of [WireWeaver](https://github.com/vhrdtech/wire_weaver): tracks of typed records in
 self-checking, variable-length blocks, for live feeds, log files and raw media. It is layer 3 (storage) of WireWeaver.
 
-It takes [shrink_wrap](https://github.com/romixlab/shrink_wrap) and
-[exact_units](https://github.com/romixlab/exact_units) by git, and `ww_version` from
-[ww_base](https://github.com/vhrdtech/ww_base). Of the framework it needs only one dev-dependency,
-`wire_weaver_evolution`, for the API snapshot check. WireWeaver (the link tap, the client's recorder, `ww explain`) and
-applications take it by git.
+It takes [shrink_wrap](https://github.com/romixlab/shrink_wrap) and [exact_units](https://github.com/romixlab/exact_units)
+by git, and `ww_version` from [ww_base](https://github.com/vhrdtech/ww_base). Of the framework it needs only one
+dev-dependency, `wire_weaver_evolution`, for the API snapshot check. WireWeaver (the link tap, the client's recorder,
+`ww explain`) and applications take it by git.
 
 Read the pages in the order of the nav in `zensical.toml`; `docs/format.md` is the reference, block by block. The
 exact byte layouts are in the module docs (`ww_tape/src/lib.rs`, each `mod.rs`), authoritative where docs are unclear.
@@ -66,6 +65,7 @@ just test --changed   # the crates changed against main and their dependents; be
 just test             # everything: nextest, doctests, just check, a smoke run of every fuzz target
 just lint             # fmt, cargo sort -w -g, typos, clippy, rustdoc -D warnings, just api-check, spl check
 just check            # the reader, writer, chain and codecs for wasm32 without std (READ-1)
+just coverage         # nextest under cargo-llvm-cov: lcov and ww_tape_coverage's table per crate in target/coverage/
 just api-check        # ww_tape's version and wire line against ww_tape/api_snapshots/; skipped without `ww`
 just fuzz-tape-<target>   # one fuzz target until stopped, with its libFuzzer limits
 just tape-golden-update   # rewrite golden/*.hex after a deliberate format change
@@ -79,7 +79,7 @@ just book-refs            # vz prep: checks docs/glossary.toml, indexes the code
 - Single test: `cargo nextest run -p ww_tape <test>` (`-p ww_tape_tests` for an integration test).
 - Plain `cargo sort` flattens grouped tables: always pass `-w -g`.
 - Project words go into `typos.toml`.
-- CI (`.github/workflows/ci.yml`) fails on any warning.
+- CI (`.github/workflows/ci.yml`) fails on any warning; its coverage job uploads to Codecov, the table in the job summary.
 - `ww_tape`, `ww_tape_codecs`, `ww_tape_summary`, `ww_tape_mux`, `ww_tape_fuzz` and `ww_tape_tests` build at opt-level
   3 in tests: the hostile streams decode a million blocks, the mux tests resume at every block boundary.
 

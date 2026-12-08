@@ -482,7 +482,7 @@ desc = "Fuzz target bodies, hostile block builders and the seeds"
 allow = ["codecs", "core", "summary", "mux", "fs", "tests", "fuzz"]
 
 [map.layers.tests]
-desc = "Integration tests through the public API and the book's code blocks, and the counting allocator of tests and tools"
+desc = "Integration tests through the public API and the book's code blocks, the counting allocator of tests and tools, the coverage table"
 allow = ["codecs", "core", "summary", "mux", "fs", "examples", "tests"]
 
 [map.layers.benches]
@@ -512,6 +512,7 @@ ww_tape_tests = { layer = "tests" }
 ww_tape_golden = { layer = "tests" }
 ww_tape_testalloc = { layer = "tests", unsafe = true }
 ww_tape_book_outputs = { layer = "tests" }
+ww_tape_coverage = { layer = "tests" }
 ww_tape_bench_report = { layer = "benches" }
 ww_tape_bench = { layer = "benches" }
 ww_tape_benchmarks = { layer = "benches" }

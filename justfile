@@ -56,6 +56,15 @@ check:
     RUSTFLAGS="-D warnings" cargo check -p ww_tape_summary --no-default-features --target wasm32-unknown-unknown
     cargo check -p ww_tape_codecs --no-default-features --target wasm32-unknown-unknown
 
+# nextest (unit and golden tests, the seed replay of every fuzz target, the hostile streams) under cargo-llvm-cov, which
+# needs the llvm-tools component. Doctests are not measured: cargo-llvm-cov runs them only on a nightly rustdoc.
+# Line coverage of the tests: target/coverage/lcov.info, and the table per crate in target/coverage/summary.md
+coverage:
+    mkdir -p target/coverage
+    NEXTEST_PROFILE=coverage cargo llvm-cov nextest --workspace --all-targets --lcov --output-path target/coverage/lcov.info
+    cargo run -q -p ww_tape_coverage -- target/coverage/lcov.info > target/coverage/summary.md
+    cat target/coverage/summary.md
+
 # Format, manifests, spelling, clippy and rustdoc as CI runs them, warnings are errors; then `just api-check` and
 # every lint of spirit_level.toml (`spl check`)
 lint: fmt-check

@@ -3,7 +3,13 @@
 [profile.default]
 slow-timeout = { period = "15s", terminate-after = 2 }
 
-# CI runners (and coverage instrumentation) are slower: never less time than the default
+# CI runners are slower: never less time than the default
 [profile.ci]
 slow-timeout = { period = "15s", terminate-after = 2 }
+fail-fast = false
+
+# just coverage: instrumented code runs two to three times slower, and the drive example's whole-hour tests take
+# 12 to 16 s plain, so the hang detector kills after 120 s
+[profile.coverage]
+slow-timeout = { period = "30s", terminate-after = 4 }
 fail-fast = false

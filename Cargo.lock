@@ -1561,6 +1561,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ww_tape_coverage"
+version = "0.28.0"
+
+[[package]]
 name = "ww_tape_figures"
 version = "0.28.0"
 dependencies = [
