@@ -223,6 +223,8 @@ impl Writer {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["follow::follow_child", "--exact", "--nocapture"])
             .env_clear()
+            // an instrumented run (just coverage) names where the child writes its profile
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|f| ("LLVM_PROFILE_FILE", f)))
             .env(CHILD_DIR_ENV, dir)
             .env(CHILD_OP_ENV, op)
             .stdin(Stdio::piped())

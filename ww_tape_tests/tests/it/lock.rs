@@ -55,6 +55,8 @@ fn child(path: &Path, op: &str) -> Command {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
     cmd.args(["lock::lock_child", "--exact", "--nocapture"])
         .env_clear()
+        // an instrumented run (just coverage) names where the child writes its profile
+        .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|f| ("LLVM_PROFILE_FILE", f)))
         .env(CHILD_ENV, path)
         .env(CHILD_OP_ENV, op)
         .stdin(Stdio::null());
