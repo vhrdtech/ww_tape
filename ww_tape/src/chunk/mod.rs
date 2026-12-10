@@ -904,6 +904,24 @@ pub(crate) fn restamp(block: &mut [u8]) -> Result<(), ChunkHeadError> {
     Ok(())
 }
 
+/// Give the good chunk block `block` the track number `number`, its head CRC and block CRC rewritten from the segment
+/// CRCs it holds ([restamp]). An error says why the block's head is out of range; nothing is written then.
+pub(crate) fn set_track_number(block: &mut [u8], number: TrackNum) -> Result<(), ChunkHeadError> {
+    let mut copy = [0u8; size_of::<HeadLayout>()];
+    let head = block.get(..copy.len()).ok_or(ChunkHeadError::BadHead)?;
+    copy.copy_from_slice(head);
+    let (h, _) = HeadLayout::mut_from_prefix(block)
+        .ok()
+        .ok_or(ChunkHeadError::BadHead)?;
+    h.fixed.track_number = U32::new(number.get());
+    restamp(block).inspect_err(|_| {
+        // the head as it was: an error writes nothing
+        if let Some(head) = block.get_mut(..copy.len()) {
+            head.copy_from_slice(&copy);
+        }
+    })
+}
+
 /// Fill the segment CRCs and the block CRC of the chunk block `block` marked
 /// [FLAG_PAYLOAD_UNCHECKED](crate::FLAG_PAYLOAD_UNCHECKED), clear the mark and rewrite its head CRC: the block a
 /// writer of [Integrity::Full](crate::Integrity::Full) writes from the same chunk. An error says why the block's head
