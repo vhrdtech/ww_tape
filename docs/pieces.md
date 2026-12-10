@@ -214,3 +214,7 @@ file:
 The items of a subset keep their [[item numbers]] and [[ticks]], so a reference to an item stays valid. To write one, an
 application holds the kept tracks' definitions, puts their state and writes the chosen blocks through its own writer. It
 renumbers each block into the subset's session with [`ww_tape::set_id`].
+
+A track copied into another tape whose definitions number it otherwise keeps its chunks too. [`ww_tape::set_track`]
+gives each chunk and summary block the track's number there. A chunk's [[unit hash]] leaves the number out, so the
+copy ends with the original's [[track hash]].

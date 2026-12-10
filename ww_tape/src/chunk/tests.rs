@@ -1136,3 +1136,45 @@ fn a_torn_or_corrupt_prefix_is_refused() {
         "the damage is past the prefix"
     );
 }
+
+/// [set_track](crate::set_track) gives a chunk another track number: the block reads, the head names the new
+/// number, only the number and the CRCs change, and the unit hash stays the same.
+#[test]
+fn set_track_changes_the_number_and_the_crcs_only() {
+    let (head, cols) = events(0, 5);
+    let good = encode(&head, &event_columns(&cols), 3, 0);
+    let unit = |bytes: &[u8]| {
+        let b = Block::read(bytes).unwrap();
+        let c = b.chunk().unwrap();
+        crate::TrackHash::chunk_unit(&c, &crate::piece::payload_hash(c.payload()))
+    };
+    let mut moved = good.clone();
+    crate::set_track(&mut moved, TrackNum::new(77)).unwrap();
+    let b = Block::read(&moved).unwrap();
+    assert_eq!(b.chunk().unwrap().head().track_number, TrackNum::new(77));
+    assert_eq!(b.chunk().unwrap().head().track_id, head.track_id);
+    assert_eq!(
+        unit(&moved),
+        unit(&good),
+        "the unit hash leaves the number out"
+    );
+    let n = good.len();
+    let changed: Vec<usize> = (0..n).filter(|i| good[*i] != moved[*i]).collect();
+    assert!(
+        changed
+            .iter()
+            .all(|i| (28..32).contains(i) || (36..40).contains(i) || *i >= n - 4),
+        "only the head CRC, the number and the block CRC change: {changed:?}"
+    );
+    let mut back = moved.clone();
+    crate::set_track(&mut back, head.track_number).unwrap();
+    assert_eq!(back, good, "the old number gives the old bytes");
+    let mut torn = good.clone();
+    torn[n / 2] ^= 1;
+    let before = torn.clone();
+    assert_eq!(
+        crate::set_track(&mut torn, TrackNum::new(77)),
+        Err(BlockError::BadCrc)
+    );
+    assert_eq!(torn, before, "a damaged block is left as it was");
+}

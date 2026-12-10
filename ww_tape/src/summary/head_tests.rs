@@ -557,3 +557,60 @@ fn a_bits_head_has_its_fields_and_no_scale() {
         assert_eq!(bit_node_len(shift), node, "shift {shift}");
     }
 }
+
+/// [set_track](crate::set_track) gives a summary block another track number: it reads with the new number and the
+/// rest of its head and body as they were; another kind of block is refused.
+#[test]
+fn set_track_renumbers_a_summary() {
+    let h = SummaryHead {
+        track_id: TrackId::new(9),
+        track_number: TrackNum::new(2),
+        tree: Tree::Events,
+        level: 0,
+        node_shift: 11,
+        layout: Layout::Events(EventFields::default()),
+        first_item: ItemNum::new(0),
+        items: 5000,
+        first_tick: 0,
+        last_tick: 90,
+        latest_end: 90,
+        tile: crate::TileCoords::NONE,
+    };
+    let len = summary_len(&h).unwrap();
+    let mut b = vec![0u8; len];
+    let mut w = SummaryWriter::new(&mut b, id(7), &h).unwrap();
+    w.body_mut().fill(0x33);
+    assert_eq!(w.finish(), len);
+    let good = b.clone();
+    crate::set_track(&mut b, TrackNum::new(31)).unwrap();
+    let block = Block::read(&b).unwrap();
+    assert_eq!(
+        block.summary_head(),
+        Some(SummaryHead {
+            track_number: TrackNum::new(31),
+            ..h
+        })
+    );
+    let changed: Vec<usize> = (0..len).filter(|i| good[*i] != b[*i]).collect();
+    assert!(
+        changed
+            .iter()
+            .all(|i| (40..44).contains(i) || *i >= len - 4),
+        "only the number and the block CRC change: {changed:?}"
+    );
+    let mut records = vec![0u8; 256];
+    let mut r = crate::BlockWriter::new(
+        &mut records,
+        crate::BlockKind::Records,
+        id(8),
+        &[ClockNum::new(1)],
+    )
+    .unwrap();
+    r.push_describe(&[&[1, 2, 3]]).unwrap();
+    let n = r.finish();
+    records.truncate(n);
+    assert_eq!(
+        crate::set_track(&mut records, TrackNum::new(3)),
+        Err(BlockError::NotChunk)
+    );
+}

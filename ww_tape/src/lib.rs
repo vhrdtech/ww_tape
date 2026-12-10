@@ -1175,6 +1175,37 @@ pub fn set_id(block: &mut [u8], id: BlockId) -> Result<(), BlockError> {
     restamp(block, id, 0, Reread::Whole)
 }
 
+/// Give the whole, good chunk or summary block `block` the track number `number` and rewrite its CRCs; nothing else
+/// changes.
+///
+/// It serves a copy of a track into another tape, whose definitions number the track otherwise. A chunk's unit hash
+/// leaves the number out, so the copy folds into the track's hash as the original did. Another kind of block, or a
+/// summary of a tree this build doesn't know: [BlockError::NotChunk].
+pub fn set_track(block: &mut [u8], number: TrackNum) -> Result<(), BlockError> {
+    let b = Block::read(block)?;
+    if b.len() != block.len() {
+        return Err(BlockError::BadLength(
+            u32::try_from(block.len()).unwrap_or(u32::MAX),
+        ));
+    }
+    let (chunk, summary) = (b.is_chunk() && b.body_known(), b.summary_head().is_some());
+    if chunk {
+        return chunk::set_track_number(block, number).map_err(BlockError::Chunk);
+    }
+    if !summary {
+        return Err(BlockError::NotChunk);
+    }
+    let short = BlockError::Short {
+        needed: HEADER_LEN + CRC_LEN,
+    };
+    if !summary::set_track_number(block, number) {
+        return Err(short);
+    }
+    let (covered, crc) = block.split_last_chunk_mut::<CRC_LEN>().ok_or(short)?;
+    *crc = CRC.checksum(covered).to_le_bytes();
+    Ok(())
+}
+
 /// [set_id] of a block whose CRCs are known good, read whole once already: only its header and a chunk's head are
 /// read again, no pass over its payload or records.
 #[cfg(feature = "alloc")]

@@ -692,6 +692,16 @@ fn scale_bytes<'a>(
     }
 }
 
+/// Write the track number `number` into the head of the summary block `block`; its block CRC is the caller's to
+/// rewrite. False, with nothing written, when `block` is shorter than a head.
+pub(crate) fn set_track_number(block: &mut [u8], number: TrackNum) -> bool {
+    let Ok((h, _)) = HeadLayout::mut_from_prefix(block) else {
+        return false;
+    };
+    h.track_number = U32::new(number.get());
+    true
+}
+
 /// Bytes of a summary block with `head`.
 pub fn summary_len(head: &SummaryHead) -> Result<usize, SummaryError> {
     let mut scale = [0u8; SCALE_LEN_MAX];

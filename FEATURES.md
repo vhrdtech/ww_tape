@@ -698,6 +698,16 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Docs: [Groups of puts](docs/format.md#groups-of-puts),
   [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts).
 
+### ✅ WRITE-18 copy-track-renumbered
+
+- `ww_tape::set_track` gives a whole, good chunk or summary block another track number and rewrites its CRCs.
+- Nothing else of the block changes; a damaged block is refused and left as it was.
+- A chunk's unit hash leaves the number out, so a track copied into another tape under its own number hashes the same.
+- Lives in: `ww_tape::set_track`, `chunk::set_track_number`, `summary::set_track_number`.
+- Tested: `chunk::tests::set_track_changes_the_number_and_the_crcs_only`, `summary::head_tests::set_track_renumbers_a_summary`.
+- Docs: [Clones and subsets of a file](docs/pieces.md#clones-and-subsets-of-a-file).
+- Refs: eventfull's run references copy a run's tracks between project files with it (P2555).
+
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.
