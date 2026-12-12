@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.28.2] - 2026-12-12
+
 ### Features
 
 - `set_track` gives a chunk or summary block another track number, its CRCs rewritten (WRITE-18).
