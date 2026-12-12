@@ -9,6 +9,7 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `set_track` gives a chunk or summary block another track number, its CRCs rewritten (WRITE-18).
+- Piece files take a label after the seq, `00000042-2026-12-12.wwt`, set with `FilePieces::set_next_label` (FS-4).
 
 ## [0.28.1] - 2026-12-08
 

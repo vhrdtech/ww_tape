@@ -5,7 +5,8 @@
 //!   file appended to in place, or a file that holds every piece of a chain. Whether a piece is open, closed or torn
 //!   is read from its bytes (its close and tail), never from its name.
 //! - [FilePieces] keeps the pieces of a [PieceChain](ww_tape::PieceChain) in files: each piece a file of a directory,
-//!   named by its seq ([piece_name]), or every piece in one file.
+//!   named by its seq ([piece_name]) and a label the caller gives with the cut (`00000042-2026-12-12.wwt`), or every
+//!   piece in one file.
 //! - [FileSource] reads a file back, a closed piece or any tape, as a [ByteSource](ww_tape::ByteSource).
 //! - [writer] opens a [TapeWriter](ww_tape::TapeWriter) on a path: [writer::create], [writer::append],
 //!   [writer::resume], [writer::cut]; [writer::seal] raises a closed file to
@@ -62,4 +63,4 @@ pub mod writer;
 
 pub use chain::piece_name;
 pub use lock::{FsWarning, SharedFs};
-pub use sink::{FilePieces, FileSink, FileSource, FsError};
+pub use sink::{FilePieces, FileSink, FileSource, FsError, LabelRefused};

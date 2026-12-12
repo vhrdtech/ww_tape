@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use ww_tape::reader::ByteSource;
 use ww_tape::sink::{BaseRefused, PieceStore, TapeSink, check_base};
 
-use crate::chain::piece_name;
+use crate::chain::{LABEL_BYTES_MAX_DEFAULT, check_label, piece_files, piece_name_labelled};
 use crate::lock::{self, FsWarning, Locked, Open};
 
 /// Why a [FileSink], [FilePieces] or [FileSource] failed or refused.
@@ -43,6 +43,30 @@ pub enum FsError {
     /// The file at `path` is mapped ([crate::mapped]) and Windows refuses to cut a mapped file
     /// (`ERROR_USER_MAPPED_FILE`): a resume cuts its torn end once every mapping of it, in any process, is gone.
     Mapped(PathBuf),
+    /// A label for a piece file's name that [crate::chain::check_label] refuses.
+    Label { label: String, why: LabelRefused },
+}
+
+/// Why a label of a piece file's name is refused ([FsError::Label]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LabelRefused {
+    /// The label is empty: a name without one has no label.
+    Empty,
+    /// The label is `len` bytes, past the `max` of [FilePieces::label_bytes_max].
+    TooLong { len: usize, max: usize },
+    /// The label holds a path separator, a control character or one Windows refuses in a file name.
+    Char(char),
+}
+
+impl core::fmt::Display for LabelRefused {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "empty"),
+            Self::TooLong { len, max } => write!(f, "{len} bytes, at most {max}"),
+            Self::Char(c) => write!(f, "{c:?} is not allowed in a file name"),
+        }
+    }
 }
 
 impl core::fmt::Display for FsError {
@@ -57,6 +81,7 @@ impl core::fmt::Display for FsError {
             Self::NoPiece(p) => write!(f, "{}: no piece to resume", p.display()),
             Self::ReadOnly(p) => write!(f, "{}: on a read-only file system", p.display()),
             Self::Mapped(p) => write!(f, "{}: mapped by a reader, not cut", p.display()),
+            Self::Label { label, why } => write!(f, "piece label {label:?}: {why}"),
             Self::Whole(p) => write!(
                 f,
                 "{}: a file keeps every byte, its front is not freed",
@@ -365,34 +390,105 @@ fn read_file_at(mut file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> 
 
 /// Piece files: a [PieceStore] of [FileSink]s keyed by a piece's seq, each piece a file of a directory, or every
 /// key the one file that holds all pieces of a chain.
+///
+/// A piece file of a directory is named by its seq, and by a label after it when the caller gave one with the cut
+/// ([FilePieces::set_next_label]): `00000042-2026-12-12.wwt`. The seq is what a name is read by; a name without a
+/// label reads as before, and a chain may hold both.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FilePieces(Names);
+pub struct FilePieces {
+    names: Names,
+    next_label: Option<String>,
+    label_bytes_max: usize,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Names {
-    /// Key `seq` is `dir/`[piece_name] (`seq`)
+    /// Key `seq` is a file of `dir`: [crate::piece_name] (`seq`), or its labelled name
     Dir(PathBuf),
     /// Every key is this file
     File(PathBuf),
 }
 
 impl FilePieces {
-    /// The pieces in `dir` (which must exist), key `seq` the file `dir/`[piece_name] (`seq`).
+    /// The pieces in `dir` (which must exist), key `seq` the file `dir/`[crate::piece_name] (`seq`), or the file of that
+    /// seq with a label after it.
     pub fn new(dir: &Path) -> Self {
-        Self(Names::Dir(dir.to_path_buf()))
+        Self::with(Names::Dir(dir.to_path_buf()))
     }
 
     /// The one file `path` under every key: the file of a chain whose pieces are all in one
-    /// ([PieceTapes::One](ww_tape::PieceTapes::One)).
+    /// ([PieceTapes::One](ww_tape::PieceTapes::One)). Labels are not used: the file has the caller's name.
     pub fn file(path: &Path) -> Self {
-        Self(Names::File(path.to_path_buf()))
+        Self::with(Names::File(path.to_path_buf()))
     }
 
-    /// The file of `key`.
+    fn with(names: Names) -> Self {
+        Self {
+            names,
+            next_label: None,
+            label_bytes_max: LABEL_BYTES_MAX_DEFAULT,
+        }
+    }
+
+    /// The longest label [Self::set_next_label] takes, in bytes ([LABEL_BYTES_MAX_DEFAULT] unless set).
+    pub fn label_bytes_max(&self) -> usize {
+        self.label_bytes_max
+    }
+
+    /// Take labels of up to `max` bytes. A name already written with a longer one still reads
+    /// ([crate::chain::LABEL_BYTES_READ_MAX]).
+    #[must_use]
+    pub fn with_label_bytes_max(mut self, max: usize) -> Self {
+        self.label_bytes_max = max;
+        self
+    }
+
+    /// Name the next piece file created after its seq with `label` (None: by its seq only), such as the day the
+    /// piece holds. Call it before the cut that creates the piece
+    /// ([PieceChain::store_mut](ww_tape::PieceChain::store_mut)); the piece takes it once and the next one starts
+    /// without. A chain whose pieces are in one file ([FilePieces::file]) ignores it.
+    ///
+    /// A label that is empty, longer than [Self::label_bytes_max] or holds a path separator or another character a
+    /// file name can't ([crate::chain::check_label]) is [FsError::Label], and the label set before stays.
+    pub fn set_next_label(&mut self, label: Option<&str>) -> Result<(), FsError> {
+        if let Some(label) = label {
+            check_label(label, self.label_bytes_max)?;
+        }
+        self.next_label = label.map(str::to_owned);
+        Ok(())
+    }
+
+    /// The label set for the next piece.
+    pub fn next_label(&self) -> Option<&str> {
+        self.next_label.as_deref()
+    }
+
+    /// The file of `key`: the piece file there with its seq, whatever its label; when there is none, the file a
+    /// piece of `key` is created as (with the label set for the next piece).
     pub fn path_of(&self, key: u64) -> PathBuf {
-        match &self.0 {
-            Names::Dir(dir) => dir.join(piece_name(key)),
+        match &self.names {
+            Names::Dir(dir) => match Self::existing(dir, key) {
+                Ok(Some(path)) => path,
+                _ => dir.join(piece_name_labelled(key, self.next_label.as_deref())),
+            },
             Names::File(path) => path.clone(),
+        }
+    }
+
+    /// The lowest-named file of the directory with seq `key`.
+    fn existing(dir: &Path, key: u64) -> Result<Option<PathBuf>, FsError> {
+        Ok(piece_files(dir)?
+            .into_iter()
+            .find(|f| f.seq == key)
+            .map(|f| f.path))
+    }
+
+    /// Like [Self::path_of], a failure to list the directory returned.
+    fn path_for(&self, key: u64) -> Result<PathBuf, FsError> {
+        match &self.names {
+            Names::Dir(dir) => Ok(Self::existing(dir, key)?
+                .unwrap_or_else(|| dir.join(piece_name_labelled(key, self.next_label.as_deref())))),
+            Names::File(path) => Ok(path.clone()),
         }
     }
 }
@@ -407,17 +503,26 @@ impl PieceStore for FilePieces {
         seq
     }
 
+    /// A new file for `key` named with the label set for the next piece; refused ([FsError::Exists]) when a file of
+    /// that seq is there, under any label.
     fn create(&mut self, key: &u64) -> Result<FileSink, FsError> {
-        FileSink::create(&self.path_of(*key))
+        if let Names::Dir(dir) = &self.names
+            && let Some(path) = Self::existing(dir, *key)?
+        {
+            return Err(FsError::Exists(path));
+        }
+        let sink = FileSink::create(&self.path_for(*key)?)?;
+        self.next_label = None;
+        Ok(sink)
     }
 
     fn reopen(&mut self, key: &u64) -> Result<Option<FileSink>, FsError> {
-        FileSink::reopen(&self.path_of(*key))
+        FileSink::reopen(&self.path_for(*key)?)
     }
 
     /// The file of `key`, closed or not: a chain reads from its bytes whether it is closed.
     fn closed(&self, key: &u64) -> Result<Option<FileSource>, FsError> {
-        match FileSource::open(&self.path_of(*key)) {
+        match FileSource::open(&self.path_for(*key)?) {
             Ok(src) => Ok(Some(src)),
             Err(FsError::Io { error, .. }) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
@@ -425,41 +530,29 @@ impl PieceStore for FilePieces {
     }
 
     fn create_whole(&mut self, key: &u64) -> Result<FileSink, FsError> {
-        FileSink::create_whole(&self.path_of(*key))
+        FileSink::create_whole(&self.path_for(*key)?)
     }
 
     fn open_whole(&mut self, key: &u64) -> Result<Option<FileSink>, FsError> {
-        FileSink::open_whole(&self.path_of(*key))
+        FileSink::open_whole(&self.path_for(*key)?)
     }
 
-    /// The lowest piece file of the directory from `from` on, by its name ([piece_name]); names of another shape
+    /// The lowest piece file of the directory from `from` on, by its name ([crate::piece_name], with a label or without); names of another shape
     /// are passed over. The file of a chain in one file is piece 0.
     fn first_from(&self, from: u64) -> Result<Option<u64>, FsError> {
-        let dir = match &self.0 {
+        let dir = match &self.names {
             Names::Dir(dir) => dir,
             Names::File(path) => return Ok((from == 0 && !none_at(path)).then_some(0)),
         };
-        let entries = match std::fs::read_dir(dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(io_err("listing the chain's directory", dir)(e)),
-        };
-        let mut lowest: Option<u64> = None;
-        for entry in entries {
-            let entry = entry.map_err(io_err("listing the chain's directory", dir))?;
-            let Some(seq) = entry.file_name().to_str().and_then(seq_of_name) else {
-                continue;
-            };
-            if seq >= from && lowest.is_none_or(|l| seq < l) {
-                lowest = Some(seq);
-            }
-        }
-        Ok(lowest)
+        Ok(piece_files(dir)?
+            .into_iter()
+            .map(|f| f.seq)
+            .find(|&seq| seq >= from))
     }
 
     /// Delete the piece's file and sync its directory, so the removal survives a crash.
     fn remove(&mut self, key: &u64) -> Result<bool, FsError> {
-        let path = self.path_of(*key);
+        let path = self.path_for(*key)?;
         match std::fs::remove_file(&path) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -471,14 +564,8 @@ impl PieceStore for FilePieces {
 
     /// Refused ([FsError::Whole]): a file keeps every byte.
     fn drop_front(&mut self, key: &u64, _to: u64) -> Result<Option<u64>, FsError> {
-        Err(FsError::Whole(self.path_of(*key)))
+        Err(FsError::Whole(self.path_for(*key)?))
     }
-}
-
-/// The seq a piece file's name gives: [piece_name] of it, nothing else.
-fn seq_of_name(name: &str) -> Option<u64> {
-    let seq: u64 = name.strip_suffix(".wwt")?.parse().ok()?;
-    (piece_name(seq) == name).then_some(seq)
 }
 
 /// A file read by positional reads, a closed piece or any tape: the [ByteSource] of a file for a

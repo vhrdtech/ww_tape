@@ -50,7 +50,7 @@ pub use track::{SeriesSamples, TrackError, TrackFollower, TrackItem, TrackItems}
 
 pub use wake::FollowWake;
 
-use crate::piece_name;
+use crate::chain::list;
 use wake::Wake;
 
 /// Default of [FollowOptions::poll].
@@ -448,11 +448,14 @@ impl ChainFollower {
         FollowWake::new(watched(&self.path, self.options.tapes))
     }
 
-    /// The file of piece `seq`.
-    fn path_of(&self, seq: u64) -> PathBuf {
+    /// The file of piece `seq`: with [PieceTapes::Each] the piece file with that seq, whatever its label.
+    fn path_of(&self, seq: u64) -> Result<PathBuf, FollowError> {
         match self.options.tapes {
-            PieceTapes::Each => self.path.join(piece_name(seq)),
-            PieceTapes::One => self.path.clone(),
+            PieceTapes::Each => Ok(list(&self.path)?
+                .into_iter()
+                .find(|f| f.seq == seq)
+                .map_or_else(|| self.path.join(crate::piece_name(seq)), |f| f.path)),
+            PieceTapes::One => Ok(self.path.clone()),
         }
     }
 
@@ -461,26 +464,8 @@ impl ChainFollower {
         if self.options.tapes == PieceTapes::One {
             return Ok(if self.path.exists() { vec![0] } else { vec![] });
         }
-        let entries = match std::fs::read_dir(&self.path) {
-            Ok(e) => e,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
-            Err(e) => return Err(e.into()),
-        };
-        let mut seqs = Vec::new();
-        for e in entries {
-            let name = e?.file_name();
-            let Some(seq) = name
-                .to_str()
-                .and_then(|n| n.strip_suffix(".wwt"))
-                .and_then(|n| n.parse::<u64>().ok())
-            else {
-                continue;
-            };
-            if name.to_str() == Some(piece_name(seq).as_str()) {
-                seqs.push(seq);
-            }
-        }
-        seqs.sort_unstable();
+        let mut seqs: Vec<u64> = list(&self.path)?.into_iter().map(|f| f.seq).collect();
+        seqs.dedup();
         Ok(seqs)
     }
 
@@ -500,7 +485,7 @@ impl ChainFollower {
             };
             let file = match self.file.take() {
                 Some(f) => f,
-                None => match File::open(self.path_of(piece)) {
+                None => match File::open(self.path_of(piece)?) {
                     Ok(f) => f,
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
                     Err(e) => return Err(e.into()),
@@ -667,7 +652,7 @@ impl ChainFollower {
     fn read_again(&mut self, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
         let file = match self.again.take() {
             Some((p, f)) if p == piece => f,
-            _ => File::open(self.path_of(piece))?,
+            _ => File::open(self.path_of(piece)?)?,
         };
         let r = read_held(&file, held);
         self.again = Some((piece, file));

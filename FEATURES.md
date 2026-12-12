@@ -943,6 +943,19 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - Tested: `check_parallel.rs`; bench `archive_parallel`.
 - Docs: [Checking many pieces at once](docs/check_pieces.md).
 
+### ✅ FS-4 piece-file-labels
+
+- A piece file is named by its seq and a label the caller gives with the cut: `00000042-2026-12-12.wwt`, such as the
+  day it holds.
+- `FilePieces::set_next_label` names the next piece created, once; `PieceChain::store_mut` reaches it between cuts.
+- The seq is read from the name's prefix; a name without a label reads as before, and a chain may hold both.
+- A resume, a removal, `ChainFollower` and `piece_files` (seq, label, path of each file) find a piece by its seq.
+- A label that is empty, past `label_bytes_max` (default `LABEL_BYTES_MAX_DEFAULT`), or holds a path separator or
+  another character a file name can't is `FsError::Label`.
+- Lives in: `ww_tape_fs::{FilePieces, chain::piece_files, chain::check_label}`, `ww_tape::PieceChain::store_mut`.
+- Tested: `piece_labels.rs`.
+- Refs: logweaver's pieces per day (CAP-22), eventfull's piece files.
+
 ## Codecs (`CODEC`)
 
 Column codecs with no notion of a block, in the crate `ww_tape_codecs`.

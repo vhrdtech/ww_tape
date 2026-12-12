@@ -461,6 +461,12 @@ impl<T: PieceStore> PieceChain<T> {
         &self.store
     }
 
+    /// The store of the pieces' tapes, to set what the next piece's tape is created with before a cut
+    /// ([FilePieces::set_next_label](https://docs.rs/ww_tape_fs)): the chain's pieces and their keys stay as they are.
+    pub fn store_mut(&mut self) -> &mut T {
+        &mut self.store
+    }
+
     /// The key of the tape piece `seq` is in.
     fn tape_of(&self, seq: u64) -> T::Key {
         match self.pieces {

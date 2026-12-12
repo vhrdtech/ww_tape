@@ -70,6 +70,7 @@ mod open_reads;
 mod order;
 mod pages;
 mod payload_check;
+mod piece_labels;
 mod pieces;
 mod placed;
 mod progress;
