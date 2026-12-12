@@ -6,6 +6,14 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `PieceChain::remove` and `TapeMux::remove` return `Option<PiecesLeft>`: handle the pieces whose delete failed (WRITE-20).
+
+### Fixes
+
+- A failed piece delete no longer stops the chain; the next removal deletes the files left (WRITE-20).
+
 ## [0.28.3] - 2026-12-12
 
 ### Features

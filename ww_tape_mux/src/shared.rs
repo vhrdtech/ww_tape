@@ -9,7 +9,7 @@ use std::time::Instant;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
     ChainPiece, CloseReason, ColumnSpec, Definitions, DescribeError, ItemHash, PieceStore,
-    TrackFacts, TrackNum, WriteError,
+    PiecesLeft, TrackFacts, TrackNum, WriteError,
 };
 
 use crate::MuxStats;
@@ -52,6 +52,12 @@ pub(crate) type Done<E> = ReplyTx<Result<(), MuxError<E>>>;
 /// The reply to a close: every piece of the chain.
 pub(crate) type ClosedTx<T> =
     ReplyTx<Result<Vec<ChainPiece<<T as PieceStore>::Key>>, MuxError<<T as PieceStore>::Error>>>;
+
+/// What a removal left in the store of a mux over store `T`: the pieces whose delete failed ([ww_tape::PiecesLeft]).
+pub(crate) type LeftIn<T> = PiecesLeft<<T as PieceStore>::Key, <T as PieceStore>::Error>;
+
+/// The reply to a removal: the pieces left in the store, if any.
+pub(crate) type LeftTx<T> = ReplyTx<Result<Option<LeftIn<T>>, MuxError<<T as PieceStore>::Error>>>;
 
 /// What goes through the queue.
 pub(crate) enum Work<T: PieceStore> {
@@ -158,7 +164,7 @@ pub(crate) enum Control<T: PieceStore> {
     /// Closed pieces removed on purpose ([ww_tape::PieceChain::remove]).
     Remove {
         seqs: Vec<u64>,
-        reply: Done<T::Error>,
+        reply: LeftTx<T>,
     },
     /// A call on the chain's store, between the units sent before and after it ([crate::TapeMux::with_store]).
     Store {

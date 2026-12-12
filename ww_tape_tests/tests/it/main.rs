@@ -72,6 +72,8 @@ mod pages;
 mod payload_check;
 mod piece_labels;
 mod pieces;
+#[cfg(unix)]
+mod pieces_left;
 mod placed;
 mod progress;
 mod put_definitions;

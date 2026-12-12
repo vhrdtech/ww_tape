@@ -274,7 +274,9 @@ pub use index::{
 };
 pub mod piece;
 #[cfg(feature = "alloc")]
-pub use piece::{ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes};
+pub use piece::{
+    ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes, PiecesLeft,
+};
 pub use piece::{
     Close, CloseReason, ContentHash, HEAD_TRACKS_MAX, Integrity, OwnerId, PIECE_ALIGN, PieceHead,
     PieceId, PieceIdent, REMOVED_PIECES_MAX, RemovedPiece, TAIL_LEN, TRACKS_PER_PIECE_MAX, Tail,

@@ -89,3 +89,26 @@ is the piece being written.
 A chain written through a [`TapeMux`] removes pieces with [`TapeMux::remove`], once every unit sent before it is placed.
 [`TapeMux::with_store`] calls the store on the writing thread between units, such as to label the next piece file
 ([`FilePieces::set_next_label`]) before [`TapeMux::cut`].
+
+### When a piece file is not deleted
+
+A store may refuse a delete. A piece file in a read-only directory stays, and so may a file that another program holds
+open. The chain then writes on: it has named the pieces already, and a lingering file harms no reader. The removal
+answers with the pieces it could not take out and the store's error ([`PiecesLeft`]). The pieces are no longer closed
+pieces of the chain but pieces left ([`PieceChain::left`]).
+
+```rust
+--8<-- "ww_tape_tests/tests/it/pieces_left.rs:left"
+```
+
+Every later removal deletes the pieces left first, oldest first, and stops again at the first that fails. A removal of
+no pieces does only that. A piece left may be named again, and no second row is written for it:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/pieces_left.rs:retry"
+```
+
+A resume finds a piece left that a row names, and walks over it as it would over the hole. The resumed chain lists it
+as left, so the next removal deletes it. A piece left from before every piece that stays has no row, and a resume reads
+it as a closed piece again. A chain in one file fails the same way at its front, since a file keeps every byte
+([`FsError::Whole`]), and writes on. A [`TapeMux`] answers a removal the same way and writes on.

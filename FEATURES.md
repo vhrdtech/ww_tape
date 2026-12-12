@@ -708,6 +708,20 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Docs: [Clones and subsets of a file](docs/pieces.md#clones-and-subsets-of-a-file).
 - Refs: eventfull's run references copy a run's tracks between project files with it (P2555).
 
+### ✅ WRITE-20 removal-survives-a-failed-delete
+
+- A piece whose delete fails (a read-only directory, a busy file) leaves the chain writing; `PieceChain::remove` and
+  `TapeMux::remove` answer with `PiecesLeft`: the pieces left and the store's error.
+- The pieces left are `PieceChain::left`, no longer closed; every later removal deletes them first, oldest first,
+  without a second row. A removal of no pieces only does that.
+- A resume finds a piece left that a row names, and walks over it as over its hole.
+- A chain in one file, whose front a file store can't free, writes on the same way.
+- Lives in: `ww_tape::piece::writer` (`PiecesLeft`), `ww_tape_mux` (`TapeMux::remove`).
+- Tested: `pieces_left.rs` (a read-only directory, across a reopen), `chain_removal.rs`
+  (`a_failed_delete_is_made_again_at_the_next_removal`, `a_chain_in_one_file_writes_on_when_its_front_stays`),
+  `mux.rs` (`a_mux_writes_on_when_a_piece_file_is_not_deleted`).
+- Docs: [When a piece file is not deleted](docs/old_pieces.md#when-a-piece-file-is-not-deleted).
+
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.

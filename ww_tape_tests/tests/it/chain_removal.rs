@@ -15,7 +15,7 @@ use ww_tape::{
 
 const OWNER: OwnerId = OwnerId([0x52; 32]);
 
-fn options(tapes: PieceTapes) -> ChainOptions {
+pub(crate) fn options(tapes: PieceTapes) -> ChainOptions {
     ChainOptions {
         tapes,
         writer: WriterOptions {
@@ -29,12 +29,12 @@ fn options(tapes: PieceTapes) -> ChainOptions {
     }
 }
 
-fn defs() -> Definitions {
+pub(crate) fn defs() -> Definitions {
     crate::definitions::base_defs().clone()
 }
 
 /// Chunks `from..to` of track 0, two to a piece.
-fn write<T: PieceStore>(c: &mut PieceChain<T>, defs: &Definitions, from: u64, to: u64) {
+pub(crate) fn write<T: PieceStore>(c: &mut PieceChain<T>, defs: &Definitions, from: u64, to: u64) {
     for k in from..to {
         let (h, b) = chunk(0, k);
         c.write_chunk(defs, &h, &column(&b)).unwrap();
@@ -76,7 +76,7 @@ fn chain_at_four(mem: &MemPieces, tapes: PieceTapes) -> PieceChain<MemPieces> {
     c
 }
 
-/// Memory pieces whose removals fail after `left` of them: a crash part way through [PieceChain::remove].
+/// Memory pieces whose removals fail after `left` of them: a delete refused part way through [PieceChain::remove].
 struct Faulty {
     mem: MemPieces,
     left: usize,
@@ -150,7 +150,8 @@ fn a_chain_resumes_after_its_first_pieces_are_removed() {
     assert!(r.links.iter().all(|l| *l == ChainLink::Linked));
 }
 
-/// Retention that a crash stops after the first of three removals: a head cut at piece 1, which resumes.
+/// Retention whose deletes fail after the first of three: the chain writes on with the two pieces left, and a crash
+/// then leaves a head cut at piece 1, which resumes with them closed: a head cut names no piece.
 #[test]
 fn a_crash_during_retention_leaves_a_chain_that_resumes() {
     let defs = defs();
@@ -167,28 +168,119 @@ fn a_crash_during_retention_leaves_a_chain_that_resumes() {
     )
     .unwrap();
     write(&mut c, &defs, 0, 9);
-    let e = c.remove(&[0, 1, 2]).unwrap_err();
-    assert!(matches!(e, WriteError::Sink { .. }), "{e:?}");
-    // the piece deleted before the failure is no longer listed
-    let listed: Vec<u64> = c
-        .closed()
-        .iter()
-        .filter_map(|p| p.piece.ident)
-        .map(|i| i.seq)
-        .collect();
-    assert_eq!(listed, [1, 2, 3]);
+    let left = c.remove(&[0, 1, 2]).unwrap().expect("a delete fails");
+    assert_eq!(left.error, MemError::Poisoned);
+    // the pieces removed are no longer listed as closed; those whose delete failed are left
+    assert_eq!(seqs(&left.pieces), [1, 2]);
+    assert_eq!(seqs(c.left()), [1, 2]);
+    assert_eq!(seqs(c.closed()), [3]);
+    write(&mut c, &defs, 9, 10);
     drop(c);
     assert_eq!(mem.keys().unwrap(), [1, 2, 3, 4]);
 
     let (mut c, _) =
         PieceChain::resume_on(mem.clone(), OWNER, 0, options(PieceTapes::Each)).unwrap();
     assert_eq!((c.seq(), c.closed().len()), (4, 3));
-    c.remove(&[1, 2]).unwrap();
-    write(&mut c, &defs, 9, 10);
+    assert_eq!(seqs(c.left()), Vec::<u64>::new());
+    assert!(c.remove(&[1, 2]).unwrap().is_none());
+    write(&mut c, &defs, 10, 11);
     c.close().unwrap();
     let r = report(&bytes_of(&mem));
     assert!(r.head_cut);
     linked(&r);
+}
+
+/// The sequence numbers of `pieces`.
+fn seqs<K>(pieces: &[ww_tape::ChainPiece<K>]) -> Vec<u64> {
+    crate::pieces_left::seqs(pieces)
+}
+
+/// A delete that fails leaves the chain writing and cutting; the next removal, of no pieces or of a piece left,
+/// deletes the pieces left oldest first without a second row, and stops again at the first that fails.
+#[test]
+fn a_failed_delete_is_made_again_at_the_next_removal() {
+    let defs = defs();
+    let mem = MemPieces::new();
+    let faulty = Faulty {
+        mem: mem.clone(),
+        left: 0,
+    };
+    let mut c = PieceChain::create_on(faulty, OWNER, 0, &[], options(PieceTapes::Each)).unwrap();
+    write(&mut c, &defs, 0, 9);
+    let left = c.remove(&[1, 2]).unwrap().expect("the deletes fail");
+    assert_eq!(seqs(&left.pieces), [1, 2]);
+    let rows = |c: &mut PieceChain<Faulty>| -> Vec<u64> {
+        c.writer()
+            .unwrap()
+            .removed()
+            .iter()
+            .map(|r| r.seq)
+            .collect()
+    };
+    assert_eq!(rows(&mut c), [1, 2]);
+    let current = mem.get(&4).unwrap().unwrap().to_vec().unwrap();
+    // a piece left named again: no new row, nothing written
+    c.store_mut().left = 1;
+    let again = c.remove(&[2]).unwrap().expect("the second delete fails");
+    assert_eq!(seqs(&again.pieces), [2]);
+    assert_eq!(mem.keys().unwrap(), [0, 2, 3, 4]);
+    assert_eq!(mem.get(&4).unwrap().unwrap().to_vec().unwrap(), current);
+    // the chain cuts on
+    write(&mut c, &defs, 9, 12);
+    assert_eq!(c.seq(), 5);
+    let written = [4, 5].map(|k| mem.get(&k).unwrap().unwrap().to_vec().unwrap());
+    c.store_mut().left = 9;
+    assert!(c.remove(&[]).unwrap().is_none());
+    assert_eq!(seqs(c.left()), Vec::<u64>::new());
+    assert_eq!(mem.keys().unwrap(), [0, 3, 4, 5]);
+    assert_eq!(
+        [4, 5].map(|k| mem.get(&k).unwrap().unwrap().to_vec().unwrap()),
+        written
+    );
+    // a piece no longer left is not at hand
+    assert!(matches!(
+        c.remove(&[2]),
+        Err(WriteError::Input(InputError::Removed(
+            RemovedRefusal::NotAtHand { seq: 2 }
+        )))
+    ));
+    c.close().unwrap();
+    let r = report(&bytes_of(&mem));
+    assert_eq!(r.removed.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
+    linked(&r);
+    assert!(r.is_whole(), "{r:?}");
+}
+
+/// A chain in one file can't free its front ([ww_tape_fs::FsError::Whole]): the pieces are left, the chain writes
+/// on and closes, and a resume reads them as closed, with no row.
+#[test]
+fn a_chain_in_one_file_writes_on_when_its_front_stays() {
+    let defs = defs();
+    let dir = scratch("chain_removal_one");
+    let file = dir.join("chain.wwt");
+    let one = options(PieceTapes::One);
+    let mut c = ww_tape_fs::chain::create(&file, OWNER, 0, &[], one.clone()).unwrap();
+    write(&mut c, &defs, 0, 9);
+    let left = c.remove(&[0, 1]).unwrap().expect("a file keeps its front");
+    assert!(
+        matches!(left.error, ww_tape_fs::FsError::Whole(_)),
+        "{:?}",
+        left.error
+    );
+    assert_eq!(seqs(&left.pieces), [0, 1]);
+    assert_eq!(seqs(c.closed()), [2, 3]);
+    write(&mut c, &defs, 9, 10);
+    let again = c.remove(&[]).unwrap().expect("still kept");
+    assert_eq!(seqs(&again.pieces), [0, 1]);
+    write(&mut c, &defs, 10, 11);
+    c.close().unwrap();
+    let r = report(&std::fs::read(&file).unwrap());
+    assert!(!r.head_cut);
+    linked(&r);
+
+    let (c, _) = ww_tape_fs::chain::resume(&file, OWNER, 0, one).unwrap();
+    assert_eq!(seqs(c.closed()), [0, 1, 2, 3, 4]);
+    assert_eq!(seqs(c.left()), Vec::<u64>::new());
 }
 
 /// Pieces from the middle removed: named in the piece written, closed and synced there, then deleted. A crash
@@ -232,8 +324,8 @@ fn a_chain_resumes_over_pieces_removed_from_its_middle() {
     assert_eq!(r.removed.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
 }
 
-/// A crash between the rows and the deletes, or between two deletes: the chain resumes and reads whole, and the
-/// removal is made again.
+/// A crash between the rows and the deletes, or between two deletes: the chain resumes and reads whole, finds the
+/// pieces the rows name as left, and the next removal deletes them without a second row.
 #[test]
 fn a_crash_between_naming_and_deleting_leaves_a_chain_that_resumes() {
     for left in [0, 1] {
@@ -251,7 +343,8 @@ fn a_crash_between_naming_and_deleting_leaves_a_chain_that_resumes() {
         )
         .unwrap();
         write(&mut c, &defs, 0, 9);
-        c.remove(&[1, 2]).unwrap_err();
+        let pieces_left = c.remove(&[1, 2]).unwrap().expect("a delete fails");
+        assert_eq!(seqs(&pieces_left.pieces), &[1, 2][left..]);
         drop(c);
         let r = report(&bytes_of(&mem));
         linked(&r);
@@ -260,16 +353,12 @@ fn a_crash_between_naming_and_deleting_leaves_a_chain_that_resumes() {
         let (mut c, _) =
             PieceChain::resume_on(mem.clone(), OWNER, 0, options(PieceTapes::Each)).unwrap();
         assert_eq!(c.seq(), 4, "left {left}");
-        c.remove(
-            &c.closed()
-                .iter()
-                .filter_map(|p| p.piece.ident)
-                .map(|i| i.seq)
-                .filter(|s| (1..3).contains(s))
-                .collect::<Vec<_>>(),
-        )
-        .unwrap();
+        assert_eq!(seqs(c.closed()), [0, 3], "left {left}");
+        assert_eq!(seqs(c.left()), &[1, 2][left..], "left {left}");
+        let current = mem.get(&4).unwrap().unwrap().to_vec().unwrap();
+        assert!(c.remove(&[]).unwrap().is_none());
         assert_eq!(mem.keys().unwrap(), [0, 3, 4]);
+        assert_eq!(mem.get(&4).unwrap().unwrap().to_vec().unwrap(), current);
         c.close().unwrap();
         let r = report(&bytes_of(&mem));
         assert_eq!(r.links[0], ChainLink::Removed { pieces: 2 });
@@ -470,7 +559,7 @@ fn a_chain_of_files_resumes_from_its_lowest_piece() {
 }
 
 /// The piece files of `dir` in name order, back to back.
-fn files_of(dir: &Path) -> Vec<u8> {
+pub(crate) fn files_of(dir: &Path) -> Vec<u8> {
     let mut names: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -714,7 +803,8 @@ fn retention_right_after_a_cut_survives_a_crash() {
 
 /// A crash while the rows of a removal are written, before their sync: the first sync of the close fails (no close
 /// record written), or the second (close and tail written, not synced), and the disk keeps the synced bytes or every
-/// byte written. No piece was deleted; the chain resumes and links whole, and the removal is made again.
+/// byte written. No piece was deleted; the chain resumes and links whole. Where the rows outlived the crash the
+/// resume finds the pieces left, else they are closed; either way the removal is made again, without a second row.
 #[test]
 fn a_crash_before_the_rows_are_synced_leaves_every_piece() {
     for (syncs, written) in [(0, false), (0, true), (1, false), (1, true)] {
@@ -735,8 +825,14 @@ fn a_crash_before_the_rows_are_synced_leaves_every_piece() {
 
         let (mut c, _) =
             PieceChain::resume_on(crashed.clone(), OWNER, 0, options(PieceTapes::Each)).unwrap();
-        assert_eq!((c.seq(), c.closed().len()), (4, 4));
-        c.remove(&[1, 2]).unwrap();
+        // the close with the rows outlived the crash
+        let named = syncs == 1 && written;
+        let left: &[u64] = if named { &[1, 2] } else { &[] };
+        assert_eq!(seqs(c.left()), left, "{syncs} {written}");
+        assert_eq!(c.seq(), 4);
+        assert_eq!(c.closed().len(), 4 - left.len(), "{syncs} {written}");
+        assert!(c.remove(&[1, 2]).unwrap().is_none());
+        assert_eq!(crashed.keys().unwrap(), [0, 3, 4]);
         write(&mut c, &defs, 9, 11);
         c.close().unwrap();
         let r = report(&bytes_of(&crashed));

@@ -143,7 +143,7 @@ pub use progress::{Progress, ProgressWatch, TrackProgress, WaitPast};
 pub use shared::{RETURNED_BUFFERS_MAX, RelayMode};
 
 use reply::reply;
-use shared::{Control, Shared, Work};
+use shared::{Control, LeftIn, Shared, Work};
 use wait::block_on;
 
 /// Default of [MuxOptions::queue_bytes].
@@ -593,12 +593,19 @@ where
     ///
     /// A refusal ([MuxError::Refused] of [ww_tape::InputError::Removed]) changes nothing: a piece not closed, the piece being written among
     /// them, or a piece inside a tape of several after one that stays.
-    pub fn remove(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+    ///
+    /// A piece the store fails to take out (a delete refused) leaves the mux writing: the answer names it and the
+    /// pieces after it ([ww_tape::PiecesLeft]), and every later removal, one of no pieces too, takes them out first
+    /// ([PieceChain::left]).
+    pub fn remove(&self, seqs: &[u64]) -> Result<Option<LeftIn<T>>, MuxError<T::Error>> {
         block_on(self.remove_async(seqs))
     }
 
     /// [Self::remove] as a future.
-    pub async fn remove_async(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+    pub async fn remove_async(
+        &self,
+        seqs: &[u64],
+    ) -> Result<Option<LeftIn<T>>, MuxError<T::Error>> {
         let (tx, rx) = reply();
         let work = Work::Control(Control::Remove {
             seqs: seqs.to_vec(),

@@ -940,3 +940,60 @@ fn a_mux_labels_its_pieces_and_removes_its_oldest() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A mux over piece files in a read-only directory: a removal names the file it could not delete, and the mux writes
+/// on, syncs and closes. A resume finds the file left; once the directory is writable, the next removal deletes it.
+#[cfg(unix)]
+#[test]
+fn a_mux_writes_on_when_a_piece_file_is_not_deleted() {
+    use crate::pieces_left::{ReadOnly, seqs};
+    let dir = crate::pieces::scratch("mux_left");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(0), MuxOptions::default()).unwrap();
+    define(&mux);
+    let s = mux.chunks(TrackNum::new(1)).unwrap();
+    for k in 0..3 {
+        send_chunk(&s, 0, k).unwrap();
+        mux.cut().unwrap();
+    }
+    send_chunk(&s, 0, 3).unwrap();
+    let Some(ro) = ReadOnly::of(&dir) else {
+        return;
+    };
+    let left = mux.remove(&[1]).unwrap().expect("the delete is refused");
+    assert_eq!(seqs(&left.pieces), [1]);
+    assert!(
+        matches!(&left.error, ww_tape_fs::FsError::Io { error, .. }
+            if error.kind() == std::io::ErrorKind::PermissionDenied),
+        "{:?}",
+        left.error
+    );
+    send_chunk(&s, 0, 4).unwrap();
+    mux.sync().unwrap();
+    drop(s);
+    mux.close().unwrap();
+    drop(ro);
+
+    let (mux, _) =
+        ww_tape_fs::mux::resume(&dir, OWNER, 0, options(0), MuxOptions::default()).unwrap();
+    assert!(mux.remove(&[]).unwrap().is_none());
+    let names: Vec<u64> = ww_tape_fs::chain::piece_files(&dir)
+        .unwrap()
+        .iter()
+        .map(|f| f.seq)
+        .collect();
+    assert_eq!(names, [0, 2, 3]);
+    mux.close().unwrap();
+    let mut summaries = Vec::new();
+    for f in ww_tape_fs::chain::piece_files(&dir).unwrap() {
+        let r = TapeReader::open(ww_tape_fs::FileSource::open(&f.path).unwrap()).unwrap();
+        summaries.extend((0..r.pieces().len()).filter_map(|i| r.summary(i).unwrap()));
+    }
+    let report = check_chain(&summaries);
+    assert!(report.is_whole(), "{report:?}");
+    assert_eq!(
+        report.removed.iter().map(|p| p.seq).collect::<Vec<_>>(),
+        [1]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

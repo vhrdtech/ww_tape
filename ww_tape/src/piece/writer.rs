@@ -94,6 +94,22 @@ pub struct ChainPiece<K> {
     pub piece: Closed,
 }
 
+/// The pieces [PieceChain::remove] took off the chain but could not take out of the store, and why.
+///
+/// A piece file whose delete failed (a read-only directory, a busy file) is one. The chain writes on; the next removal
+/// tries them again ([PieceChain::left]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[must_use = "the pieces left are still in the store"]
+pub struct PiecesLeft<K, E> {
+    /// The pieces left, oldest first: the first is the one whose removal failed, the others come after it.
+    pub pieces: Vec<ChainPiece<K>>,
+    /// The store's error of the first ([PieceStore::remove], or [PieceStore::drop_front] in a chain in one tape).
+    pub error: E,
+}
+
+/// The [PiecesLeft] of a chain in store `T`.
+type LeftIn<T> = PiecesLeft<<T as PieceStore>::Key, <T as PieceStore>::Error>;
+
 /// Writes one recording as pieces on the tapes of a [PieceStore] (files by default), each piece a tape of its
 /// own or all in one ([PieceTapes]), cutting by a [CutPolicy] before a chunk.
 pub struct PieceChain<T: PieceStore> {
@@ -106,6 +122,8 @@ pub struct PieceChain<T: PieceStore> {
     started: Option<u64>,
     seq: u64,
     closed: Vec<ChainPiece<T::Key>>,
+    /// Pieces removed whose tapes are still in the store, by sequence number: taken out at the next removal
+    left: Vec<ChainPiece<T::Key>>,
 }
 
 /// Options of a new [PieceChain].
@@ -155,6 +173,7 @@ impl<T: PieceStore> PieceChain<T> {
             started: options.writer.clock.now_ms(),
             seq: 0,
             closed: Vec::new(),
+            left: Vec::new(),
         })
     }
 
@@ -201,8 +220,8 @@ impl<T: PieceStore> PieceChain<T> {
         chain: u64,
         options: &ChainOptions,
     ) -> Result<(Self, Resumed), WriteError<T::Error>> {
-        let (walk, key, reopened) = {
-            let walk = walk_each(&mut store)?;
+        let (walk, key, reopened, left) = {
+            let (walk, left) = walk_over_left(&mut store)?;
             // the last piece's head unread, no piece just before it to start it again (deleted, or a hole): refused,
             // with its own bytes' refusal when they are more than a head a crash cut off
             let unread = walk.last_seen.as_ref().is_some_and(|s| s.head.is_none());
@@ -243,7 +262,7 @@ impl<T: PieceStore> PieceChain<T> {
             }
             let key = store.key_of(walk.seq);
             if walk.last_seen.is_none() {
-                (walk, key, None)
+                (walk, key, None, left)
             } else {
                 let sink = store
                     .reopen(&key)
@@ -253,7 +272,7 @@ impl<T: PieceStore> PieceChain<T> {
                     )))?;
                 // the walk read every piece closed by a cut as closed: the last piece isn't one
                 let r = TapeWriter::resume_on(sink, options.writer.clone())?;
-                (walk, key, Some(r))
+                (walk, key, Some(r), left)
             }
         };
         let Walk {
@@ -329,6 +348,7 @@ impl<T: PieceStore> PieceChain<T> {
                 started: options.writer.clock.now_ms(),
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
+                left,
             },
             resumed,
         ))
@@ -425,6 +445,7 @@ impl<T: PieceStore> PieceChain<T> {
                 started: options.writer.clock.now_ms(),
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
+                left: Vec::new(),
             },
             resumed,
         ))
@@ -888,20 +909,44 @@ impl<T: PieceStore> PieceChain<T> {
     ///
     /// A close that fails leaves the chain failed ([WriteError::Failed] from then on), as a failed cut does, with no
     /// piece removed: the piece reads as a crash left it, and a resume goes on from there.
-    pub fn remove(&mut self, seqs: &[u64]) -> Result<(), WriteError<T::Error>> {
+    ///
+    /// A store that fails to take a piece out (a delete refused) leaves the chain writing: the answer names that piece
+    /// and those after it as [PiecesLeft], with the store's error, and they are no longer [Self::closed] but
+    /// [Self::left]. Every later removal, one of no pieces too, takes them out first, oldest first; a piece left may be
+    /// named again and is taken out so, without a second row. A resume finds a piece left that a row names, and walks
+    /// over it as over a hole; a piece left before every piece that stays has no row, and reads as closed again.
+    pub fn remove(&mut self, seqs: &[u64]) -> Result<Option<LeftIn<T>>, WriteError<T::Error>> {
         use crate::writer::{InputError, RemovedRefusal};
         let refuse = |why| Err(WriteError::Input(InputError::Removed(why)));
         let seq_of = |c: &ChainPiece<T::Key>| c.piece.ident.map(|i| i.seq);
         let mut gone: BTreeSet<u64> = BTreeSet::new();
         for &seq in seqs {
+            if self.left.iter().any(|c| seq_of(c) == Some(seq)) {
+                continue;
+            }
             if !self.closed.iter().any(|c| seq_of(c) == Some(seq)) {
                 return refuse(RemovedRefusal::NotAtHand { seq });
             }
             gone.insert(seq);
         }
-        if gone.is_empty() {
-            return Ok(());
+        if !gone.is_empty() {
+            self.take_off(&gone)?;
         }
+        Ok(self.take_out())
+    }
+
+    /// The pieces removed whose tapes are still in the store, oldest first: a removal whose delete failed left them
+    /// ([PiecesLeft]), or a resume found them named as removed. The next [Self::remove] takes them out.
+    pub fn left(&self) -> &[ChainPiece<T::Key>] {
+        &self.left
+    }
+
+    /// Take the closed pieces `gone` off the chain ([Self::remove]): named where a row is due, then moved from
+    /// [Self::closed] to [Self::left], for [Self::take_out].
+    fn take_off(&mut self, gone: &BTreeSet<u64>) -> Result<(), WriteError<T::Error>> {
+        use crate::writer::{InputError, RemovedRefusal};
+        let refuse = |why| Err(WriteError::Input(InputError::Removed(why)));
+        let seq_of = |c: &ChainPiece<T::Key>| c.piece.ident.map(|i| i.seq);
         let kept: BTreeSet<u64> = self
             .closed
             .iter()
@@ -968,30 +1013,47 @@ impl<T: PieceStore> PieceChain<T> {
             // before it, or a crash leaves no piece to resume from
             self.writer()?.sync()?;
         }
-        match self.pieces {
+        self.closed
+            .retain(|c| !seq_of(c).is_some_and(|s| gone.contains(&s)));
+        self.left.extend(removed);
+        self.left.sort_by_key(|c| seq_of(c));
+        Ok(())
+    }
+
+    /// Take the pieces [Self::left] out of the store, oldest first, up to the first the store fails to take: it and
+    /// those after it stay left, and are named with the store's error. In a chain in one tape they go as its front.
+    fn take_out(&mut self) -> Option<LeftIn<T>> {
+        let left = core::mem::take(&mut self.left);
+        let error = match self.pieces {
             PieceTapes::Each => {
-                for c in &removed {
-                    self.store
-                        .remove(&c.tape)
-                        .map_err(sink_err("removing a piece"))?;
-                    // a failure part way lists the pieces still there
-                    self.closed.retain(|k| k.tape != c.tape);
+                let mut rest = left.into_iter();
+                loop {
+                    let c = rest.next()?;
+                    if let Err(e) = self.store.remove(&c.tape) {
+                        self.left = core::iter::once(c).chain(rest).collect();
+                        break e;
+                    }
                 }
             }
             PieceTapes::One => {
-                let to = removed
+                let to = left
                     .iter()
                     .map(|c| c.piece.start.saturating_add(c.piece.len))
-                    .fold(0, u64::max);
+                    .max()?;
                 let tape = self.store.key_of(0);
-                self.store
-                    .drop_front(&tape, to)
-                    .map_err(sink_err("dropping the front of the tape"))?;
+                match self.store.drop_front(&tape, to) {
+                    Ok(_) => return None,
+                    Err(e) => {
+                        self.left = left;
+                        e
+                    }
+                }
             }
-        }
-        self.closed
-            .retain(|c| !seq_of(c).is_some_and(|s| gone.contains(&s)));
-        Ok(())
+        };
+        Some(PiecesLeft {
+            pieces: self.left.clone(),
+            error,
+        })
     }
 
     /// Close the last piece ([CloseReason::Closed]); every piece of the chain.
@@ -1083,8 +1145,66 @@ struct Seen {
     removed: Vec<RemovedPiece>,
 }
 
+/// [walk_each], and the closed pieces at hand that a close names as removed on purpose: left by a removal whose
+/// delete failed ([PiecesLeft]). The walk goes over them as if they were deleted, so the chain resumes as it would
+/// without them, and they are not named again.
+fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, WriteError<T::Error>> {
+    let walk = walk_each(store, &BTreeSet::new())?;
+    let named: BTreeMap<u64, RemovedPiece> = walk
+        .closed
+        .iter()
+        .flat_map(|(_, l)| &l.removed)
+        .chain(walk.last_seen.iter().flat_map(|s| &s.removed))
+        .map(|r| (r.seq, *r))
+        .collect();
+    let left: Vec<ChainPiece<T::Key>> = walk
+        .closed
+        .iter()
+        .map(|(c, _)| c)
+        .filter(|c| {
+            c.piece.ident.is_some_and(|i| {
+                named
+                    .get(&i.seq)
+                    .is_some_and(|r| r.id == i.id && r.hash == c.piece.hash)
+            })
+        })
+        .cloned()
+        .collect();
+    if left.is_empty() {
+        return Ok((walk, left));
+    }
+    let skip: BTreeSet<u64> = left
+        .iter()
+        .filter_map(|c| c.piece.ident.map(|i| i.seq))
+        .collect();
+    Ok((walk_each(store, &skip)?, left))
+}
+
+/// The lowest sequence number from `from` on whose piece has a tape of its own, past those of `skip`; `what` names
+/// the search in a store's error.
+fn first_past<T: PieceStore>(
+    store: &T,
+    (from, skip): (u64, &BTreeSet<u64>),
+    what: &'static str,
+) -> Result<Option<u64>, WriteError<T::Error>> {
+    let mut at = from;
+    loop {
+        match store.first_from(at).map_err(sink_err(what))? {
+            Some(seq) if skip.contains(&seq) => at = seq.checked_add(1).ok_or_else(too_many)?,
+            found => return Ok(found),
+        }
+    }
+}
+
+/// A walk of a chain's pieces and the pieces left that it walked over ([walk_over_left]).
+type WalkLeft<K> = (Walk<K>, Vec<ChainPiece<K>>);
+
 /// Read the pieces of a chain of a tape per piece from the lowest there, writing nothing ([PieceChain::resume_on]).
-fn walk_each<T: PieceStore>(store: &mut T) -> Result<Walk<T::Key>, WriteError<T::Error>> {
+/// The pieces of `skip` are read as missing.
+fn walk_each<T: PieceStore>(
+    store: &mut T,
+    skip: &BTreeSet<u64>,
+) -> Result<Walk<T::Key>, WriteError<T::Error>> {
     let mut walk = Walk {
         closed: Vec::new(),
         gaps: Vec::new(),
@@ -1094,15 +1214,17 @@ fn walk_each<T: PieceStore>(store: &mut T) -> Result<Walk<T::Key>, WriteError<T:
         numbers: ChainNumbers::default(),
     };
     // a head cut starts the chain at hand: the lowest piece there
-    walk.seq = store
-        .first_from(0)
-        .map_err(sink_err("finding the lowest piece"))?
+    walk.seq = first_past(store, (0, skip), "finding the lowest piece")?
         .ok_or(WriteError::Resume(ResumeError::NoPiece))?;
     loop {
         let key = store.key_of(walk.seq);
-        let named = store
-            .closed(&key)
-            .map_err(sink_err("opening a closed piece"))?;
+        let named = if skip.contains(&walk.seq) {
+            None
+        } else {
+            store
+                .closed(&key)
+                .map_err(sink_err("opening a closed piece"))?
+        };
         // a piece the chain goes on from: cut, closed by its last close record
         let (cut, seen) = match &named {
             Some(src) => {
@@ -1113,6 +1235,7 @@ fn walk_each<T: PieceStore>(store: &mut T) -> Result<Walk<T::Key>, WriteError<T:
                 let seen = seen_in(src, cut.is_none().then_some(&mut walk.numbers))?;
                 (cut, Some(seen))
             }
+            None if skip.contains(&walk.seq) => (None, None),
             // a store that marks pieces closed may hold one a crash left unmarked: read through its sink
             None => match store
                 .reopen(&key)
@@ -1151,10 +1274,7 @@ fn walk_each<T: PieceStore>(store: &mut T) -> Result<Walk<T::Key>, WriteError<T:
             // the end of the chain, or pieces missing before later ones
             (None, None) => {
                 let after = walk.seq.checked_add(1).ok_or_else(too_many)?;
-                match store
-                    .first_from(after)
-                    .map_err(sink_err("finding the next piece"))?
-                {
+                match first_past(store, (after, skip), "finding the next piece")? {
                     None => return Ok(walk),
                     Some(next) => {
                         walk.gaps.push((walk.seq, next, walk.closed.len()));

@@ -1595,7 +1595,7 @@ pub use chain::{ChainEnd, ChainLink, ChainReport, HeadStatus, PieceSummary, chec
 pub(crate) mod writer;
 #[cfg(feature = "alloc")]
 pub use writer::{
-    CUT_SLACK, ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes,
+    CUT_SLACK, ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes, PiecesLeft,
 };
 
 #[cfg(test)]
