@@ -773,6 +773,16 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - Docs: [Tracks without data](docs/own_chunks.md#tracks-without-data).
 - Open: a resumed mux holds no such track until it is put again.
 
+### ✅ MUX-6 mux-removes-pieces
+
+- `TapeMux::remove` removes closed pieces once every unit sent before is placed, as `PieceChain::remove` does.
+- Removing the oldest pieces trims the chain at its head while producers send; a refusal changes nothing.
+- `TapeMux::with_store` calls the store on the writing thread between units, such as to label the next piece file.
+- Lives in: `ww_tape_mux` (`TapeMux::remove`, `TapeMux::with_store`).
+- Tested: `mux.rs` (`a_mux_labels_its_pieces_and_removes_its_oldest`).
+- Docs: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written).
+- Refs: eventfull's project in piece files trims its oldest pieces through it.
+
 ## Reader (`READ`)
 
 Reading by position, checks and hashes, hostile bytes and live chains, in the crates `ww_tape` and `ww_tape_fs`.

@@ -143,7 +143,7 @@ pub use progress::{Progress, ProgressWatch, TrackProgress, WaitPast};
 pub use shared::{RETURNED_BUFFERS_MAX, RelayMode};
 
 use reply::reply;
-use shared::{Shared, Work};
+use shared::{Control, Shared, Work};
 use wait::block_on;
 
 /// Default of [MuxOptions::queue_bytes].
@@ -583,8 +583,53 @@ where
     pub async fn cut_async(&self) -> Result<(), MuxError<T::Error>> {
         let (tx, rx) = reply();
         self.shared
-            .control_async(Work::Cut { reply: tx }, rx)
+            .control_async(Work::Control(Control::Cut { reply: tx }), rx)
             .await?
+    }
+
+    /// Remove the closed pieces of sequence numbers `seqs` from the store, on purpose, once every unit sent before is
+    /// placed ([PieceChain::remove]): the chain still reads and resumes, also after a crash part way. Removing the
+    /// oldest pieces trims the chain at its head; a reader then reads it as cut there.
+    ///
+    /// A refusal ([MuxError::Refused] of [ww_tape::InputError::Removed]) changes nothing: a piece not closed, the piece being written among
+    /// them, or a piece inside a tape of several after one that stays.
+    pub fn remove(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+        block_on(self.remove_async(seqs))
+    }
+
+    /// [Self::remove] as a future.
+    pub async fn remove_async(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::Remove {
+            seqs: seqs.to_vec(),
+            reply: tx,
+        });
+        self.shared.control_async(work, rx).await?
+    }
+
+    /// Call `call` on the chain's store on the writing thread, after every unit sent before is placed and before any
+    /// sent after; its result. A file store's label for the pieces it creates next
+    /// (`ww_tape_fs::FilePieces::set_next_label`) is set this way, before a [Self::cut].
+    pub fn with_store<R: Send + 'static>(
+        &self,
+        call: impl FnOnce(&mut T) -> R + Send + 'static,
+    ) -> Result<R, MuxError<T::Error>> {
+        block_on(self.with_store_async(call))
+    }
+
+    /// [Self::with_store] as a future.
+    pub async fn with_store_async<R: Send + 'static>(
+        &self,
+        call: impl FnOnce(&mut T) -> R + Send + 'static,
+    ) -> Result<R, MuxError<T::Error>> {
+        let (out_tx, out_rx) = reply();
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::Store {
+            call: Box::new(move |store: &mut T| out_tx.send(call(store))),
+            reply: tx,
+        });
+        self.shared.control_async(work, rx).await??;
+        out_rx.await.ok_or_else(|| self.shared.ended())
     }
 
     /// Return once every unit sent before is placed.
@@ -610,7 +655,7 @@ where
     async fn flush_as(&self, sync: bool) -> Result<(), MuxError<T::Error>> {
         let (tx, rx) = reply();
         self.shared
-            .control_async(Work::Flush { sync, reply: tx }, rx)
+            .control_async(Work::Control(Control::Flush { sync, reply: tx }), rx)
             .await?
     }
 

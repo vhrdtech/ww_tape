@@ -18,7 +18,9 @@ use crate::items::{self, Held};
 use crate::open;
 use crate::placing::{Placement, Unplaced};
 use crate::queue::Popped;
-use crate::shared::{BlockHow, ClosedTx, Counters, Follower, RelayMode, Shared, Slot, Work};
+use crate::shared::{
+    BlockHow, ClosedTx, Control, Counters, Follower, RelayMode, Shared, Slot, Work,
+};
 use crate::summaries::{Added, ChunkSummary, Trees};
 
 /// How the thread ended.
@@ -223,8 +225,9 @@ fn writes<T: PieceStore>(work: &Work<T>) -> bool {
             | Work::PutGroup { .. }
             | Work::PutItem { .. }
             | Work::PutDefinitions { .. }
-            | Work::Cut { .. }
-            | Work::Flush { sync: true, .. }
+            | Work::Control(
+                Control::Cut { .. } | Control::Remove { .. } | Control::Flush { sync: true, .. }
+            )
             | Work::Close { .. }
     )
 }
@@ -517,18 +520,53 @@ fn place<T: PieceStore>(
         ),
         Work::Definitions { reply } => reply.send(defs.clone()),
         Work::NextItem { track, reply } => reply.send(chain.next_item(defs, track)),
-        Work::Cut { reply } => {
-            let r = match shared.failure.get() {
-                Some(f) => Err(MuxError::Failed(f.clone())),
+        Work::Control(c) => control(chain, defs, st, c),
+        Work::Close { reason, reply } => return Some(Exit::Close(reason, reply)),
+        Work::Stop => return Some(Exit::Stop),
+    }
+    None
+}
+
+/// Do a control call on the chain: a cut, a removal, a call on the store or a flush; refused once the chain failed.
+fn control<T: PieceStore>(
+    chain: &mut PieceChain<T>,
+    defs: &Definitions,
+    st: &mut State<'_, T>,
+    work: Control<T>,
+) {
+    let shared = st.shared;
+    let failed = || shared.failure.get().map(|f| MuxError::Failed(f.clone()));
+    match work {
+        Control::Cut { reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
                 None => cut(chain, defs, st).map_err(|e| refused(chain, shared, e)),
             };
             // the caller may ask the watch as soon as it has the reply
             shared.watch.publish(chain, None);
             reply.send(r);
         }
-        Work::Flush { sync, reply } => {
-            let r = match shared.failure.get() {
-                Some(f) => Err(MuxError::Failed(f.clone())),
+        Control::Remove { seqs, reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
+                None => chain.remove(&seqs).map_err(|e| refused(chain, shared, e)),
+            };
+            shared.watch.publish(chain, None);
+            reply.send(r);
+        }
+        Control::Store { call, reply } => {
+            let r = failed().map_or_else(
+                || {
+                    call(chain.store_mut());
+                    Ok(())
+                },
+                Err,
+            );
+            reply.send(r);
+        }
+        Control::Flush { sync, reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
                 None if sync => chain
                     .writer()
                     .and_then(|w| w.sync())
@@ -538,10 +576,7 @@ fn place<T: PieceStore>(
             shared.watch.publish(chain, None);
             reply.send(r);
         }
-        Work::Close { reason, reply } => return Some(Exit::Close(reason, reply)),
-        Work::Stop => return Some(Exit::Stop),
     }
-    None
 }
 
 /// Put the definitions of `tracks`, without data, and hold them for later pieces.

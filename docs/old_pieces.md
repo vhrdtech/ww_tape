@@ -85,3 +85,7 @@ The pieces before every piece that stays get no row: they go as retention does, 
 for them would only pile up, while a head cut already says that the start was deleted. In a chain in one memory tape
 only those pieces go, as the tape's front ([`MemPieces::drop_front`]). A piece from the middle of a tape is refused, as
 is the piece being written.
+
+A chain written through a [`TapeMux`] removes pieces with [`TapeMux::remove`], once every unit sent before it is placed.
+[`TapeMux::with_store`] calls the store on the writing thread between units, such as to label the next piece file
+([`FilePieces::set_next_label`]) before [`TapeMux::cut`].

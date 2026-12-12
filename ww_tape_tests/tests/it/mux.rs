@@ -860,3 +860,83 @@ fn a_group_handle_refuses_a_group_at_the_call() {
     group.flush().unwrap();
     mux.close().unwrap();
 }
+
+/// A mux over piece files labels the pieces it cuts to through its store, removes its oldest pieces as a head cut
+/// while producers send, refuses the piece being written, and the chain resumes from the lowest piece left.
+#[test]
+fn a_mux_labels_its_pieces_and_removes_its_oldest() {
+    let dir = crate::pieces::scratch("mux_remove");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(0), MuxOptions::default()).unwrap();
+    define(&mux);
+    let s = mux.chunks(TrackNum::new(1)).unwrap();
+    for (k, day) in ["d1", "d2", "d3", "d4"].into_iter().enumerate() {
+        send_chunk(&s, 0, k as u64).unwrap();
+        mux.with_store(move |files| files.set_next_label(Some(day)))
+            .unwrap()
+            .unwrap();
+        mux.cut().unwrap();
+    }
+    send_chunk(&s, 0, 4).unwrap();
+    let names = || -> Vec<String> {
+        ww_tape_fs::chain::piece_files(&dir)
+            .unwrap()
+            .iter()
+            .map(|f| f.path.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(
+        names(),
+        [
+            "00000000.wwt",
+            "00000001-d1.wwt",
+            "00000002-d2.wwt",
+            "00000003-d3.wwt",
+            "00000004-d4.wwt"
+        ]
+    );
+
+    // the piece being written is refused, and nothing changes
+    assert!(matches!(
+        mux.remove(&[4]),
+        Err(MuxError::Refused(ww_tape::WriteError::Input(
+            ww_tape::InputError::Removed(_)
+        )))
+    ));
+    mux.remove(&[0, 1, 2]).unwrap();
+    assert_eq!(names(), ["00000003-d3.wwt", "00000004-d4.wwt"]);
+    send_chunk(&s, 0, 5).unwrap();
+    drop(s);
+    let closed = mux.close().unwrap();
+    assert_eq!(
+        closed
+            .iter()
+            .map(|c| c.piece.ident.unwrap().seq)
+            .collect::<Vec<_>>(),
+        [3, 4]
+    );
+
+    let mut summaries = Vec::new();
+    for f in ww_tape_fs::chain::piece_files(&dir).unwrap() {
+        let r = TapeReader::open(ww_tape_fs::FileSource::open(&f.path).unwrap()).unwrap();
+        assert!(r.verify(0).unwrap().holds, "{}", f.path.display());
+        summaries.extend((0..r.pieces().len()).filter_map(|i| r.summary(i).unwrap()));
+    }
+    let report = check_chain(&summaries);
+    assert!(report.head_cut, "{report:?}");
+
+    let (mux, _) =
+        ww_tape_fs::mux::resume(&dir, OWNER, 0, options(0), MuxOptions::default()).unwrap();
+    assert_eq!(
+        mux.close()
+            .unwrap()
+            .last()
+            .unwrap()
+            .piece
+            .ident
+            .unwrap()
+            .seq,
+        4
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}

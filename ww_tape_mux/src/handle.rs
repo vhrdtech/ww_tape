@@ -15,7 +15,7 @@ use crate::leaves::{Leaves, SampleLeaves, SummaryOf};
 use crate::placing::{PlacedTx, Placing};
 use crate::queue::Pushed;
 use crate::reply::reply;
-use crate::shared::{BlockHow, RelayMode, Shared, Slot, Work};
+use crate::shared::{BlockHow, Control, RelayMode, Shared, Slot, Work};
 use crate::wait::block_on;
 
 /// What a handle does when the queue has no room for a unit.
@@ -140,7 +140,7 @@ impl<T: PieceStore> Sender<T> {
     pub(crate) async fn flush_async(&self, sync: bool) -> Result<(), MuxError<T::Error>> {
         let (tx, rx) = reply();
         self.shared
-            .control_async(Work::Flush { sync, reply: tx }, rx)
+            .control_async(Work::Control(Control::Flush { sync, reply: tx }), rx)
             .await??;
         self.ready()
     }

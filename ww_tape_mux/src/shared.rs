@@ -140,7 +140,29 @@ pub(crate) enum Work<T: PieceStore> {
         track: TrackNum,
         reply: ReplyTx<Option<ww_tape::ItemNum>>,
     },
+    /// A call on the chain itself.
+    Control(Control<T>),
+    Close {
+        reason: CloseReason,
+        reply: ClosedTx<T>,
+    },
+    /// The mux dropped: place what came before, leave the piece unclosed.
+    Stop,
+}
+
+/// A call on the chain itself, in line with the units: a cut, a removal, a call on its store, a flush.
+pub(crate) enum Control<T: PieceStore> {
     Cut {
+        reply: Done<T::Error>,
+    },
+    /// Closed pieces removed on purpose ([ww_tape::PieceChain::remove]).
+    Remove {
+        seqs: Vec<u64>,
+        reply: Done<T::Error>,
+    },
+    /// A call on the chain's store, between the units sent before and after it ([crate::TapeMux::with_store]).
+    Store {
+        call: Box<dyn FnOnce(&mut T) + Send>,
         reply: Done<T::Error>,
     },
     /// Everything before it placed; with `sync`, durable.
@@ -148,12 +170,6 @@ pub(crate) enum Work<T: PieceStore> {
         sync: bool,
         reply: Done<T::Error>,
     },
-    Close {
-        reason: CloseReason,
-        reply: ClosedTx<T>,
-    },
-    /// The mux dropped: place what came before, leave the piece unclosed.
-    Stop,
 }
 
 /// A chunk placed right after the chunk of its unit, in the same piece: a grid tile chunk's overview.
