@@ -777,9 +777,11 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 
 - `TapeMux::remove` removes closed pieces once every unit sent before is placed, as `PieceChain::remove` does.
 - Removing the oldest pieces trims the chain at its head while producers send; a refusal changes nothing.
+- A follower whose next piece was trimmed before it got there goes on at the first piece file there.
 - `TapeMux::with_store` calls the store on the writing thread between units, such as to label the next piece file.
-- Lives in: `ww_tape_mux` (`TapeMux::remove`, `TapeMux::with_store`).
-- Tested: `mux.rs` (`a_mux_labels_its_pieces_and_removes_its_oldest`).
+- Lives in: `ww_tape_mux` (`TapeMux::remove`, `TapeMux::with_store`), `ww_tape_fs` (`follow/mod.rs`).
+- Tested: `mux.rs` (`a_mux_labels_its_pieces_and_removes_its_oldest`), `follow.rs`
+  (`a_follower_passes_over_a_next_piece_trimmed_before_it_got_there`).
 - Docs: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written).
 - Refs: eventfull's project in piece files trims its oldest pieces through it.
 

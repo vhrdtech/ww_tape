@@ -10,6 +10,10 @@ benchmarks, golden files and book pages.
 
 - `TapeMux::remove` removes closed pieces, `TapeMux::with_store` reaches the store, such as to label pieces (MUX-6).
 
+### Fixes
+
+- A follower whose next piece file was trimmed before it got there goes on at the first piece there (MUX-6).
+
 ## [0.28.2] - 2026-12-12
 
 ### Features

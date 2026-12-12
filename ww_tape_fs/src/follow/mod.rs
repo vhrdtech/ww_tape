@@ -14,7 +14,9 @@
 //!
 //! At the tail of a piece whose close names a next piece, the follower moves to the next piece's file
 //! ([crate::piece_name]); in a chain of one file ([PieceTapes::One]) the next piece follows in the same file. A piece
-//! closed and written on again ([append](ww_tape::piece)) reads on after its tail. It holds the definitions the
+//! closed and written on again ([append](ww_tape::piece)) reads on after its tail. A next piece removed before the
+//! follower reached it (the oldest trimmed, [PieceChain::remove](ww_tape::PieceChain::remove)) is passed over: the
+//! walk goes on at the first piece file there. It holds the definitions the
 //! blocks carry ([ChainFollower::definitions]), so a reader decodes what it hands out ([TrackFollower]).
 //!
 //! It wakes on inotify where there is one (Linux), else it looks again every [FollowOptions::poll]; the poll also
@@ -487,7 +489,18 @@ impl ChainFollower {
                 Some(f) => f,
                 None => match File::open(self.path_of(piece)?) {
                     Ok(f) => f,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                        // removed before the walk reached it (a trim of the oldest pieces): it goes on at the
+                        // first piece there; one not yet made is waited for
+                        match self.seqs()?.first().copied().filter(|first| *first > piece) {
+                            Some(first) if self.options.tapes == PieceTapes::Each => {
+                                self.piece = Some(first);
+                                self.point = WalkPoint::start(Medium::File);
+                                continue;
+                            }
+                            _ => return Ok(()),
+                        }
+                    }
                     Err(e) => return Err(e.into()),
                 },
             };

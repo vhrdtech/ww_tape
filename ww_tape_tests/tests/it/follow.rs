@@ -1066,3 +1066,47 @@ fn track_items_pick_their_track_from_a_tick() {
     let want: Vec<i64> = (5..100).map(|i| i * 10 + 2).collect();
     assert_eq!(starts, want);
 }
+
+#[test]
+fn a_follower_passes_over_a_next_piece_trimmed_before_it_got_there() {
+    let dir = scratch("follow-trimmed");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(4), MuxOptions::default()).unwrap();
+    let senders = define(&mux);
+    for k in 0..6 {
+        for (t, s) in senders.iter().enumerate() {
+            send(s, t as u64, k);
+        }
+    }
+    drop(senders);
+    mux.close().unwrap();
+    let files = ww_tape_fs::chain::piece_files(&dir).unwrap();
+    assert!(files.len() >= 4, "{files:?}");
+
+    // the follower has read piece 0 to its end and waits for piece 1, not made yet
+    let lagging = scratch("follow-trimmed-lagging");
+    std::fs::create_dir_all(&lagging).unwrap();
+    let copy = |f: &ww_tape_fs::chain::PieceFile| {
+        std::fs::copy(&f.path, lagging.join(f.path.file_name().unwrap())).unwrap();
+    };
+    copy(&files[0]);
+    let mut follower = ChainFollower::new(&lagging, FollowOptions::default()).unwrap();
+    while follower.try_next().unwrap().is_some() {}
+    assert!(!follower.is_closed());
+    // pieces 1 and 2 made and trimmed with piece 0 before it looks again
+    for f in &files[3..] {
+        copy(f);
+    }
+    std::fs::remove_file(lagging.join(files[0].path.file_name().unwrap())).unwrap();
+
+    let next = follower
+        .try_next()
+        .unwrap()
+        .expect("the walk goes on at piece 3");
+    assert_eq!(next.block.block().kind, BlockKind::PieceHead);
+    assert_eq!(next.piece, 3);
+    while follower.try_next().unwrap().is_some() {}
+    assert!(follower.is_closed(), "read to the last piece's close");
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&lagging).unwrap();
+}
