@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.28.3] - 2026-12-12
+
 ### Features
 
 - `TapeMux::remove` removes closed pieces, `TapeMux::with_store` reaches the store, such as to label pieces (MUX-6).
