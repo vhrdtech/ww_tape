@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-13
+
 ### Breaking
 
 - `PieceChain::remove` and `TapeMux::remove` return `Option<PiecesLeft>`: handle the pieces whose delete failed (WRITE-20).
