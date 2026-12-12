@@ -81,6 +81,10 @@ fmt-check:
     cd fuzz && cargo +{{ nightly }} fmt --check
     cargo sort -w -g --check
 
+# Save ww_tape's API snapshot of the current version, as a release needs
+api-save:
+    cd ww_tape && WW_API_SAVE=1 cargo test --test evolution
+
 # ww_tape's version and wire line against its newest snapshot (`ww api check`); skipped with a note without `ww`
 api-check:
     #!/usr/bin/env bash
