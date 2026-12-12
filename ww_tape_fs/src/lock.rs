@@ -248,7 +248,6 @@ mod fork {
 
     /// The descriptors of files this process holds the lock of. Owned by [super::Locked]: added in its take, given
     /// back in its drop; read by [child].
-    // spirit-level: allow(static-interior-mutability) the fork handler is per process, so is this set
     static LOCKED: Mutex<BTreeSet<RawFd>> = Mutex::new(BTreeSet::new());
 
     /// `/dev/null`, opened to read only: what a locked descriptor names in a forked child.
@@ -265,7 +264,6 @@ mod fork {
         pipe: Option<[RawFd; 2]>,
     }
 
-    // spirit-level: allow(thread-local-state) handed from one fork handler to the next in the forking thread
     thread_local! {
         /// Set by [prepare], taken by [parent] or [child]; owned by the forking thread.
         static FORKING: RefCell<Option<Forking>> = const { RefCell::new(None) };
@@ -330,7 +328,6 @@ mod fork {
     extern "C" fn prepare() {
         let locked = locked();
         let pipe = if locked.is_empty() { None } else { pipe() };
-        // spirit-level: allow(nested-locks) expires=2027-01-31 FORKING is this thread's RefCell, no lock; the table's guard stays held over the fork on purpose; until spl tells a RefCell from a lock
         FORKING.with(|f| {
             if let Ok(mut f) = f.try_borrow_mut() {
                 *f = Some(Forking { locked, pipe });
