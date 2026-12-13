@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Changed
+
+- A usage error for a missing argument or subcommand lists the choices with their help texts.
+
 ## [0.29.0] - 2026-12-13
 
 ### Breaking

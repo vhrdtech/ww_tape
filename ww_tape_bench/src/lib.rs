@@ -62,7 +62,7 @@ pub struct Common {
 pub fn args<A: clap::Parser>() -> A {
     vc_ui::restore_sigpipe();
     vc_complete::complete(<A as clap::CommandFactory>::command);
-    A::parse()
+    vc_ui::parse::<A>()
 }
 
 /// Best of `rounds`, ns per call of `f` over `iters` calls `f(0..iters)`; what `f` returns is summed, so the
