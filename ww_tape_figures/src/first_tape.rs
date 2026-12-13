@@ -4,6 +4,7 @@
 
 use anyhow::{Context, ensure};
 use example_drive::{Drive, DriveNumbers};
+use exact_units::Minutes;
 use shrink_wrap::prelude::*;
 use ww_tape::RecordTrack;
 use ww_tape::{BlockKind, Describe, FLAG_REPEAT, FileBlocks};
@@ -109,7 +110,7 @@ fn spans() -> anyhow::Result<(u64, Vec<Span>)> {
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
-    let drive = Drive::full().minutes(1);
+    let drive = Drive::full().length(Minutes::new(1));
     let numbers: DriveNumbers = drive.numbers()?;
     example_drive::first_tape::write(&path, &drive)?;
     let bytes = std::fs::read(&path)?;

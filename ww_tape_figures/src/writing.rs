@@ -13,6 +13,7 @@
 use anyhow::{Context, ensure};
 use example_drive::writing::{SYNC_POLICIES, phase_values, series_tape, sync_offsets};
 use example_drive::{Act, Drive, DriveNumbers};
+use exact_units::Minutes;
 use std::fmt::Write as _;
 use ww_tape::TrackNum;
 use ww_tape::piece::close_padding;
@@ -163,7 +164,7 @@ fn nth_series_from(blocks: &[Placed], from: usize, next: impl Fn(Part) -> bool) 
 
 /// `deferred.svg`.
 pub fn deferred() -> anyhow::Result<String> {
-    let minute = Drive::full().minutes(1);
+    let minute = Drive::full().length(Minutes::new(1));
     let aligned = Drive {
         layout: Layout::ALIGNED,
         ..minute
@@ -320,7 +321,7 @@ type Columns = (
 
 /// The first chunk from second 60 on of the drive's track `track` names.
 fn chunk_at_60_s(track: fn(&DriveNumbers) -> TrackNum) -> anyhow::Result<Columns> {
-    let drive = Drive::full().minutes(2);
+    let drive = Drive::full().length(Minutes::new(2));
     let track = track(&drive.numbers().or_debug()?);
     for act in drive.acts().or_debug()? {
         if let Act::Chunk { head, columns } = act.or_debug()?
@@ -385,9 +386,9 @@ pub fn linear_group() -> anyhow::Result<String> {
     let slope = i64::from_le_bytes(rec.get(8..16).context("slope")?.try_into()?);
     let rmin = i32::from_le_bytes(rec.get(16..20).context("rmin")?.try_into()?);
     let width = u32::from(*rec.get(20).context("width")?);
-    let period = 1_000_000 / u64::from(Drive::full().can_hz);
+    let period = Drive::full().can_period();
     let starts: Vec<i64> = (head.first_item.get()..head.first_item.get() + 128)
-        .map(|k| example_drive::frame(k, period).0)
+        .map(|k| example_drive::frame(k, period).0.raw())
         .collect();
     ensure!(
         starts.first() == Some(&first),
@@ -415,7 +416,7 @@ pub fn linear_group() -> anyhow::Result<String> {
     // how late the latest frame of the group is against its nominal tick, k periods after 0
     let late_us = (head.first_item.get()..head.first_item.get() + 128)
         .zip(&starts)
-        .map(|(k, t)| t - i64::try_from(k * period).unwrap_or(i64::MAX))
+        .map(|(k, t)| t - i64::try_from(k * period.get()).unwrap_or(i64::MAX))
         .max()
         .context("a start")?;
     let mut s = Svg::new(
@@ -600,7 +601,7 @@ pub fn delta_group() -> anyhow::Result<String> {
 
 /// `sync_loss.svg`.
 pub fn sync_loss() -> anyhow::Result<String> {
-    let run = Drive::full().minutes(2);
+    let run = Drive::full().length(Minutes::new(2));
     let recording = run.record().or_debug()?;
     let piece = recording.pieces.first().context("a piece")?;
     let blocks = spans(piece)?;

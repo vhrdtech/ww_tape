@@ -91,7 +91,7 @@ fn record(drive: &Drive, rounds: u32) -> anyhow::Result<(f64, Recording)> {
 
 fn sizes(bench: &Bench, rec: &Recording) -> anyhow::Result<Measure> {
     let total = rec.len();
-    let seconds = f64::from(rec.drive.minutes) * 60.0;
+    let seconds = f64::from(rec.drive.length.get()) * 60.0;
     let mut t = bench.table(
         "sizes",
         &format!(
@@ -147,12 +147,12 @@ fn items(bench: &Bench, rec: &Recording) -> Measure {
     );
     // raw: a frame's 64-bit time and its payload, a sample's 16 bits
     let (_, frames) = rec.chunk_bytes(rec.numbers.can0);
-    let period_us = 1_000_000 / u64::from(rec.drive.can_hz);
+    let period = rec.drive.can_period();
     let payloads: u64 = (0..frames)
-        .map(|k| frame(k, period_us).1.len() as u64)
+        .map(|k| frame(k, period).1.len() as u64)
         .sum();
     let raw_frame = (8 * frames + payloads) as f64 / frames as f64;
-    let seconds = f64::from(rec.drive.minutes) * 60.0;
+    let seconds = f64::from(rec.drive.length.get()) * 60.0;
     for (name, track, raw) in [
         ("`can0` frames", rec.numbers.can0, raw_frame),
         (
@@ -201,7 +201,7 @@ fn main() -> anyhow::Result<()> {
         },
         a.rounds,
     )?;
-    let run = f64::from(drive.minutes) * 60.0;
+    let run = f64::from(drive.length.get()) * 60.0;
     for (name, s, r) in [
         ("with summaries of `phase_a`", secs, &rec),
         ("without summaries", plain_secs, &plain),

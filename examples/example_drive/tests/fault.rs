@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use example_capture::about;
-use example_drive::fault::{BEFORE_US, Fault, Read, fault_us};
+use example_drive::fault::{BEFORE, Fault, Read, fault_at};
 use example_drive::{Drive, EMERGENCY_ID, LIMIT_MA, Mode, grouped};
 
 #[test]
@@ -38,10 +38,10 @@ fn book_output_part_iv_finds_the_fault_and_prints_what_the_chapters_quote() {
         "the first frame after the fault is the emergency frame"
     );
     assert_eq!(f.frames.frames[0].id, EMERGENCY_ID);
-    assert!(f.frames.frames[0].us >= fault_us());
+    assert!(f.frames.frames[0].at >= fault_at());
     assert_eq!(
         f.current.samples.len(),
-        usize::try_from(BEFORE_US / 40).expect("in usize")
+        usize::try_from(BEFORE.get() / 40).expect("in usize")
     );
     assert!(
         i32::from(f.current.peak.1.unsigned_abs()) > LIMIT_MA,

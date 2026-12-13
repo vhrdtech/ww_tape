@@ -20,8 +20,8 @@ use ww_tape::{
 use ww_tape_mux::{Event, EventsOptions, GridOptions, MuxOptions, TapeMux};
 
 use crate::defs::{DriveNumbers, define_on_mux};
-use crate::record::{PHASE_CODEC, first_at, item_us, options, records_block};
-use crate::signals::{Mode, US_PER_MS, frame, log_line, temp_centi};
+use crate::record::{PHASE_CODEC, first_at, item_at, options, records_block};
+use crate::signals::{BOOT, Mode, frame, log_line, millis, temp_centi};
 use crate::writing::{joined, phase_values};
 use crate::{Drive, Error, OWNER};
 
@@ -67,19 +67,19 @@ pub fn record(drive: &Drive) -> Result<ViaHandles, Error> {
         drive.summaries,
         drive.near_bytes.get(),
     )?;
-    let end_us = i64::from(drive.minutes) * 60_000 * US_PER_MS;
+    let end = drive.end();
     // --8<-- [end:create]
 
     let (puts, records, frames, samples) = thread::scope(|s| -> Result<_, Error> {
         // --8<-- [start:mode]
         let mode_t = s.spawn(|| -> Result<u64, Error> {
             let state = mux.state(numbers.mode)?;
-            let mut mode = Mode::at(0);
-            state.put(0, mode.item())?;
+            let mut mode = Mode::at(BOOT);
+            state.put(BOOT.raw(), mode.item())?;
             let mut n = 1u64;
-            while let Some(next) = mode.next_change_us().filter(|&c| c < end_us) {
+            while let Some(next) = mode.next_change().filter(|&c| c < end) {
                 mode = Mode::at(next);
-                state.put(next, mode.item())?;
+                state.put(next.raw(), mode.item())?;
                 n += 1;
             }
             Ok(n)
@@ -88,18 +88,18 @@ pub fn record(drive: &Drive) -> Result<ViaHandles, Error> {
         let records_t = s.spawn(|| -> Result<u64, Error> {
             let log = mux.records();
             let mut items: Vec<(TrackNum, i64, Vec<u8>)> = Vec::new();
-            let log_total = first_at(end_us, u64::from(drive.log_per_hour));
+            let log_total = first_at(end, u64::from(drive.log_per_hour));
             for n in 0..log_total {
-                let us = item_us(n, u64::from(drive.log_per_hour));
-                items.push((numbers.log, us, log_line(n, us / US_PER_MS).into_bytes()));
+                let at = item_at(n, u64::from(drive.log_per_hour));
+                items.push((numbers.log, at.raw(), log_line(n, millis(at)).into_bytes()));
             }
-            let temp_total = first_at(end_us, u64::from(drive.temp_per_hour));
+            let temp_total = first_at(end, u64::from(drive.temp_per_hour));
             for n in 0..temp_total {
-                let us = item_us(n, u64::from(drive.temp_per_hour));
+                let at = item_at(n, u64::from(drive.temp_per_hour));
                 items.push((
                     numbers.temp,
-                    us,
-                    temp_centi(us / US_PER_MS).to_le_bytes().to_vec(),
+                    at.raw(),
+                    temp_centi(millis(at)).to_le_bytes().to_vec(),
                 ));
             }
             items.sort_by_key(|(track, us, _)| (*us, *track));
@@ -118,13 +118,15 @@ pub fn record(drive: &Drive) -> Result<ViaHandles, Error> {
         // --8<-- [start:can0]
         let can0_t = s.spawn(|| -> Result<u64, Error> {
             let mut can0 = mux.events(numbers.can0, EventsOptions::default())?;
-            let period_us = 1_000_000 / u64::from(drive.can_hz);
-            let total = first_at(end_us, u64::from(drive.can_hz) * 3_600);
+            let period = drive.can_period();
+            let total = first_at(end, u64::from(drive.can_hz) * 3_600);
             let mut k = 0u64;
             while k < total {
                 let take = CAN0_BATCH.min(total - k);
-                let payloads: Vec<(i64, Vec<u8>)> =
-                    (k..k + take).map(|i| frame(i, period_us)).collect();
+                let payloads: Vec<(i64, Vec<u8>)> = (k..k + take)
+                    .map(|i| frame(i, period))
+                    .map(|(at, payload)| (at.raw(), payload))
+                    .collect();
                 let events: Vec<Event<'_>> = payloads
                     .iter()
                     .map(|(start, payload)| Event {
@@ -151,7 +153,7 @@ pub fn record(drive: &Drive) -> Result<ViaHandles, Error> {
                     ..GridOptions::default()
                 },
             )?;
-            let total = first_at(end_us, u64::from(drive.phase_hz) * 3_600);
+            let total = first_at(end, u64::from(drive.phase_hz) * 3_600);
             let step = u64::from(drive.phase_hz).max(1);
             let mut n = 0u64;
             while n < total {

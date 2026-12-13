@@ -5,6 +5,7 @@
 
 use anyhow::{Context, ensure};
 use example_drive::{Drive, key};
+use exact_units::Minutes;
 use ww_tape::index::{ENTRY_LEN, IndexBlock};
 use ww_tape::{
     Block, BlockKind, CRC_LEN, CloseReason, ColumnKind, FileBlocks, HEADER_LEN, TAIL_LEN, Tail,
@@ -29,7 +30,7 @@ const CAPTION_CLOSE_AT: u64 = 6430;
 fn first_piece() -> anyhow::Result<Vec<u8>> {
     let drive = Drive::scaled(SCALE)
         .context("1000 divides the drive's rates")?
-        .minutes(1);
+        .length(Minutes::new(1));
     let recording = drive.record()?;
     recording
         .pieces

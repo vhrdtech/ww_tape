@@ -4,7 +4,7 @@
 //! segment, checked to keep the map increasing.
 
 use anyhow::{Context, ensure};
-use example_drive::{BOOT_UNIX_NS, CRASH_MINUTE, definitions};
+use example_drive::{BOOT_AT, CRASH_MINUTE, definitions};
 use shrink_wrap::prelude::*;
 use std::fmt::Write as _;
 use ww_tape::{Describe, MapSegment, Rounding, segments_increasing};
@@ -40,7 +40,7 @@ fn offset_ms(seg: &MapSegment, us: i64) -> anyhow::Result<f64> {
     let ns = seg
         .map(us, Rounding::Floor)
         .context("the minute is mapped")?;
-    Ok((ns - BOOT_UNIX_NS - us * 1_000) as f64 / 1e6)
+    Ok((ns - BOOT_AT.raw() - us * 1_000) as f64 / 1e6)
 }
 
 /// `ns` since the Unix epoch as the time of day, UTC, to 0.1 ms.

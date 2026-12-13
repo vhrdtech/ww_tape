@@ -1,6 +1,7 @@
 //! The drive's definitions: its two clocks, the map between them and its five tracks, and the numbers they get.
 
-use exact_units::{Bytes, Count};
+use exact_units::origins::UnixNanos;
+use exact_units::{Bytes, Count, Nanos};
 use ww_tape::{ClockNum, TrackNum};
 
 use crate::Error;
@@ -38,12 +39,12 @@ pub struct DriveNumbers {
 }
 // --8<-- [end:ids_item]
 
-/// The host's wall clock at the board's boot: 2026-11-20 09:00:00 UTC, in ns since the Unix epoch.
-pub const BOOT_UNIX_NS: i64 = 1_795_683_600_000_000_000;
+/// The host's wall clock at the board's boot: 2026-11-20 09:00:00 UTC.
+pub const BOOT_AT: UnixNanos<i64> = UnixNanos::from_raw(1_795_683_600_000_000_000);
 /// The board's crystal runs 20 ppm fast: one µs of the board lasts 999.98 ns of the host's clock.
 const BOARD_NS_PER_US: (u64, u64) = (49_999, 50);
-/// The map's error bound, ns: a USB high-speed microframe, within which the host stamps what it receives.
-const MAP_ERROR_NS: u64 = 125_000;
+/// The map's error bound: a USB high-speed microframe, within which the host stamps what it receives.
+const MAP_ERROR: Nanos<u64> = Nanos::new(125_000);
 
 // --8<-- [start:key_item]
 /// The key of a track at `name` in the drive's API.
@@ -171,10 +172,10 @@ pub fn define(
     let segment = MapSegment::new(
         0,
         None,
-        BOOT_UNIX_NS,
+        BOOT_AT.raw(),
         Ratio64::new(BOARD_NS_PER_US.0, BOARD_NS_PER_US.1)
             .ok_or(Error::Settings("the board's rate"))?,
-        MAP_ERROR_NS,
+        MAP_ERROR.get(),
     )
     .ok_or(Error::Settings("the clock map's segment"))?;
     let segments = [segment];
@@ -228,10 +229,10 @@ where
     let segment = MapSegment::new(
         0,
         None,
-        BOOT_UNIX_NS,
+        BOOT_AT.raw(),
         Ratio64::new(BOARD_NS_PER_US.0, BOARD_NS_PER_US.1)
             .ok_or(Error::Settings("the board's rate"))?,
-        MAP_ERROR_NS,
+        MAP_ERROR.get(),
     )
     .ok_or(Error::Settings("the clock map's segment"))?;
     let segments = [segment];

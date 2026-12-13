@@ -32,8 +32,9 @@ fn track_ids() {
 #[test]
 fn emergency_frame() {
     // --8<-- [start:emergency_frame]
+    use exact_units::Micros;
     // can0 runs at 1 kHz: a frame is due every 1000 µs.
-    assert_eq!(example_drive::emergency_frame(1000), 3_120_000);
+    assert_eq!(example_drive::emergency_frame(Micros::new(1000)), 3_120_000);
     // --8<-- [end:emergency_frame]
 }
 
@@ -41,7 +42,7 @@ fn emergency_frame() {
 #[test]
 fn drift_hour() {
     // --8<-- [start:drift_hour]
-    use example_drive::{BOOT_UNIX_NS, definitions};
+    use example_drive::{BOOT_AT, definitions};
     use shrink_wrap::prelude::*;
     use ww_tape::{Describe, Rounding, Slot};
 
@@ -63,7 +64,7 @@ fn drift_hour() {
     // One hour on the board's timer, 90 000 000 samples at 40 µs.
     let hour_us = 3_600 * 1_000_000;
     assert_eq!(hour_us / 40, 90_000_000);
-    let host_ns = segment.map(hour_us, Rounding::Floor).expect("mapped") - BOOT_UNIX_NS;
+    let host_ns = segment.map(hour_us, Rounding::Floor).expect("mapped") - BOOT_AT.raw();
     // On the host's clock the hour of samples lasts 72 ms less.
     assert_eq!(hour_us * 1_000 - host_ns, 72_000_000);
     // --8<-- [end:drift_hour]
@@ -206,7 +207,7 @@ fn exact_rate() {
 #[test]
 fn map_minute_37() {
     // --8<-- [start:map_minute_37]
-    use example_drive::{BOOT_UNIX_NS, definitions};
+    use example_drive::{BOOT_AT, definitions};
     use shrink_wrap::prelude::*;
     use ww_tape::{Describe, Rounding, Slot};
 
@@ -230,7 +231,7 @@ fn map_minute_37() {
     let minute_37_us = 37 * 60 * 1_000_000;
     let host_ns = segment.map(minute_37_us, Rounding::Floor).expect("mapped");
     // 2219.9556 s after the boot at 09:00:00 UTC: 44.4 ms less than the board's count.
-    assert_eq!(host_ns - BOOT_UNIX_NS, 2_219_955_600_000);
+    assert_eq!(host_ns - BOOT_AT.raw(), 2_219_955_600_000);
     // --8<-- [end:map_minute_37]
 }
 

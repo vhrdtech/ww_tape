@@ -4,6 +4,7 @@
 
 use anyhow::{Context, ensure};
 use example_drive::{Drive, DriveNumbers, frame, key};
+use exact_units::Micros;
 use ww_tape::RecordTrack;
 use ww_tape::chunk::write_chunk;
 use ww_tape::payloads::EncodedPayloads;
@@ -18,8 +19,8 @@ use crate::svg::Svg;
 
 /// Frames drawn.
 pub const FRAMES: u64 = 96;
-/// µs between two frames: 1 kHz, as `can0` runs at full scale.
-const PERIOD_US: u64 = 1_000;
+/// The time between two frames: 1 kHz, as `can0` runs at full scale.
+const PERIOD: Micros<u64> = Micros::new(1_000);
 
 /// A drawn part of a block: offset, length, name and class.
 struct Part {
@@ -168,7 +169,10 @@ fn chunk(frames: &[(i64, Vec<u8>)], n: &DriveNumbers) -> anyhow::Result<(Vec<u8>
 }
 
 pub fn records_vs_chunk() -> anyhow::Result<String> {
-    let frames: Vec<(i64, Vec<u8>)> = (0..FRAMES).map(|k| frame(k, PERIOD_US)).collect();
+    let frames: Vec<(i64, Vec<u8>)> = (0..FRAMES)
+        .map(|k| frame(k, PERIOD))
+        .map(|(at, payload)| (at.raw(), payload))
+        .collect();
     let payload: usize = frames.iter().map(|f| f.1.len()).sum();
     let n = Drive::full().numbers().or_debug()?;
     let (rec, rec_parts) = records(&frames, &n)?;

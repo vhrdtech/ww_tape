@@ -3,7 +3,7 @@
 //! "Reading a tape" keeps: [example_drive::fault::find] for `phase_a`, the same ticks for `can0`.
 
 use anyhow::{Context, ensure};
-use example_drive::fault::{fault_us, find, open};
+use example_drive::fault::{fault_at, find, open};
 use example_drive::{Drive, key};
 use ww_tape::index::IndexEntry;
 use ww_tape::{BlockKind, TapeReader};
@@ -48,7 +48,7 @@ pub fn index_select() -> anyhow::Result<String> {
                 .collect(),
         ),
     ];
-    let fault = fault_us();
+    let fault = fault_at().raw();
     let (from, to) = (fault - 1_000_000, fault + 1_000_000);
     let can_kept = |e: &IndexEntry| e.first_tick < to && e.last_tick >= from;
     ensure!(

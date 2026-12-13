@@ -259,10 +259,10 @@ pub fn tape_map() -> anyhow::Result<String> {
         "small soft",
         &format!(
             "the blocks that hold them: a records block, a chunk of can0 and one of phase_a every {} s",
-            drive.block_ms / 1000
+            drive.block.get() / 1000
         ),
     );
-    let block_us = i64::from(drive.block_ms) * 1000;
+    let block_us = i64::from(drive.block.get()) * 1000;
     let rows: [(&str, Vec<(i64, i64)>); 3] = [
         (
             "records blocks",

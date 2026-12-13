@@ -13,7 +13,7 @@ publish = false
 default-run = "example_drive"
 
 [dependencies]
-exact_units = { workspace = true, features = ["counting", "information"] }
+exact_units = { workspace = true, features = ["counting", "information", "time"] }
 example_capture.workspace = true
 libm.workspace = true
 shrink_wrap.workspace = true

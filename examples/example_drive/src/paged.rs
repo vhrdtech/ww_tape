@@ -9,7 +9,8 @@ use ww_tape::index::{IndexEntry, KeptFacts, ListKey};
 use ww_tape::reader::ByteSource;
 use ww_tape::{BlockKind, Slot, TapeReader};
 
-use crate::fault::{Counted, FaultError, Read, fault_us};
+use crate::fault::{Counted, FaultError, Read, fault_at};
+use exact_units::origins::DeviceMicros;
 use crate::key;
 
 /// The lists a track's pages are of: their key, pages and entries, from the page rows alone.
@@ -77,9 +78,9 @@ pub struct StateByTick {
     /// Pages of the puts to the track, and of the definitions.
     pub pages: usize,
     pub definition_pages: usize,
-    /// The item in force at the fault and its tick.
+    /// The item in force at the fault and its time on the board's clock.
     pub item: Vec<u8>,
-    pub at_us: i64,
+    pub at: DeviceMicros<i64>,
     /// Nothing newer can hide.
     pub whole: bool,
     /// What the lookup cost, the pages listed included.
@@ -132,7 +133,7 @@ pub fn window<S: ByteSource>(
     piece: usize,
     src: &Counted<'_>,
 ) -> Result<Window, FaultError<S::Error>> {
-    let fault = fault_us();
+    let fault = fault_at().raw();
     let (from, to) = (fault - 1_000_000, fault + 1_000_000);
     let (mut taken, mut read_entries) = (0, 0);
     // --8<-- [start:window]
@@ -243,7 +244,7 @@ pub fn state<S: ByteSource>(
     mode: ww_tape::TrackNum,
     src: &Counted<'_>,
 ) -> Result<StateByTick, FaultError<S::Error>> {
-    let fault = fault_us();
+    let fault = fault_at().raw();
     let (pages, definition_pages) = (
         reader.state_pages(piece, mode)?.len(),
         reader.definition_pages(piece)?.len(),
@@ -264,7 +265,7 @@ pub fn state<S: ByteSource>(
         pages,
         definition_pages,
         item: record.item.clone(),
-        at_us: record.at.map_or(0, |t| t.ticks),
+        at: DeviceMicros::from_raw(record.at.map_or(0, |t| t.ticks)),
         whole: lookup.is_whole(),
         read,
         recent: puts.len(),
@@ -382,7 +383,7 @@ impl core::fmt::Display for Paged {
             out,
             "| state_at_tick | {:?} from {}, whole {} | {} |",
             String::from_utf8_lossy(&t.item),
-            crate::fault::clock(t.at_us),
+            crate::fault::clock(t.at.raw()),
             t.whole,
             read(&t.read)
         )?;

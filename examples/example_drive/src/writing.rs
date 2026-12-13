@@ -31,7 +31,7 @@ use ww_tape::{
 use ww_tape_mux::{MuxOptions, RelayMode, TapeMux};
 
 use crate::defs::{key, phase_def};
-use crate::record::{Act, Recorder, drive_definitions, item_us, options, records_block};
+use crate::record::{Act, Recorder, drive_definitions, item_at, options, records_block};
 use crate::signals::{US_PER_MS, phase_ma};
 use crate::{CHAIN, Drive, Error, OWNER, Recording};
 
@@ -382,7 +382,7 @@ pub fn phase_values(drive: &Drive, first: u64, n: u64) -> Vec<i16> {
     }
     let hz = u64::from(drive.phase_hz) * 3_600;
     let values: Vec<i16> = (first..first.saturating_add(n))
-        .map(|i| phase_ma(item_us(i, hz), i, drive.phase_hz))
+        .map(|i| phase_ma(item_at(i, hz), i, drive.phase_hz))
         .collect();
     let mut k = kept();
     let samples = k.samples.saturating_add(n);
@@ -448,10 +448,10 @@ fn sample_bytes(drive: &Drive, codec: Codec, values: &[i16]) -> Result<u64, Erro
 
 /// Bytes of every frame's payload of the hour, before coding.
 fn frame_payload_bytes(drive: &Drive) -> u64 {
-    let period_us = 1_000_000 / u64::from(drive.can_hz);
-    let frames = u64::from(drive.can_hz) * 60 * u64::from(drive.minutes);
+    let period = drive.can_period();
+    let frames = u64::from(drive.can_hz) * 60 * u64::from(drive.length.get());
     (0..frames)
-        .map(|k| crate::signals::frame(k, period_us).1.len() as u64)
+        .map(|k| crate::signals::frame(k, period).1.len() as u64)
         .sum()
 }
 
@@ -724,14 +724,13 @@ impl PieceStore for SyncPieces {
 
 /// When the host has the data of `act`: the board's time of its latest item, down to the ms; None for a summary block.
 fn act_time(act: &Act) -> Option<Duration> {
-    let us = match act {
+    let ticks = match act {
         Act::Put { ticks, .. } => *ticks,
         Act::Records(records) => records.last()?.1,
         Act::Chunk { head, .. } => head.last_tick,
         Act::Summary(_) => return None,
     };
-    let millis = u64::try_from(us / US_PER_MS).ok()?;
-    Some(Duration::from_millis(millis))
+    Some(Duration::from_millis(u64::try_from(ticks / US_PER_MS).ok()?))
 }
 
 /// Record the run under `policy` with the run's own clock up to the story's crash, and what the crash loses.
