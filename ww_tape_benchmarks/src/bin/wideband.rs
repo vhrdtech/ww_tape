@@ -156,7 +156,9 @@ fn main() -> anyhow::Result<()> {
         ],
     );
     for &channels in &args.channels {
-        let wb = Wideband::full().ms(args.ms).channels(channels);
+        let wb = Wideband::full()
+            .length(Duration::from_millis(args.ms))
+            .channels(channels);
         for codec in [Codec::PACKED12_LSB, Codec::RAW] {
             let wb = wb.codec(codec);
             let source = wb.replay(args.replay_chunks);
@@ -188,7 +190,9 @@ fn main() -> anyhow::Result<()> {
         args.muxes.iter().max(),
     ) {
         (Some(dir), Some(&channels), Some(&muxes)) => {
-            let wb = Wideband::full().ms(args.ms).channels(channels);
+            let wb = Wideband::full()
+                .length(Duration::from_millis(args.ms))
+                .channels(channels);
             let muxes = muxes.min(channels as usize);
             let r = to_files(dir, &wb, muxes, &wb.replay(args.replay_chunks))?;
             table.row(row("piece files", &wb, muxes, &r));
@@ -280,14 +284,14 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
         triage.row([head.to_vec(), triage_row(r)].concat());
     };
     let replayed = RfCapture {
-        wb: full.wb.ms(args.ms),
+        wb: full.wb.length(Duration::from_millis(args.ms)),
         ..full
     };
     let source = replayed.wb.replay(args.replay_chunks);
     let r = window_run(&replayed, source, MemPieces::new(), mem_results()?)?;
     rows("memory", "replayed", args.ms, &r);
     let live = RfCapture {
-        wb: full.wb.ms(args.live_ms),
+        wb: full.wb.length(Duration::from_millis(args.live_ms)),
         ..full
     };
     if let Some(dir) = &args.dir {
@@ -353,7 +357,7 @@ where
     let wall = start.elapsed();
     let closed = results.close().map_err(err)?;
     Ok(WindowRun {
-        signal_s: c.wb.ms as f64 / 1e3,
+        signal_s: c.wb.length.as_secs_f64(),
         capture: run.capture_time,
         wall,
         triaged: vec![run.triaged],

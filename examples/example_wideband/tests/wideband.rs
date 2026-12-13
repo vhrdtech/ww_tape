@@ -12,6 +12,7 @@
     reason = "tests fail by panicking, compute expected values freely"
 )]
 
+use core::time::Duration;
 use example_capture::about;
 use example_capture::pieces;
 use example_capture::rf::{BURST_STARTS, Signal};
@@ -55,7 +56,7 @@ fn record(wb: Wideband, muxes: usize) -> Vec<Vec<Vec<u8>>> {
 fn every_channel_reads_back_from_its_chain() {
     let wb = Wideband::scaled(100_000)
         .expect("divides")
-        .ms(3_000)
+        .length(Duration::from_secs(3))
         .channels(4);
     let chains = record(wb, 2);
     for k in 0..wb.channels {
@@ -94,7 +95,7 @@ fn the_overview_finds_the_bursts_from_the_summaries() {
     // 10 kS/s a channel: a level-1 node holds 16 384 samples, 1.6 s
     let wb = Wideband::scaled(12_500)
         .expect("divides")
-        .ms(60_000)
+        .length(Duration::from_secs(60))
         .channels(8);
     assert_eq!(wb.channel_rate(), 10_000);
     let chains = record(wb, 8);
@@ -142,7 +143,9 @@ fn page(name: &str) -> String {
 #[test]
 fn the_page_gives_what_a_second_takes() {
     // one channel of the full receiver's chunks: 50 ms at 1 GS/s, 50 million samples
-    let wb = Wideband::full().channels(1).ms(50);
+    let wb = Wideband::full()
+        .channels(1)
+        .length(Duration::from_millis(50));
     let chains = record(wb, 1);
     let bytes: u64 = chains[0].iter().map(|p| p.len() as u64).sum();
     let per_sample = bytes as f64 / wb.channel_samples() as f64;

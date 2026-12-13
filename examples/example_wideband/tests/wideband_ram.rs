@@ -209,7 +209,7 @@ fn results_of(pieces: &[Vec<u8>], c: &RfCapture) -> (Vec<(u32, i64, i64)>, Vec<u
 fn a_detector_above_the_bursts_keeps_nothing() {
     let c = RfCapture {
         power_min: 1e9,
-        wb: capture().wb.ms(10_000),
+        wb: capture().wb.length(Duration::from_secs(10)),
         ..capture()
     };
     let (run, kept, _) = run(&c);

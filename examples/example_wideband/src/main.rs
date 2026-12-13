@@ -32,8 +32,8 @@ const RESULTS_OWNER: OwnerId = OwnerId([0x5e; 32]);
 
 // --8<-- [start:main]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (dir, ms) = args()?;
-    let capture = capture(ms);
+    let (dir, length) = args()?;
+    let capture = capture(length);
     // where the triage keeps: DIR/kept-0/ for the pieces, DIR/results/ for what the analyser finds
     let [kept] =
         <[FilePieces; 1]>::try_from(files::kept(&dir, 1)?).map_err(|_k| "one kept store")?;
@@ -50,26 +50,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 // --8<-- [end:main]
 
-/// The directory to keep into and the milliseconds to capture.
-fn args() -> Result<(PathBuf, u64), Box<dyn std::error::Error>> {
+/// The directory to keep into and the length to capture.
+fn args() -> Result<(PathBuf, Duration), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let dir = args
         .next()
         .ok_or("usage: example_wideband DIR [MS]")?
         .into();
-    let ms = match args.next() {
-        Some(ms) => ms.parse()?,
-        None => 10_000,
+    let length = match args.next() {
+        Some(ms) => Duration::from_millis(ms.parse()?),
+        None => Duration::from_secs(10),
     };
-    Ok((dir, ms))
+    Ok((dir, length))
 }
 
-/// [RfCapture::full] cut to `ms`: 2 channels of 125 MS/s, pieces of 64 MiB, the piece before and the piece after a
+/// [RfCapture::full] cut to `length`: 2 channels of 125 MS/s, pieces of 64 MiB, the piece before and the piece after a
 /// burst kept with it.
-fn capture(ms: u64) -> RfCapture {
+fn capture(length: Duration) -> RfCapture {
     let full = RfCapture::full();
     RfCapture {
-        wb: full.wb.ms(ms),
+        wb: full.wb.length(length),
         ..full
     }
 }
@@ -91,7 +91,7 @@ fn report<K>(capture: &RfCapture, ran: &RfRun, results: &[ChainPiece<K>]) {
     let samples: u64 = ran.recorded.samples.iter().sum();
     println!(
         "{} ms of the band: {samples} samples over {} channels, captured in {:.2} s",
-        capture.wb.ms,
+        capture.wb.length.as_millis(),
         capture.wb.channels,
         ran.capture_time.as_secs_f64()
     );
