@@ -177,10 +177,10 @@ fn crash() -> anyhow::Result<Crash> {
     })
 }
 
-/// Drawing scale: a view of the piece fills a row of [ROW_W] units after [LEFT].
+/// Drawing scale: a view of the piece fills a row of [ROW_WIDTH] units after [LEFT].
 pub(crate) const LEFT: f64 = 24.0;
-pub(crate) const ROW_W: f64 = 640.0;
-pub(crate) const ROW_H: f64 = 30.0;
+pub(crate) const ROW_WIDTH: f64 = 640.0;
+pub(crate) const ROW_HEIGHT: f64 = 30.0;
 
 /// The bytes `from..to` of the piece, drawn across a row.
 #[derive(Copy, Clone)]
@@ -197,7 +197,7 @@ impl View {
             from,
             to,
             left: LEFT,
-            width: ROW_W,
+            width: ROW_WIDTH,
         }
     }
 
@@ -244,7 +244,7 @@ pub(crate) fn row(
             Some((t, cut)) if t == i => {
                 s.path(
                     &format!(
-                        "M{:.1} {y:.1} h{:.1} v{ROW_H} h{:.1} Z",
+                        "M{:.1} {y:.1} h{:.1} v{ROW_HEIGHT} h{:.1} Z",
                         x0 + 0.5,
                         x1 - x0 - 1.0,
                         -(x1 - x0 - 1.0)
@@ -256,7 +256,7 @@ pub(crate) fn row(
             _ => (b.part, x1),
         };
         let w = (xe - x0 - 1.0).max(1.0);
-        s.rect((x0 + 0.5, y), (w, ROW_H), 1.0, part.class());
+        s.rect((x0 + 0.5, y), (w, ROW_HEIGHT), 1.0, part.class());
         let name = part.name();
         if w >= 6.4 * name.len() as f64 + 6.0 {
             s.text(x0 + 0.5 + w / 2.0, y + 19.5, "middle", "small", name);
@@ -286,7 +286,7 @@ pub fn crash_svg() -> anyhow::Result<String> {
     let end = View::new(c.newest, c.cut + (c.cut - c.newest) / 6);
     let (top, row_all, row_end) = (20.0, 96.0, 206.0);
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
+        LEFT * 2.0 + ROW_WIDTH,
         row_end + 136.0,
         &format!(
             "An unclosed piece of {} after a crash: it has no tail; each checkpoint points back to the one before; the reader starts at the newest checkpoint and scans the {} of blocks after it up to the torn block, whose CRC fails",
@@ -296,7 +296,7 @@ pub fn crash_svg() -> anyhow::Result<String> {
     );
     s.text(LEFT, top, "start", "strong", "on disk after the crash");
     s.text(
-        LEFT + ROW_W,
+        LEFT + ROW_WIDTH,
         top,
         "end",
         "soft small",
@@ -313,12 +313,12 @@ pub fn crash_svg() -> anyhow::Result<String> {
     let xc = all.x(c.cut);
     s.rect(
         (xc + 2.0, row_all),
-        (LEFT + ROW_W - xc - 2.0, ROW_H),
+        (LEFT + ROW_WIDTH - xc - 2.0, ROW_HEIGHT),
         1.0,
         "faint",
     );
     s.text(
-        (xc + LEFT + ROW_W) / 2.0,
+        (xc + LEFT + ROW_WIDTH) / 2.0,
         row_all + 19.5,
         "middle",
         "soft small",
@@ -349,15 +349,15 @@ pub fn crash_svg() -> anyhow::Result<String> {
     }
     // the stretch the lower row shows
     let (z0, z1) = (all.x(end.from), all.x(end.to));
-    s.bracket_under(z0, z1, row_all + ROW_H + 8.0, "thin");
+    s.bracket_under(z0, z1, row_all + ROW_HEIGHT + 8.0, "thin");
     s.path(
         &format!(
             "M{z0:.1} {:.1} L{:.1} {:.1} M{z1:.1} {:.1} L{:.1} {:.1}",
-            row_all + ROW_H + 10.0,
+            row_all + ROW_HEIGHT + 10.0,
             LEFT,
             row_end - 34.0,
-            row_all + ROW_H + 10.0,
-            LEFT + ROW_W,
+            row_all + ROW_HEIGHT + 10.0,
+            LEFT + ROW_WIDTH,
             row_end - 34.0
         ),
         "thin dash",
@@ -381,12 +381,12 @@ pub fn crash_svg() -> anyhow::Result<String> {
     let xc = end.x(c.cut);
     s.rect(
         (xc + 2.0, row_end),
-        (LEFT + ROW_W - xc - 2.0, ROW_H),
+        (LEFT + ROW_WIDTH - xc - 2.0, ROW_HEIGHT),
         1.0,
         "faint",
     );
     let (xn, xt) = (end.x(c.newest), end.x(torn.at));
-    let y = row_end + ROW_H + 16.0;
+    let y = row_end + ROW_HEIGHT + 16.0;
     s.bracket_under(end.x(c.cut - c.scanned).max(xn), xc, y, "thin");
     s.text(
         xc,
@@ -424,11 +424,11 @@ pub fn resume_svg() -> anyhow::Result<String> {
     // between, with a stub for the rest at either end
     let mut v = View::new(c.newest, (c.newest + 3 * (c.cut - c.newest)).min(len));
     v.left = LEFT + 40.0;
-    v.width = ROW_W - 80.0;
+    v.width = ROW_WIDTH - 80.0;
     let rows = [44.0, 140.0, 256.0];
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        rows[2] + ROW_H + 74.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        rows[2] + ROW_HEIGHT + 74.0,
         &format!(
             "Resuming: the resume keeps {} of the {} on disk and cuts off the torn block and the puts that go with it; the producer gives the lost calls again, and the piece ends with the same {} as one written without the crash",
             kib(c.kept),
@@ -437,7 +437,7 @@ pub fn resume_svg() -> anyhow::Result<String> {
         ),
     );
     s.text(
-        LEFT + ROW_W,
+        LEFT + ROW_WIDTH,
         14.0,
         "end",
         "soft small",
@@ -447,10 +447,10 @@ pub fn resume_svg() -> anyhow::Result<String> {
         ),
     );
     let stub = |s: &mut Svg, x: f64, y: f64| {
-        s.rect((x, y), (34.0, ROW_H), 1.0, "faint");
+        s.rect((x, y), (34.0, ROW_HEIGHT), 1.0, "faint");
         s.text(x + 17.0, y + 19.5, "middle", "soft small", "...");
     };
-    let right = LEFT + ROW_W - 34.0;
+    let right = LEFT + ROW_WIDTH - 34.0;
     s.text(
         LEFT,
         rows[0] - 10.0,
@@ -474,10 +474,10 @@ pub fn resume_svg() -> anyhow::Result<String> {
         "small",
         &format!("kept: {}", kib(c.kept)),
     );
-    s.bracket_under(xk + 1.0, xc, rows[1] + ROW_H + 6.0, "thin");
+    s.bracket_under(xk + 1.0, xc, rows[1] + ROW_HEIGHT + 6.0, "thin");
     s.text(
         xk,
-        rows[1] + ROW_H + 24.0,
+        rows[1] + ROW_HEIGHT + 24.0,
         "start",
         "accent small",
         "cut off: the puts that go with the torn block, and the torn block",
@@ -493,9 +493,9 @@ pub fn resume_svg() -> anyhow::Result<String> {
     stub(&mut s, LEFT, rows[2]);
     stub(&mut s, right, rows[2]);
     row(&mut s, &c.blocks, len, v, rows[2], None);
-    s.bracket_over(xk + 1.0, LEFT + ROW_W, rows[2] - 6.0, "thin");
+    s.bracket_over(xk + 1.0, LEFT + ROW_WIDTH, rows[2] - 6.0, "thin");
     s.text(
-        (xk + LEFT + ROW_W) / 2.0,
+        (xk + LEFT + ROW_WIDTH) / 2.0,
         rows[2] - 12.0,
         "middle",
         "small",
@@ -503,7 +503,7 @@ pub fn resume_svg() -> anyhow::Result<String> {
     );
     legend(
         &mut s,
-        rows[2] + ROW_H + 40.0,
+        rows[2] + ROW_HEIGHT + 40.0,
         &[
             ("tint-purple", "puts"),
             ("tint-blue", "data"),

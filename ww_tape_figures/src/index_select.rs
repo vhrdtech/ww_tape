@@ -16,9 +16,9 @@ const SCALE: u32 = 1000;
 /// Microseconds of a minute.
 const MINUTE: i64 = 60_000_000;
 
-/// `m:ss` of `us`.
-fn minutes(us: i64) -> String {
-    format!("{}:{:02}", us / MINUTE, us / 1_000_000 % 60)
+/// `m:ss` of `ticks` of the board's clock, µs since boot.
+fn minutes(ticks: i64) -> String {
+    format!("{}:{:02}", ticks / MINUTE, ticks / 1_000_000 % 60)
 }
 
 pub fn index_select() -> anyhow::Result<String> {

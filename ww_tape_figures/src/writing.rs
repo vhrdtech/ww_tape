@@ -21,7 +21,7 @@ use ww_tape::times::TimeMode;
 use ww_tape::{BlockKind, ColumnKind, FileBlocks, Layout, Recovery, SyncPolicy, TapeReader};
 
 use crate::OrDebug;
-use crate::crash::{LEFT, Part, ROW_H, ROW_W, View, drive, kib, legend, row, spans};
+use crate::crash::{LEFT, Part, ROW_HEIGHT, ROW_WIDTH, View, drive, kib, legend, row, spans};
 use crate::svg::Svg;
 
 /// A block of an aligned file and where its payload starts, for a chunk.
@@ -76,7 +76,7 @@ fn aligned_row(s: &mut Svg, blocks: &[Placed], heads: &[u64], v: View, y: f64, f
         let (x0, x1) = (v.x(b.at), v.x(b.at + b.len));
         s.rect(
             (x0 + 0.5, y),
-            ((x1 - x0 - 1.0).max(1.0), ROW_H),
+            ((x1 - x0 - 1.0).max(1.0), ROW_HEIGHT),
             1.0,
             b.part.class(),
         );
@@ -85,7 +85,12 @@ fn aligned_row(s: &mut Svg, blocks: &[Placed], heads: &[u64], v: View, y: f64, f
         if z > 0 {
             let head = b.head.unwrap_or(0);
             let (z0, z1) = (v.x(b.at + head - z), v.x(b.at + head));
-            s.rect((z0, y), ((z1 - z0).max(1.0), ROW_H), 0.0, "faint hatch");
+            s.rect(
+                (z0, y),
+                ((z1 - z0).max(1.0), ROW_HEIGHT),
+                0.0,
+                "faint hatch",
+            );
             label_from = z1;
         }
         let name = match b.part {
@@ -115,7 +120,7 @@ fn aligned_row(s: &mut Svg, blocks: &[Placed], heads: &[u64], v: View, y: f64, f
     let mut grid = from.next_multiple_of(4096);
     while grid <= to {
         let x = v.x(grid);
-        s.line((x, y - 4.0), (x, y + ROW_H + 4.0), "thin dash");
+        s.line((x, y - 4.0), (x, y + ROW_HEIGHT + 4.0), "thin dash");
         grid += 4096;
     }
 }
@@ -263,9 +268,9 @@ pub fn deferred() -> anyhow::Result<String> {
         );
     let [plain, alone_note, mixed_note] = &notes;
     let (top, first, step) = (20.0, 80.0, 104.0);
-    let bottom = first + step * 2.0 + ROW_H;
+    let bottom = first + step * 2.0 + ROW_HEIGHT;
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
+        LEFT * 2.0 + ROW_WIDTH,
         bottom + 92.0,
         &format!(
             "Three files, each row from the end of one series chunk to the end of the next. Not aligned, the blocks follow each other and the {plain}. Aligned, in a file of phase_a alone, the summary fills the gap and the {alone_note}. Aligned, in the drive's file, the put of the mode places the summary first and the {mixed_note}"
@@ -286,8 +291,8 @@ pub fn deferred() -> anyhow::Result<String> {
         s.text(LEFT, y - 32.0, "start", "small", label);
         aligned_row(&mut s, blocks, heads, v, y, *from, *to);
         let x = v.x(*payload);
-        s.line((x, y - 6.0), (x, y + ROW_H + 6.0), "accent-line");
-        s.text(x, y + ROW_H + 18.0, "start", "accent small", note);
+        s.line((x, y - 6.0), (x, y + ROW_HEIGHT + 6.0), "accent-line");
+        s.text(x, y + ROW_HEIGHT + 18.0, "start", "accent small", note);
     }
     legend(
         &mut s,
@@ -344,7 +349,7 @@ struct Plot {
 
 impl Plot {
     fn x(j: usize) -> f64 {
-        LEFT + 40.0 + j as f64 * (ROW_W - 50.0) / 127.0
+        LEFT + 40.0 + j as f64 * (ROW_WIDTH - 50.0) / 127.0
     }
     fn y(&self, v: f64) -> f64 {
         self.top + self.height - (v - self.lo) / (self.hi - self.lo).max(1e-9) * self.height
@@ -420,7 +425,7 @@ pub fn linear_group() -> anyhow::Result<String> {
         .max()
         .context("a start")?;
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
+        LEFT * 2.0 + ROW_WIDTH,
         jitter.top + jitter.height + 92.0,
         &format!(
             "128 CAN frame starts of the drive, about 1 ms apart and up to {:.1} ms late: the group record's line runs {:.3} µs per frame, and each start is stored as its distance above the line, {width} bits each",
@@ -524,7 +529,7 @@ pub fn delta_group() -> anyhow::Result<String> {
         hi: max as f64,
     };
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
+        LEFT * 2.0 + ROW_WIDTH,
         p2.top + p2.height + 76.0,
         &format!(
             "128 samples of the drive's phase current, their differences from {min} to {max} mA, and those less the minimum, each stored in {width} bits instead of 16"
@@ -630,8 +635,8 @@ pub fn sync_loss() -> anyhow::Result<String> {
     let (top, y) = (20.0, 60.0);
     let row_gap = 34.0;
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        y + ROW_H + 30.0 + row_gap * syncs.len() as f64 + 40.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        y + ROW_HEIGHT + 30.0 + row_gap * syncs.len() as f64 + 40.0,
         "Three seconds of the drive's file and where four sync policies synced: a crash in the third second loses the bytes after the last sync, from part of a block to everything since the last cut",
     );
     s.text(
@@ -645,12 +650,15 @@ pub fn sync_loss() -> anyhow::Result<String> {
     let xc = v.x(crash);
     s.line(
         (xc, y - 10.0),
-        (xc, y + ROW_H + 30.0 + row_gap * syncs.len() as f64 - 10.0),
+        (
+            xc,
+            y + ROW_HEIGHT + 30.0 + row_gap * syncs.len() as f64 - 10.0,
+        ),
         "accent-line",
     );
     s.text(xc, y - 14.0, "middle", "accent small", "the crash");
     for (i, (policy, offsets)) in syncs.iter().enumerate() {
-        let yy = y + ROW_H + 30.0 + row_gap * i as f64;
+        let yy = y + ROW_HEIGHT + 30.0 + row_gap * i as f64;
         let name = match policy {
             SyncPolicy::Interval(t) => format!("Interval({} s)", t.as_secs()),
             SyncPolicy::EveryBlocks(n) => format!("EveryBlocks({n})"),
@@ -684,7 +692,7 @@ pub fn sync_loss() -> anyhow::Result<String> {
     }
     legend(
         &mut s,
-        y + ROW_H + 30.0 + row_gap * syncs.len() as f64 + 4.0,
+        y + ROW_HEIGHT + 30.0 + row_gap * syncs.len() as f64 + 4.0,
         &[("blue", "a sync"), ("tint-accent", "what the crash loses")],
     );
     Ok(s.finish())
@@ -742,8 +750,8 @@ pub fn cut() -> anyhow::Result<String> {
     let close_len = u64::try_from(ww_tape::piece::close_len(ranges.len(), i0.removed.len()))?;
     let tail = ww_tape::piece::TAIL_LEN as u64;
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        y1 + ROW_H + 84.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        y1 + ROW_HEIGHT + 84.0,
         &format!(
             "A cut: piece 0 ends with its final index, its close padded by {pad} bytes to the 4 KiB end, and its tail; piece 1 starts with its head and {carried} blocks of puts that carry the definitions, before its first data"
         ),
@@ -764,7 +772,12 @@ pub fn cut() -> anyhow::Result<String> {
     );
     row(&mut s, &b0, len0, v0, y0, None);
     let (xp0, xp1) = (v0.x(close_at + close_len), v0.x(len0 - tail));
-    s.rect((xp0, y0), ((xp1 - xp0).max(1.0), ROW_H), 0.0, "faint hatch");
+    s.rect(
+        (xp0, y0),
+        ((xp1 - xp0).max(1.0), ROW_HEIGHT),
+        0.0,
+        "faint hatch",
+    );
     let mark = |s: &mut Svg, x: f64, y: f64, anchor: &str, text: &str| {
         s.line((x, y - 2.0), (x, y - 10.0), "thin");
         s.text(x, y - 13.0, anchor, "soft small", text);
@@ -786,14 +799,14 @@ pub fn cut() -> anyhow::Result<String> {
     mark(&mut s, v0.x(len0 - tail / 2), y0, "end", "tail");
     s.text(
         v0.x(len0),
-        y0 + ROW_H + 16.0,
+        y0 + ROW_HEIGHT + 16.0,
         "end",
         "soft small",
         &format!("ends on {} ({} × 4 KiB)", kib(len0), len0 / 4096),
     );
     s.text(
         LEFT,
-        y1 + ROW_H + 16.0,
+        y1 + ROW_HEIGHT + 16.0,
         "start",
         "small",
         &format!("piece 1, its first {}", kib(to1)),
@@ -814,22 +827,22 @@ pub fn cut() -> anyhow::Result<String> {
             v1.x(60),
             y1 - 50.0,
             v0.x(close_at + close_len / 2),
-            y0 + ROW_H + 60.0,
+            y0 + ROW_HEIGHT + 60.0,
             v0.x(close_at + close_len / 2),
-            y0 + ROW_H + 2.0
+            y0 + ROW_HEIGHT + 2.0
         ),
         "accent-line",
     );
     s.text(
         LEFT,
-        y0 + ROW_H + 16.0,
+        y0 + ROW_HEIGHT + 16.0,
         "start",
         "accent small",
         "piece 1's head names piece 0 by its content hash; its close names piece 1's id",
     );
     legend(
         &mut s,
-        y1 + ROW_H + 34.0,
+        y1 + ROW_HEIGHT + 34.0,
         &[
             ("tint-green", "head, final index, close, tail"),
             ("tint-purple", "puts"),
@@ -839,7 +852,7 @@ pub fn cut() -> anyhow::Result<String> {
     );
     s.text(
         LEFT,
-        y1 + ROW_H + 68.0,
+        y1 + ROW_HEIGHT + 68.0,
         "start",
         "soft small",
         "drawn from the drive's chain at 1/1000 of its data; each row at its own scale",

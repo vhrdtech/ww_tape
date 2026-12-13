@@ -4,6 +4,8 @@
 //! segment, checked to keep the map increasing.
 
 use anyhow::{Context, ensure};
+use exact_units::origins::{DeviceMicros, UnixNanos};
+use exact_units::{Micros, Nanos};
 use example_drive::{BOOT_AT, CRASH_MINUTE, definitions};
 use shrink_wrap::prelude::*;
 use std::fmt::Write as _;
@@ -14,9 +16,19 @@ use crate::svg::Svg;
 
 /// µs in a minute.
 const US_PER_MINUTE: i64 = 60_000_000;
-/// Minute of the run the drawn host steps its clock at, and by how many ns.
+/// Minute of the run the drawn host steps its clock at, and by how much.
 const STEP_MINUTE: i64 = 30;
-const STEP_NS: i64 = 20_000_000;
+const STEP: Nanos<i64> = Nanos::new(20_000_000);
+
+/// The start of minute `m` of the board's clock.
+const fn minute(m: i64) -> DeviceMicros<i64> {
+    DeviceMicros::from_raw(m * US_PER_MINUTE)
+}
+
+/// `offset` in ms, as the plot's y axis counts.
+fn plotted(offset: Nanos<i64>) -> f64 {
+    offset.get() as f64 / 1e6
+}
 
 /// The drive's map from the board's clock to the host's: its one segment.
 pub fn drive_segment() -> anyhow::Result<MapSegment> {
@@ -35,17 +47,17 @@ pub fn drive_segment() -> anyhow::Result<MapSegment> {
     anyhow::bail!("the drive's definitions hold a map from the board's clock to the host's")
 }
 
-/// The host's time at board µs `us` by `seg`, less the board's count read as host time, in ms.
-fn offset_ms(seg: &MapSegment, us: i64) -> anyhow::Result<f64> {
-    let ns = seg
-        .map(us, Rounding::Floor)
+/// The host's time at `at` of the board's clock by `seg`, less the board's count read as host time.
+fn offset(seg: &MapSegment, at: DeviceMicros<i64>) -> anyhow::Result<Nanos<i64>> {
+    let host = seg
+        .map(at.raw(), Rounding::Floor)
         .context("the minute is mapped")?;
-    Ok((ns - BOOT_AT.raw() - us * 1_000) as f64 / 1e6)
+    Ok(Nanos::new(host - BOOT_AT.raw() - at.raw() * 1_000))
 }
 
-/// `ns` since the Unix epoch as the time of day, UTC, to 0.1 ms.
-fn time_of_day(ns: i64) -> String {
-    let day_ns = ns.rem_euclid(86_400 * 1_000_000_000);
+/// `at` as the time of day, UTC, to 0.1 ms.
+fn time_of_day(at: UnixNanos<i64>) -> String {
+    let day_ns = at.raw().rem_euclid(86_400 * 1_000_000_000);
     let s = day_ns / 1_000_000_000;
     let frac = day_ns % 1_000_000_000 / 100_000;
     format!("{:02}:{:02}:{:02}.{frac:04}", s / 3600, s / 60 % 60, s % 60)
@@ -53,11 +65,14 @@ fn time_of_day(ns: i64) -> String {
 
 pub fn clock_map() -> anyhow::Result<String> {
     let seg = drive_segment()?;
-    let step_us = STEP_MINUTE * US_PER_MINUTE;
-    let before = MapSegment::new(seg.a0, Some(step_us), seg.b0, seg.slope, seg.error)
+    let step = minute(STEP_MINUTE);
+    let before = MapSegment::new(seg.a0, Some(step.raw()), seg.b0, seg.slope, seg.error)
         .context("the segment before the step")?;
-    let b_step = before.map(step_us - 1, Rounding::Floor).context("mapped")? + STEP_NS;
-    let after = MapSegment::new(step_us, None, b_step, seg.slope, seg.error)
+    let b_step = before
+        .map(step.raw() - 1, Rounding::Floor)
+        .context("mapped")?
+        + STEP.get();
+    let after = MapSegment::new(step.raw(), None, b_step, seg.slope, seg.error)
         .context("the segment after the step")?;
     ensure!(
         segments_increasing([before, after]),
@@ -68,7 +83,7 @@ pub fn clock_map() -> anyhow::Result<String> {
     let (y_hi, y_lo) = (40.0, -80.0);
     let x = |minute: f64| left + w * minute / 60.0;
     let y = |ms: f64| top + h * (y_hi - ms) / (y_hi - y_lo);
-    let end_ms = offset_ms(&seg, 60 * US_PER_MINUTE)?;
+    let end_ms = plotted(offset(&seg, minute(60))?);
     let mut s = Svg::new(
         left + w + 40.0,
         top + h + 56.0,
@@ -122,7 +137,7 @@ pub fn clock_map() -> anyhow::Result<String> {
     // the drive's map
     let mut d = String::new();
     for m in 0..=60 {
-        let ms = offset_ms(&seg, i64::from(m) * US_PER_MINUTE)?;
+        let ms = plotted(offset(&seg, minute(i64::from(m)))?);
         write!(
             d,
             "{}{:.1} {:.1} ",
@@ -146,9 +161,9 @@ pub fn clock_map() -> anyhow::Result<String> {
     );
 
     // the crash minute on the drive's map
-    let crash_us = i64::from(CRASH_MINUTE) * US_PER_MINUTE;
-    let crash_ms = offset_ms(&seg, crash_us)?;
-    let crash_ns = seg.map(crash_us, Rounding::Floor).context("mapped")?;
+    let crash = minute(i64::from(CRASH_MINUTE));
+    let crash_ms = plotted(offset(&seg, crash)?);
+    let crash_host = UnixNanos::from_raw(seg.map(crash.raw(), Rounding::Floor).context("mapped")?);
     let (cx, cy) = (x(f64::from(CRASH_MINUTE)), y(crash_ms));
     s.circle((cx, cy), 3.0, "ink");
     s.text(
@@ -156,13 +171,16 @@ pub fn clock_map() -> anyhow::Result<String> {
         cy + 18.0,
         "end",
         "small",
-        &format!("minute {CRASH_MINUTE}: host {} UTC", time_of_day(crash_ns)),
+        &format!(
+            "minute {CRASH_MINUTE}: host {} UTC",
+            time_of_day(crash_host)
+        ),
     );
 
     // the stepped map
     let mut d = String::new();
     for m in STEP_MINUTE..=60 {
-        let ms = offset_ms(&after, i64::from(u8::try_from(m)?) * US_PER_MINUTE)?;
+        let ms = plotted(offset(&after, minute(i64::from(u8::try_from(m)?)))?);
         write!(
             d,
             "{}{:.1} {:.1} ",
@@ -172,8 +190,8 @@ pub fn clock_map() -> anyhow::Result<String> {
         )?;
     }
     s.path(&d, "line accent dash");
-    let jump_from = y(offset_ms(&before, step_us - 1)?);
-    let jump_to = y(offset_ms(&after, step_us)?);
+    let jump_from = y(plotted(offset(&before, step - Micros::new(1))?));
+    let jump_to = y(plotted(offset(&after, step)?));
     ensure!(jump_to > y(10.0), "the label stays above the stepped line");
     s.line(
         (x(STEP_MINUTE as f64), jump_from),
@@ -187,7 +205,7 @@ pub fn clock_map() -> anyhow::Result<String> {
         "accent small",
         &format!(
             "had the host stepped its clock {} ms forward at minute {STEP_MINUTE}:",
-            STEP_NS / 1_000_000
+            STEP.get() / 1_000_000
         ),
     );
     s.text(
