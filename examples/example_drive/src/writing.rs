@@ -730,7 +730,9 @@ fn act_time(act: &Act) -> Option<Duration> {
         Act::Chunk { head, .. } => head.last_tick,
         Act::Summary(_) => return None,
     };
-    Some(Duration::from_millis(u64::try_from(ticks / US_PER_MS).ok()?))
+    Some(Duration::from_millis(
+        u64::try_from(ticks / US_PER_MS).ok()?,
+    ))
 }
 
 /// Record the run under `policy` with the run's own clock up to the story's crash, and what the crash loses.

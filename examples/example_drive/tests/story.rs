@@ -9,13 +9,13 @@
     reason = "tests compute expected values freely"
 )]
 
+use exact_units::origins::DeviceMicros;
+use exact_units::{Micros, Minutes};
 use example_capture::about;
 use example_drive::{
     CRASH_MINUTE, CRASH_PAST_END, Drive, Error, FAULT_MINUTE, Recording, Story, emergency_frame,
     frame, parts, parts_table,
 };
-use exact_units::origins::DeviceMicros;
-use exact_units::{Micros, Minutes};
 use ww_tape::TapeReader;
 
 const US_PER_MINUTE: i64 = 60_000_000;

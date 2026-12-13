@@ -4,8 +4,8 @@
 //! checked against what [ww_tape] reads from the same bytes.
 
 use anyhow::{Context, ensure};
-use example_drive::{Drive, key};
 use exact_units::Minutes;
+use example_drive::{Drive, key};
 use ww_tape::index::{ENTRY_LEN, IndexBlock};
 use ww_tape::{
     Block, BlockKind, CRC_LEN, CloseReason, ColumnKind, FileBlocks, HEADER_LEN, TAIL_LEN, Tail,

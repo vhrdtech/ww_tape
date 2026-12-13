@@ -2,8 +2,8 @@
 //! track's decoded items are the same, though the bytes differ with the order the threads' units reach the queue.
 #![allow(clippy::expect_used, reason = "tests fail by panicking")]
 
-use example_drive::Drive;
 use exact_units::Minutes;
+use example_drive::Drive;
 use example_drive::handles::{decode, record};
 
 #[test]

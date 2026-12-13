@@ -10,8 +10,8 @@ use ww_tape::reader::ByteSource;
 use ww_tape::{BlockKind, Slot, TapeReader};
 
 use crate::fault::{Counted, FaultError, Read, fault_at};
-use exact_units::origins::DeviceMicros;
 use crate::key;
+use exact_units::origins::DeviceMicros;
 
 /// The lists a track's pages are of: their key, pages and entries, from the page rows alone.
 #[derive(Clone, Debug, PartialEq, Eq)]

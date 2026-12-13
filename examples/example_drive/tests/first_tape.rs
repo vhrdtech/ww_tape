@@ -2,8 +2,8 @@
 //! there), and the file it writes is a closed piece that verifies.
 #![allow(clippy::expect_used, reason = "tests fail by panicking")]
 
-use example_drive::Drive;
 use exact_units::Minutes;
+use example_drive::Drive;
 use example_drive::first_tape::{FirstTapeError, run};
 use ww_tape::TapeReader;
 

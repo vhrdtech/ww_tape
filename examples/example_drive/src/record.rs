@@ -29,9 +29,9 @@ use crate::signals::{
     CRASH_MINUTE, FAULT_MINUTE, Mode, US_PER_HOUR, US_PER_MS, emergency_frame, frame, log_line,
     millis, temp_centi,
 };
-use exact_units::origins::DeviceMicros;
 use crate::writing::{chunk_values, phase_values};
 use crate::{Drive, Error, OWNER, PRODUCER};
+use exact_units::origins::DeviceMicros;
 
 /// The codec of `phase_a`'s samples: differences, bit-packed in groups.
 pub(crate) const PHASE_CODEC: Codec = Codec::DELTA;

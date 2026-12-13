@@ -3,8 +3,8 @@
 //! back from the block [ww_tape] wrote.
 
 use anyhow::{Context, ensure};
-use example_drive::{Drive, DriveNumbers, frame, key};
 use exact_units::Micros;
+use example_drive::{Drive, DriveNumbers, frame, key};
 use ww_tape::RecordTrack;
 use ww_tape::chunk::write_chunk;
 use ww_tape::payloads::EncodedPayloads;

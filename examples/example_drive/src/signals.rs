@@ -3,9 +3,9 @@
 //! is the same.
 
 use core::f64::consts::PI;
-use example_capture::hash;
 use exact_units::origins::{DeviceMicros, DeviceMillis};
 use exact_units::{Micros, Millis};
+use example_capture::hash;
 
 /// Microseconds of the board's clock in one millisecond.
 pub(crate) const US_PER_MS: i64 = 1_000;
@@ -181,7 +181,8 @@ pub fn frame(k: u64, period: Micros<u64>) -> (DeviceMicros<i64>, Vec<u8>) {
     let p = period.get();
     let nominal = k.saturating_mul(p);
     let late = hash(0xca, k) % (p * 2 / 5).max(1);
-    let at = DeviceMicros::from_raw(i64::try_from(nominal.saturating_add(late)).unwrap_or(i64::MAX));
+    let at =
+        DeviceMicros::from_raw(i64::try_from(nominal.saturating_add(late)).unwrap_or(i64::MAX));
     let ms = millis(at);
     let id = if k == emergency_frame(period) {
         EMERGENCY_ID
@@ -238,12 +239,7 @@ pub fn emergency_frame(period: Micros<u64>) -> u64 {
 /// Log line `n` of the firmware at `at` on the board's clock.
 pub fn log_line(n: u64, at: DeviceMillis<i64>) -> String {
     let t = at.raw();
-    let stamp = format!(
-        "{:02}:{:02}.{:03}",
-        t / 60_000,
-        t / 1_000 % 60,
-        t % 1_000
-    );
+    let stamp = format!("{:02}:{:02}.{:03}", t / 60_000, t / 1_000 % 60, t % 1_000);
     match Mode::at(micros(at)) {
         Mode::Idle => format!("{stamp} idle, waiting for the bench"),
         Mode::Run => format!(

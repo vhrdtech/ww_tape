@@ -5,8 +5,8 @@
 
 use std::path::PathBuf;
 
-use example_drive::Drive;
 use exact_units::Minutes;
+use example_drive::Drive;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dir = std::env::args_os().nth(1).map_or_else(

@@ -3,8 +3,8 @@
 //! named by what it holds, and its first KiB enlarged to name every put; the blocks in between are counted.
 
 use anyhow::{Context, ensure};
-use example_drive::{Drive, DriveNumbers};
 use exact_units::Minutes;
+use example_drive::{Drive, DriveNumbers};
 use shrink_wrap::prelude::*;
 use ww_tape::RecordTrack;
 use ww_tape::{BlockKind, Describe, FLAG_REPEAT, FileBlocks};
