@@ -31,7 +31,9 @@ use std::time::{Duration, Instant};
 use ww_tape::payloads::PayloadCodec;
 use ww_tape::{ChainOptions, CutPolicy, MemPieces, OwnerId, PieceStore};
 use ww_tape_bench::{Bench, Cell, Common, Discard, cpu_time};
-use ww_tape_benchmarks::{TRIAGE_COLUMNS, WINDOW_COLUMNS, WindowRun, triage_row, window_row};
+use ww_tape_benchmarks::{
+    TRIAGE_COLUMNS, WINDOW_COLUMNS, WindowRun, millis_arg, triage_row, window_row,
+};
 use ww_tape_fs::FilePieces;
 use ww_tape_mux::{MuxOptions, TapeMux};
 
@@ -50,9 +52,9 @@ struct Args {
     /// The directory of the chains of piece files, removed after each run; none: the store that keeps no bytes only.
     #[arg(long)]
     dir: Option<PathBuf>,
-    /// Milliseconds of the link a run records.
-    #[arg(long, default_value_t = 2_000)]
-    ms: u64,
+    /// The time of the link a run records, ms.
+    #[arg(long = "ms", value_name = "MS", value_parser = millis_arg, default_value = "2000")]
+    length: Duration,
     /// The link's load, percent of the line rate in each direction.
     #[arg(long, default_value_t = 100)]
     load: u64,
@@ -140,7 +142,7 @@ fn main() -> anyhow::Result<()> {
         vc_build::build_info!(),
         &args.common,
         vec![
-            ("ms", args.ms.to_string()),
+            ("ms", args.length.as_millis().to_string()),
             ("load %", args.load.to_string()),
             ("piece MiB", args.piece_mib.to_string()),
             (
@@ -159,7 +161,7 @@ fn main() -> anyhow::Result<()> {
         &format!(
             "{} ms of both directions of a 10 Gbps link at {} % load: per receive queue a capture and a decoder \
              thread. The frames come as fast as the threads take them.",
-            args.ms, args.load
+            args.length.as_millis(), args.load
         ),
         &[
             "Store",
@@ -177,7 +179,7 @@ fn main() -> anyhow::Result<()> {
     for &muxes in &args.muxes {
         for &queues in &args.queues {
             let link = Link::full()
-                .micros(args.ms * 1_000)
+                .length(args.length)
                 .load(args.load)
                 .queues(queues);
             let start = Instant::now();
@@ -208,7 +210,7 @@ fn main() -> anyhow::Result<()> {
             dir.display()
         );
         let link = Link::full()
-            .micros(args.ms * 1_000)
+            .length(args.length)
             .load(args.load)
             .queues(queues);
         let start = Instant::now();
@@ -243,7 +245,7 @@ fn payloads(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
              bytes kept. The `frames` payloads are random bytes or a synthetic mix of plaintext protocols, coded raw \
              or tried with LZ4 (`Auto`). CPU is that of every thread of the process, capture, decoders and the \
              mux's writing thread, per frame.",
-            args.ms, args.load
+            args.length.as_millis(), args.load
         ),
         &[
             "Payloads",
@@ -259,7 +261,7 @@ fn payloads(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
     for mix in [PayloadMix::Random, PayloadMix::Plain] {
         for (codec, name) in [(PayloadCodec::Raw, "Raw"), (PayloadCodec::Auto, "Auto")] {
             let link = Link::full()
-                .micros(args.ms * 1_000)
+                .length(args.length)
                 .load(args.load)
                 .queues(queues)
                 .payload(mix)
@@ -304,7 +306,10 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
             "{} ms of both directions of a 10 Gbps link at {} % load into a window in memory, each chain written by \
              a mux and read by a triage thread of its own, pieces of {} MiB, a TCP reset in one frame of {} a port; \
              the triage keeps the piece before and after each. {what}",
-            args.ms, args.load, args.window_piece_mib, RESET_EVERY
+            args.length.as_millis(),
+            args.load,
+            args.window_piece_mib,
+            RESET_EVERY
         )
     };
     let columns = ["Kept to", "Chains", "Queues a port", "Triage threads"];
@@ -324,7 +329,7 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
     let capture = |chains: u32, queues: u32, threads: Option<NonZeroU32>| RamCapture {
         triage_threads: threads,
         link: Link::full()
-            .micros(args.ms * 1_000)
+            .length(args.length)
             .load(args.load)
             .queues(queues),
         chains,
@@ -431,7 +436,7 @@ where
     let wall = start.elapsed();
     let closed = results.close().map_err(err)?;
     Ok(WindowRun {
-        signal_s: c.link.micros as f64 / 1e6,
+        signal: c.link.length,
         capture: run.capture_time,
         wall,
         triaged: run.triaged,

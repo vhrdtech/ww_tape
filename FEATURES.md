@@ -1332,6 +1332,7 @@ Crates, checks, fuzzing and benches.
 - The workspace forbids unsafe code; the crates the map marks unsafe allow it in their own `[lints]`.
 - Heap tests, the memory bench and fuzz cases count allocations through one allocator, `ww_tape_testalloc`.
 - Clippy's pedantic and cargo groups are on.
+- Quantities carry their unit in their type (exact_units, `Duration`): spl's C0033 at deny finds none.
 - Lives in: `spirit_level.toml`, `Cargo.toml` (`[workspace.lints]`), `ww_tape_testalloc`.
 
 ### ✅ REPO-87 test-coverage

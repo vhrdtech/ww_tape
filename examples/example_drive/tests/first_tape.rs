@@ -2,6 +2,7 @@
 //! there), and the file it writes is a closed piece that verifies.
 #![allow(clippy::expect_used, reason = "tests fail by panicking")]
 
+use exact_units::Minutes;
 use example_drive::Drive;
 use example_drive::first_tape::{FirstTapeError, run};
 use ww_tape::TapeReader;
@@ -12,7 +13,7 @@ fn book_output_first_tape() -> Result<(), FirstTapeError> {
     std::fs::create_dir_all(&dir).map_err(FirstTapeError::Io)?;
     let path = dir.join("drive.wwt");
     _ = std::fs::remove_file(&path);
-    let report = run(&path, &Drive::full().minutes(1))?;
+    let report = run(&path, &Drive::full().length(Minutes::new(1)))?;
     ww_tape_book_outputs::check("first_tape.txt", &report);
 
     let bytes = std::fs::read(&path).map_err(FirstTapeError::Io)?;

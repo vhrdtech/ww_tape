@@ -32,8 +32,8 @@ const RESULTS_OWNER: OwnerId = OwnerId([0xe8; 32]);
 
 // --8<-- [start:main]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (dir, ms) = args()?;
-    let capture = capture(ms);
+    let (dir, length) = args()?;
+    let capture = capture(length);
     // where the triage keeps: DIR/kept-<chain>/ per chain, DIR/results/ for what the analysers find
     let kept = files::kept(&dir, capture.chains)?;
     let results = files::results(&dir, RESULTS_OWNER)?;
@@ -49,27 +49,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 // --8<-- [end:main]
 
-/// The directory to keep into and the milliseconds to capture.
-fn args() -> Result<(PathBuf, u64), Box<dyn std::error::Error>> {
+/// The directory to keep into and the length to capture.
+fn args() -> Result<(PathBuf, Duration), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let dir = args
         .next()
         .ok_or("usage: example_ethernet DIR [MS]")?
         .into();
-    let ms = match args.next() {
-        Some(ms) => ms.parse()?,
-        None => 1_000,
+    let length = match args.next() {
+        Some(ms) => Duration::from_millis(ms.parse()?),
+        None => Duration::from_secs(1),
     };
-    Ok((dir, ms))
+    Ok((dir, length))
 }
 
-/// [RamCapture::full] cut to `ms`: four receive queues a port, a chain per port, pieces of 64 MiB, the piece before
+/// [RamCapture::full] cut to `length`: four receive queues a port, a chain per port, pieces of 64 MiB, the piece before
 /// and the piece after a reset kept with it.
-fn capture(ms: u64) -> RamCapture {
+fn capture(length: Duration) -> RamCapture {
     let full = RamCapture::full();
     RamCapture {
         link: Link {
-            micros: ms * 1_000,
+            length,
             ..full.link
         },
         ..full
@@ -96,7 +96,7 @@ fn report<K>(capture: &RamCapture, ran: &RamRun, results: &[ChainPiece<K>]) {
     let sent: u64 = ran.captured.ports.iter().map(|p| p.frames).sum();
     println!(
         "{} ms of the link: {sent} frames over {} receive queues, captured in {:.2} s",
-        capture.link.micros / 1_000,
+        capture.link.length.as_millis(),
         2 * capture.link.queues,
         ran.capture_time.as_secs_f64()
     );

@@ -15,6 +15,7 @@
 //! A burst may span pieces: the analyser carries it from one piece to the next and pushes it once a quiet node ends
 //! it.
 
+use core::time::Duration;
 use shrink_wrap::prelude::*;
 use ww_tape::{
     ClockNum, Codec, Ends, EventsDef, GridDef, Items, MemError, MemPiece, PieceStore, Segment,
@@ -58,7 +59,7 @@ impl RfCapture {
             wb: Wideband {
                 rate_hz: RATE_HZ,
                 channels: 2,
-                ms: 60_000,
+                length: Duration::from_secs(60),
                 codec: Codec::PACKED12_LSB,
                 piece_bytes: 64 << 20,
             },

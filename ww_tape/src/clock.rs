@@ -6,11 +6,12 @@
 //! [IndexPolicy::interval](crate::IndexPolicy::interval), [CutPolicy::interval](crate::CutPolicy::interval)).
 
 use alloc::sync::Arc;
+use core::time::Duration;
 
-/// A source of milliseconds, from an origin the clock picks, that never decrease.
+/// A source of time, counted from an origin the clock picks, that never goes back.
 pub trait Clock: Send + Sync {
-    /// Milliseconds since the clock's origin.
-    fn now_ms(&self) -> u64;
+    /// The time since the clock's origin.
+    fn now(&self) -> Duration;
 }
 
 /// The system's monotonic clock, from the first reading of any [SystemClock] in the process: every one reads the
@@ -29,11 +30,10 @@ impl SystemClock {
 
 #[cfg(feature = "std")]
 impl Clock for SystemClock {
-    fn now_ms(&self) -> u64 {
+    fn now(&self) -> Duration {
         /// The origin every [SystemClock] counts from: its first reading.
         static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        let origin = ORIGIN.get_or_init(std::time::Instant::now);
-        u64::try_from(origin.elapsed().as_millis()).unwrap_or(u64::MAX)
+        ORIGIN.get_or_init(std::time::Instant::now).elapsed()
     }
 }
 
@@ -65,22 +65,20 @@ impl ClockRef {
         Self(Source::Shared(Arc::new(clock)))
     }
 
-    /// Milliseconds now; None without a clock.
-    pub fn now_ms(&self) -> Option<u64> {
+    /// The time now, since the clock's origin; None without a clock.
+    pub fn now(&self) -> Option<Duration> {
         match &self.0 {
             Source::None => None,
             #[cfg(feature = "std")]
-            Source::System => Some(SystemClock.now_ms()),
-            Source::Shared(c) => Some(c.now_ms()),
+            Source::System => Some(SystemClock.now()),
+            Source::Shared(c) => Some(c.now()),
         }
     }
 
     /// Whether `interval` has passed since `since` (a reading of this clock); false without a clock or a reading.
-    pub(crate) fn passed(&self, since: Option<u64>, interval: core::time::Duration) -> bool {
-        match (self.now_ms(), since) {
-            (Some(now), Some(since)) => {
-                u128::from(now.saturating_sub(since)) >= interval.as_millis()
-            }
+    pub(crate) fn passed(&self, since: Option<Duration>, interval: Duration) -> bool {
+        match (self.now(), since) {
+            (Some(now), Some(since)) => now.saturating_sub(since) >= interval,
             _ => false,
         }
     }

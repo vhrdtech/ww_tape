@@ -2,6 +2,7 @@
 //! track's decoded items are the same, though the bytes differ with the order the threads' units reach the queue.
 #![allow(clippy::expect_used, reason = "tests fail by panicking")]
 
+use exact_units::Minutes;
 use example_drive::Drive;
 use example_drive::handles::{decode, record};
 
@@ -10,7 +11,7 @@ fn one_thread_per_source_writes_the_items_of_the_story() {
     // 20 minutes of the hour at 1/1000 of its data: two pieces, the mode changes at minute 1
     let drive = Drive::scaled(1000)
         .expect("1000 divides the rates")
-        .minutes(20);
+        .length(Minutes::new(20));
     let direct = drive.record().expect("the run records");
     let via = record(&drive).expect("the run records through handles");
     assert_eq!(direct.pieces.len(), 2, "the run cuts a piece at minute 15");
@@ -18,12 +19,12 @@ fn one_thread_per_source_writes_the_items_of_the_story() {
     let got = decode(&via.pieces, &direct.numbers).expect("the handles' pieces decode");
     assert_eq!(
         u64::try_from(got.frames.len()).expect("fits"),
-        u64::from(drive.can_hz) * 60 * u64::from(drive.minutes),
+        u64::from(drive.can_hz) * 60 * u64::from(drive.length.get()),
         "every frame of can0"
     );
     assert_eq!(
         u64::try_from(got.samples.len()).expect("fits"),
-        u64::from(drive.phase_hz) * 60 * u64::from(drive.minutes),
+        u64::from(drive.phase_hz) * 60 * u64::from(drive.length.get()),
         "every sample of phase_a"
     );
     assert!(got.mode.len() >= 2, "the mode changed");
@@ -39,7 +40,7 @@ fn one_thread_per_source_writes_the_items_of_the_story() {
 fn a_run_recorded_without_positions_has_the_same_bytes() {
     let drive = Drive::scaled(1000)
         .expect("1000 divides the rates")
-        .minutes(20);
+        .length(Minutes::new(20));
     let placed = drive.record().expect("the run records");
     let unplaced = drive.record_unplaced().expect("the run records unplaced");
     assert_eq!(unplaced.pieces, placed.pieces);

@@ -6,7 +6,7 @@ use example_drive::{Damaged, Drive, Recording, walk};
 use ww_tape::Recovery;
 
 use crate::OrDebug;
-use crate::crash::{LEFT, Part, ROW_H, ROW_W, Span, View, kib, legend, spans};
+use crate::crash::{LEFT, Part, ROW_HEIGHT, ROW_WIDTH, Span, View, kib, legend, spans};
 use crate::svg::Svg;
 
 /// The drive at the figures' scale.
@@ -32,10 +32,10 @@ fn fates(s: &mut Svg, blocks: &[Span], fate: impl Fn(&Span) -> Fate, v: View, y:
             Fate::Salvaged => "tint-accent",
             Fate::Lost => "faint",
         };
-        s.rect((x0 + 0.5, y), (w, ROW_H), 1.0, class);
+        s.rect((x0 + 0.5, y), (w, ROW_HEIGHT), 1.0, class);
         if fate(b) == Fate::Salvaged {
             s.path(
-                &format!("M{:.1} {y:.1} h{w:.1} v{ROW_H} h{:.1} Z", x0 + 0.5, -w),
+                &format!("M{:.1} {y:.1} h{w:.1} v{ROW_HEIGHT} h{:.1} Z", x0 + 0.5, -w),
                 "thin dash",
             );
         }
@@ -45,9 +45,14 @@ fn fates(s: &mut Svg, blocks: &[Span], fate: impl Fn(&Span) -> Fate, v: View, y:
 /// A mark over the bytes `at..end` of `v` at `y`: where the damage is.
 fn damage_mark(s: &mut Svg, v: View, at: u64, end: u64, y: f64, label: &str) {
     let (x0, x1) = (v.x(at), v.x(end).max(v.x(at) + 2.0));
-    s.rect((x0, y - 6.0), (x1 - x0, ROW_H + 12.0), 0.0, "tint-accent");
+    s.rect(
+        (x0, y - 6.0),
+        (x1 - x0, ROW_HEIGHT + 12.0),
+        0.0,
+        "tint-accent",
+    );
     s.path(
-        &format!("M{x0:.1} {:.1} V{:.1}", y - 10.0, y + ROW_H + 6.0),
+        &format!("M{x0:.1} {:.1} V{:.1}", y - 10.0, y + ROW_HEIGHT + 6.0),
         "accent-line",
     );
     s.text(x0 + 4.0, y - 12.0, "start", "small accent", label);
@@ -113,8 +118,8 @@ pub fn prefix_resync() -> anyhow::Result<String> {
     let v = View::new(0, flip.whole.len() as u64);
     let (top, row_p, row_r) = (20.0, 92.0, 196.0);
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        row_r + ROW_H + 92.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        row_r + ROW_HEIGHT + 92.0,
         &format!(
             "One piece of {} with two damaged blocks, walked twice: Prefix reads the blocks before the first damage and stops; Resync hands out the chunk with the damaged payload marked, reports the bad records block, skips to the next block and reads on to the end",
             kib(flip.whole.len() as u64)
@@ -122,7 +127,7 @@ pub fn prefix_resync() -> anyhow::Result<String> {
     );
     s.text(LEFT, top, "start", "strong", "one damaged piece, two walks");
     s.text(
-        LEFT + ROW_W,
+        LEFT + ROW_WIDTH,
         top,
         "end",
         "soft small",
@@ -150,8 +155,8 @@ pub fn prefix_resync() -> anyhow::Result<String> {
     damage_mark(&mut s, v, at, at + 1, row_p, "flipped bit");
     let xc = v.x(chunk.at);
     s.text(
-        xc + (LEFT + ROW_W - xc) / 2.0,
-        row_p + ROW_H + 18.0,
+        xc + (LEFT + ROW_WIDTH - xc) / 2.0,
+        row_p + ROW_HEIGHT + 18.0,
         "middle",
         "soft small",
         "not read: the walk stops at the first damage",
@@ -177,12 +182,12 @@ pub fn prefix_resync() -> anyhow::Result<String> {
     s.bracket_under(
         xr0,
         v.x(records_at + records_len),
-        row_r + ROW_H + 4.0,
+        row_r + ROW_HEIGHT + 4.0,
         "thin",
     );
     s.text(
         xc1,
-        row_r + ROW_H + 18.0,
+        row_r + ROW_HEIGHT + 18.0,
         "end",
         "small",
         &format!(
@@ -192,14 +197,14 @@ pub fn prefix_resync() -> anyhow::Result<String> {
     );
     s.text(
         xr0,
-        row_r + ROW_H + 34.0,
+        row_r + ROW_HEIGHT + 34.0,
         "start",
         "small",
         &format!("records block reported bad, {} bytes skipped", bad.2),
     );
     legend(
         &mut s,
-        row_r + ROW_H + 58.0,
+        row_r + ROW_HEIGHT + 58.0,
         &[
             ("tint-blue", "read"),
             ("tint-accent", "handed out damaged"),
@@ -219,8 +224,8 @@ pub fn loss_cases() -> anyhow::Result<String> {
     let v = View::new(0, len);
     let (top, first_row, gap) = (20.0, 78.0, 92.0);
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        first_row + 2.0 * gap + ROW_H + 70.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        first_row + 2.0 * gap + ROW_HEIGHT + 70.0,
         "The drive's last piece three times, each with one damage: a flipped bit costs one chunk; the first 4 KiB lost cost the blocks in them; the last 8 KiB lost cost the tail and the close, and the reader finds the blocks from the newest checkpoint",
     );
     s.text(
@@ -231,7 +236,7 @@ pub fn loss_cases() -> anyhow::Result<String> {
         "three damages, what still reads",
     );
     s.text(
-        LEFT + ROW_W,
+        LEFT + ROW_WIDTH,
         top,
         "end",
         "soft small",
@@ -272,11 +277,17 @@ pub fn loss_cases() -> anyhow::Result<String> {
                 read.data_blocks()
             ),
         };
-        s.text(LEFT + ROW_W, y + ROW_H + 18.0, "end", "small", &note);
+        s.text(
+            LEFT + ROW_WIDTH,
+            y + ROW_HEIGHT + 18.0,
+            "end",
+            "small",
+            &note,
+        );
     }
     legend(
         &mut s,
-        first_row + 2.0 * gap + ROW_H + 44.0,
+        first_row + 2.0 * gap + ROW_HEIGHT + 44.0,
         &[
             ("tint-blue", "data, read"),
             ("tint-green", "structure, read"),

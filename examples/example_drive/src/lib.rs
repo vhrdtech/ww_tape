@@ -50,8 +50,9 @@ pub mod writing;
 
 pub use card::{Card, CardRead, EARLIER_CHAIN};
 pub use damage::{Damage, Damaged, FLIP_MINUTE, LOST_END, LOST_UNIT, Placed, Salvaged, Walk, walk};
-pub use defs::{BOOT_UNIX_NS, DriveNumbers, define, definitions, key, phase_def, phase_summaries};
-use exact_units::Bytes;
+pub use defs::{BOOT_AT, DriveNumbers, define, definitions, key, phase_def, phase_summaries};
+use exact_units::origins::DeviceMicros;
+use exact_units::{Bytes, Micros, Millis, Minutes};
 pub use record::{Act, CRASH_PAST_END, Crash, Crashed, Recording, Resume, Story, records_block};
 pub use signals::{
     CRASH_MINUTE, EMERGENCY_ID, FAULT_MINUTE, LIMIT_MA, Mode, RUN_MINUTE, emergency_frame, frame,
@@ -162,8 +163,8 @@ pub const PRODUCER: &str = "drive bench host";
 /// the pieces: each holds the same minutes of the run at every scale.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Drive {
-    /// Length of the run, minutes from the board's boot.
-    pub minutes: u32,
+    /// Length of the run from the board's boot.
+    pub length: Minutes<u32>,
     /// Samples of `phase_a` per second; it divides 1 000 000, so a sample period is a whole number of µs.
     pub phase_hz: u32,
     /// CAN frames on `can0` per second.
@@ -172,12 +173,12 @@ pub struct Drive {
     pub log_per_hour: u32,
     /// Temperature readings per hour.
     pub temp_per_hour: u32,
-    /// Milliseconds of the run each block covers: a records block, a chunk of `can0` and one of `phase_a`. It divides
-    /// a minute.
-    pub block_ms: u32,
-    /// Minutes of the run in a piece: the chain cuts to a new piece once a piece holds the chunks of this many minutes
+    /// The time of the run each block covers: a records block, a chunk of `can0` and one of `phase_a`. It divides a
+    /// minute.
+    pub block: Millis<u32>,
+    /// The time of the run in a piece: the chain cuts to a new piece once a piece holds the chunks of this time
     /// ([ww_tape::CutPolicy::chunks]), so the pieces fall at the same minutes at every scale.
-    pub piece_minutes: u32,
+    pub piece: Minutes<u32>,
     /// The writer places a checkpoint every this many bytes ([ww_tape::IndexPolicy::bytes]).
     pub checkpoint_bytes: Bytes<u64>,
     /// The definitions and the mode lie at most this far behind each use ([ww_tape::StatePolicy::near]).
@@ -200,13 +201,13 @@ impl Drive {
     /// The story's hour at full rate, with the writer's default byte policies and a piece every 15 minutes.
     pub const fn full() -> Self {
         Self {
-            minutes: 60,
+            length: Minutes::new(60),
             phase_hz: 25_000,
             can_hz: 1_000,
             log_per_hour: 3 * 3_600,
             temp_per_hour: 3_600,
-            block_ms: 1_000,
-            piece_minutes: 15,
+            block: Millis::new(1_000),
+            piece: Minutes::new(15),
             checkpoint_bytes: ww_tape::index::DEFAULT_CHECKPOINT_BYTES,
             near_bytes: Bytes::new(32 << 20),
             copy_spacing: ww_tape::writer::near::COPY_SPACING,
@@ -230,7 +231,7 @@ impl Drive {
             can_hz: full.can_hz / k,
             log_per_hour: full.log_per_hour / k,
             temp_per_hour: full.temp_per_hour / k,
-            block_ms: full.block_ms * block_seconds(k),
+            block: Millis::new(full.block.get() * block_factor(k)),
             checkpoint_bytes: Bytes::new(full.checkpoint_bytes.get() / k64),
             near_bytes: Bytes::new(full.near_bytes.get() / k),
             copy_spacing: Bytes::new(full.copy_spacing.get() / k64),
@@ -241,13 +242,23 @@ impl Drive {
     /// Chunks the chain cuts after: a chunk of `can0` and one of `phase_a` for each block of a piece.
     pub(crate) fn piece_chunks(&self) -> u64 {
         let blocks =
-            (u64::from(self.piece_minutes) * 60_000).div_ceil(u64::from(self.block_ms.max(1)));
+            (u64::from(self.piece.get()) * 60_000).div_ceil(u64::from(self.block.get().max(1)));
         2 * blocks
     }
 
-    /// The same run cut short at `minutes`.
-    pub const fn minutes(self, minutes: u32) -> Self {
-        Self { minutes, ..self }
+    /// The same run cut short at `length`.
+    pub const fn length(self, length: Minutes<u32>) -> Self {
+        Self { length, ..self }
+    }
+
+    /// Where the run ends on the board's clock.
+    pub fn end(&self) -> DeviceMicros<i64> {
+        DeviceMicros::from_raw(i64::from(self.length.get()) * 60_000_000)
+    }
+
+    /// The time from one CAN frame on `can0` to the next, before the frame's own lateness.
+    pub fn can_period(&self) -> Micros<u64> {
+        Micros::new(1_000_000 / u64::from(self.can_hz.max(1)))
     }
 
     /// The same run written onto a raw SD card ([ww_tape::Layout::on_sd_card]) instead of into files.
@@ -264,8 +275,9 @@ impl Drive {
     }
 }
 
-/// The largest number of seconds up to `k` that divides a minute: what a block of the run at scale `k` covers.
-fn block_seconds(k: u32) -> u32 {
+/// How many times the time of a block at full scale a block of the run at scale `k` covers: the largest number up to
+/// `k` that divides 60, so that a block still divides a minute.
+fn block_factor(k: u32) -> u32 {
     [60, 30, 20, 15, 12, 10, 6, 5, 4, 3, 2, 1]
         .into_iter()
         .find(|&s| s <= k)

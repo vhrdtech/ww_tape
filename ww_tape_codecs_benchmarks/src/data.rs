@@ -23,10 +23,10 @@ pub struct DataSet {
     pub fixed_note: &'static str,
 }
 
-/// Simulated seconds of the motor data set.
-const MOTOR_SECONDS: usize = 1;
 /// The PWM rate the motor variables are sampled at.
 const MOTOR_RATE_HZ: usize = 25_000;
+/// Simulated steps of the motor data set: one second at [MOTOR_RATE_HZ].
+const MOTOR_STEPS: usize = MOTOR_RATE_HZ;
 /// Seed of the simulation's sensor noise.
 const MOTOR_SEED: u64 = 42;
 
@@ -37,7 +37,7 @@ fn motor_vars() -> (Vec<&'static str>, Vec<Vec<f64>>) {
     motor.set_load(Load::Fan {
         k_nms2_per_rad2: 2e-7,
     });
-    let steps = MOTOR_SECONDS * MOTOR_RATE_HZ;
+    let steps = MOTOR_STEPS;
     let dt = 1.0 / MOTOR_RATE_HZ as f32;
     let mut names = vec![];
     let mut vars: Vec<Vec<f64>> = vec![];

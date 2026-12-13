@@ -10,16 +10,24 @@
     reason = "tests fail by panicking and compute expected values freely"
 )]
 
+use core::time::Duration;
 use example_capture::about;
-use example_capture::rf::{BURST_MS, BURSTS_MS, Rf, iq_key};
+use example_capture::rf::{BURST_LENGTH, BURST_STARTS, Rf, iq_key};
 use example_rf::chains::{Chains, Decoded, WINDOW_SAMPLES};
 use example_rf::{Tally, read, record, record_on};
 use ww_tape::Codec;
 use ww_tape_fs::follow::{ChainFollower, FollowOptions, TrackItem};
 
+/// `d` in ns.
+fn ns(d: Duration) -> i64 {
+    i64::try_from(d.as_nanos()).expect("a capture's times are within i64 ns")
+}
+
 #[test]
 fn a_scaled_capture_is_the_same_every_run_and_reads_back() {
-    let rf = Rf::scaled(100).expect("100 divides the rate").seconds(10);
+    let rf = Rf::scaled(100)
+        .expect("100 divides the rate")
+        .length(Duration::from_secs(10));
     let piece = record(&rf).expect("the capture records");
     assert_eq!(
         piece.bytes,
@@ -33,7 +41,7 @@ fn a_scaled_capture_is_the_same_every_run_and_reads_back() {
 
 #[test]
 fn a_second_at_full_rate_is_the_size_the_book_gives() {
-    let second = Rf::capture().seconds(1);
+    let second = Rf::capture().length(Duration::from_secs(1));
     assert_eq!(second.count(), 20_000_000, "20 MS/s");
     let mut got = Vec::new();
     for codec in [Codec::RAW, Codec::PACKED12_LSB, Codec::DELTA] {
@@ -65,8 +73,11 @@ fn page(name: &str) -> String {
 
 #[test]
 fn the_pages_give_the_size_of_a_minute() {
-    let second =
-        record_on(&Rf::capture().seconds(1), Tally::default()).expect("the second records");
+    let second = record_on(
+        &Rf::capture().length(Duration::from_secs(1)),
+        Tally::default(),
+    )
+    .expect("the second records");
     // a minute is sixty such seconds to within its one piece head, index and close, far below the rounding; the bin
     // `rf` prints the minute itself, 3636.1 MB
     let minute = about(second.len * 60);
@@ -140,19 +151,19 @@ fn two_chains_hold_the_samples_and_the_finds_and_merge_by_time() {
         (1..=60).map(|s| s * 1_000_000_000).collect::<Vec<_>>(),
         "a power each second"
     );
-    assert_eq!(followed.bursts.len(), BURSTS_MS.len());
-    for ((d, first), ms) in followed.bursts.iter().zip(BURSTS_MS) {
+    assert_eq!(followed.bursts.len(), BURST_STARTS.len());
+    for ((d, first), want) in followed.bursts.iter().zip(BURST_STARTS) {
         let Decoded::Burst { start, end, .. } = *d else {
             panic!("{d:?}")
         };
-        let at = i64::from(ms) * 1_000_000;
+        let at = ns(want);
         assert!(
             (start - at).abs() < window,
-            "the burst at {ms} ms starts at {start}"
+            "the burst at {want:?} starts at {start}"
         );
         assert!(
-            (end - start - i64::from(BURST_MS) * 1_000_000).abs() <= window,
-            "it lasts {BURST_MS} ms"
+            (end - start - ns(BURST_LENGTH)).abs() <= window,
+            "it lasts {BURST_LENGTH:?}"
         );
         let first_tick = *first as i64 * period;
         let chunk_ticks = i64::from(rf.chunk_samples) * period;

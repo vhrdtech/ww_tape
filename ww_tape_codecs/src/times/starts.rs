@@ -482,12 +482,10 @@ impl<'b> Starts<'b> {
         }
     }
 
-    /// The period of an implicit chunk.
-    pub fn period(&self) -> Option<i64> {
+    /// The period of an implicit chunk, in ticks of the track's clock.
+    pub fn period_ticks(&self) -> Option<i64> {
         match &self.repr {
-            &Repr::Implicit {
-                period_ticks: period,
-            } => Some(period),
+            &Repr::Implicit { period_ticks } => Some(period_ticks),
             Repr::Linear(_) => None,
         }
     }
@@ -556,9 +554,9 @@ impl<'b> Starts<'b> {
     }
 
     /// The first tick of group `g` of an implicit column, for `g` under the group count.
-    fn implicit_group_first(&self, g: usize, period: i64) -> i64 {
+    fn implicit_group_first(&self, g: usize, period_ticks: i64) -> i64 {
         // the tick lies between the first and the last: wrapping products give it exactly
-        let step = period.wrapping_mul(item_i64(GROUP));
+        let step = period_ticks.wrapping_mul(item_i64(GROUP));
         self.first.wrapping_add(item_i64(g).wrapping_mul(step))
     }
 

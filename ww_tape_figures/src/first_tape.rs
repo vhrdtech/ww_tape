@@ -3,6 +3,7 @@
 //! named by what it holds, and its first KiB enlarged to name every put; the blocks in between are counted.
 
 use anyhow::{Context, ensure};
+use exact_units::Minutes;
 use example_drive::{Drive, DriveNumbers};
 use shrink_wrap::prelude::*;
 use ww_tape::RecordTrack;
@@ -109,7 +110,7 @@ fn spans() -> anyhow::Result<(u64, Vec<Span>)> {
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
-    let drive = Drive::full().minutes(1);
+    let drive = Drive::full().length(Minutes::new(1));
     let numbers: DriveNumbers = drive.numbers()?;
     example_drive::first_tape::write(&path, &drive)?;
     let bytes = std::fs::read(&path)?;

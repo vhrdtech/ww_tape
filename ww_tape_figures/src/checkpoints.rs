@@ -7,7 +7,7 @@ use anyhow::{Context, ensure};
 use ww_tape::TapeReader;
 
 use crate::OrDebug;
-use crate::crash::{LEFT, Part, ROW_H, ROW_W, View, drive, kib, legend, row, spans};
+use crate::crash::{LEFT, Part, ROW_HEIGHT, ROW_WIDTH, View, drive, kib, legend, row, spans};
 use crate::svg::Svg;
 
 /// An arrow head at `to`, pointing from `from`.
@@ -66,8 +66,8 @@ pub fn checkpoints() -> anyhow::Result<String> {
     let v = View::new(0, len);
     let (top, y) = (20.0, 92.0);
     let mut s = Svg::new(
-        LEFT * 2.0 + ROW_W,
-        y + ROW_H + 136.0,
+        LEFT * 2.0 + ROW_WIDTH,
+        y + ROW_HEIGHT + 136.0,
         &format!(
             "A closed piece of {}: {checkpoints} checkpoints, each pointing back to the one before; a final index after the data; the close naming the final index and the newest checkpoint; the tail naming the close",
             kib(len)
@@ -81,7 +81,7 @@ pub fn checkpoints() -> anyhow::Result<String> {
         &format!("the drive's piece 0, closed: {}", kib(len)),
     );
     s.text(
-        LEFT + ROW_W,
+        LEFT + ROW_WIDTH,
         top,
         "end",
         "soft small",
@@ -107,7 +107,7 @@ pub fn checkpoints() -> anyhow::Result<String> {
     }
 
     // below: the tail names the close, the close names the final index and the newest checkpoint
-    let below = y + ROW_H + 2.0;
+    let below = y + ROW_HEIGHT + 2.0;
     let x_tail = v.x(len - 82);
     let x_close = v.x(close_at + 40);
     let x_final = v.x(final_at.at + final_at.len / 2);

@@ -16,6 +16,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use ww_tape::chunk::{ChunkHead, ColumnSpec};
 use ww_tape::index::{IndexBlock, IndexKind};
@@ -30,7 +31,7 @@ use ww_tape::{
 use ww_tape_mux::{MuxOptions, RelayMode, TapeMux};
 
 use crate::defs::{key, phase_def};
-use crate::record::{Act, Recorder, drive_definitions, item_us, options, records_block};
+use crate::record::{Act, Recorder, drive_definitions, item_at, options, records_block};
 use crate::signals::{US_PER_MS, phase_ma};
 use crate::{CHAIN, Drive, Error, OWNER, Recording};
 
@@ -150,8 +151,8 @@ pub struct SyncLoss {
     /// Bytes of the recording past the last sync at the crash, and the whole blocks among them (the torn one aside).
     pub bytes: u64,
     pub blocks: u64,
-    /// Milliseconds of the run between the last sync and the crash.
-    pub ms: u64,
+    /// The run's time between the last sync and the crash.
+    pub since_sync: Duration,
 }
 
 /// The end of one piece and the start of the next.
@@ -381,7 +382,7 @@ pub fn phase_values(drive: &Drive, first: u64, n: u64) -> Vec<i16> {
     }
     let hz = u64::from(drive.phase_hz) * 3_600;
     let values: Vec<i16> = (first..first.saturating_add(n))
-        .map(|i| phase_ma(item_us(i, hz), i, drive.phase_hz))
+        .map(|i| phase_ma(item_at(i, hz), i, drive.phase_hz))
         .collect();
     let mut k = kept();
     let samples = k.samples.saturating_add(n);
@@ -447,10 +448,10 @@ fn sample_bytes(drive: &Drive, codec: Codec, values: &[i16]) -> Result<u64, Erro
 
 /// Bytes of every frame's payload of the hour, before coding.
 fn frame_payload_bytes(drive: &Drive) -> u64 {
-    let period_us = 1_000_000 / u64::from(drive.can_hz);
-    let frames = u64::from(drive.can_hz) * 60 * u64::from(drive.minutes);
+    let period = drive.can_period();
+    let frames = u64::from(drive.can_hz) * 60 * u64::from(drive.length.get());
     (0..frames)
-        .map(|k| crate::signals::frame(k, period_us).1.len() as u64)
+        .map(|k| crate::signals::frame(k, period).1.len() as u64)
         .sum()
 }
 
@@ -557,13 +558,21 @@ fn before_series(piece: &[u8], part: &str) -> Result<(u64, u64), Error> {
     Ok(out)
 }
 
-/// The run's time, as the host sees it while it records: the time of the latest data handed over.
+/// The run's time, as the host sees it while it records: the time of the latest data handed over, in whole ms.
 #[derive(Clone, Default)]
 struct RunClock(Arc<AtomicU64>);
 
+impl RunClock {
+    /// The host has data of the run's time `t` now; a time already passed leaves the clock as it is.
+    fn reach(&self, t: Duration) {
+        let millis = u64::try_from(t.as_millis()).unwrap_or(u64::MAX);
+        self.0.fetch_max(millis, Ordering::Relaxed);
+    }
+}
+
 impl Clock for RunClock {
-    fn now_ms(&self) -> u64 {
-        self.0.load(Ordering::Relaxed)
+    fn now(&self) -> Duration {
+        Duration::from_millis(self.0.load(Ordering::Relaxed))
     }
 }
 
@@ -576,8 +585,8 @@ struct SyncLog {
     size_bytes: AtomicU64,
     /// Blocks written since the last sync.
     writes: AtomicU64,
-    /// The run's time at the last sync.
-    at_ms: AtomicU64,
+    /// The clock at the last sync.
+    synced: RunClock,
     /// Every sync: the piece and its bytes then.
     all: std::sync::Mutex<Vec<(u64, u64)>>,
 }
@@ -612,7 +621,7 @@ impl TapeSink for SyncSink {
         log.key.store(self.key, Ordering::Relaxed);
         log.size_bytes.store(self.inner.size()?, Ordering::Relaxed);
         log.writes.store(0, Ordering::Relaxed);
-        log.at_ms.store(self.clock.now_ms(), Ordering::Relaxed);
+        log.synced.reach(self.clock.now());
         log.all
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -713,15 +722,17 @@ impl PieceStore for SyncPieces {
     }
 }
 
-/// When the host has the data of `act`: the board's µs time of its latest item, in ms; None for a summary block.
-fn act_ms(act: &Act) -> Option<u64> {
-    let us = match act {
+/// When the host has the data of `act`: the board's time of its latest item, down to the ms; None for a summary block.
+fn act_time(act: &Act) -> Option<Duration> {
+    let ticks = match act {
         Act::Put { ticks, .. } => *ticks,
         Act::Records(records) => records.last()?.1,
         Act::Chunk { head, .. } => head.last_tick,
         Act::Summary(_) => return None,
     };
-    u64::try_from(us / US_PER_MS).ok()
+    Some(Duration::from_millis(
+        u64::try_from(ticks / US_PER_MS).ok()?,
+    ))
 }
 
 /// Record the run under `policy` with the run's own clock up to the story's crash, and what the crash loses.
@@ -733,8 +744,8 @@ fn sync_loss(recording: &Recording, acts: &[Act], policy: SyncPolicy) -> Result<
     // what the sinks had synced before the act whose write the crash tears
     let mut before = Synced::of(log);
     for act in acts {
-        if let Some(ms) = act_ms(act) {
-            clock.0.fetch_max(ms, Ordering::Relaxed);
+        if let Some(t) = act_time(act) {
+            clock.reach(t);
         }
         before = Synced::of(log);
         r.apply(act)?;
@@ -755,7 +766,7 @@ fn sync_loss(recording: &Recording, acts: &[Act], policy: SyncPolicy) -> Result<
         bytes: crash.saturating_sub(pieces_before + before.size_bytes),
         // the blocks written since, and the torn one
         blocks: before.writes,
-        ms: clock.now_ms().saturating_sub(before.at_ms),
+        since_sync: clock.now().saturating_sub(before.at),
     })
 }
 
@@ -793,8 +804,8 @@ pub fn sync_offsets(drive: &Drive, policy: SyncPolicy) -> Result<Vec<u64>, Error
     let (mut r, tapes, clock) = logged(drive, policy)?;
     for act in drive.acts()? {
         let act = act?;
-        if let Some(ms) = act_ms(&act) {
-            clock.0.fetch_max(ms, Ordering::Relaxed);
+        if let Some(t) = act_time(&act) {
+            clock.reach(t);
         }
         r.apply(&act)?;
     }
@@ -828,7 +839,8 @@ struct Synced {
     key: u64,
     size_bytes: u64,
     writes: u64,
-    at_ms: u64,
+    /// The clock at the last sync.
+    at: Duration,
 }
 
 impl Synced {
@@ -838,7 +850,7 @@ impl Synced {
             key: log.key.load(Ordering::Relaxed),
             size_bytes: log.size_bytes.load(Ordering::Relaxed),
             writes: log.writes.load(Ordering::Relaxed),
-            at_ms: log.at_ms.load(Ordering::Relaxed),
+            at: log.synced.now(),
         }
     }
 }
@@ -1316,8 +1328,8 @@ impl fmt::Display for Writing {
                 s.syncs,
                 s.bytes,
                 s.blocks,
-                s.ms / 1000,
-                s.ms % 1000
+                s.since_sync.as_secs(),
+                s.since_sync.subsec_millis()
             )?;
         }
 

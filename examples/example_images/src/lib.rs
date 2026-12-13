@@ -41,8 +41,8 @@ use ww_tape_mux::{GridOptions, MuxOptions, TapeMux};
 pub const API_ROOT: u64 = 0x1a9e_0001;
 /// The owner of the camera's tape.
 pub const OWNER: OwnerId = OwnerId([0x1a; 32]);
-/// Ticks (ns) between two frames: 100 ms, 10 frames a second.
-pub const PERIOD_NS: u64 = 100_000_000;
+/// Ticks of the camera's clock (ns) between two frames: 100 ms, 10 frames a second.
+pub const PERIOD_TICKS: u64 = 100_000_000;
 /// The frame the story reads, counting from 0.
 pub const STORY_FRAME: u64 = 3;
 /// Cells a pixel of the story's thumbnail covers along each axis.
@@ -107,7 +107,7 @@ impl Images {
 
     /// The tick of frame `frame`.
     pub fn tick(&self, frame: u64) -> i64 {
-        (frame * PERIOD_NS) as i64
+        (frame * PERIOD_TICKS) as i64
     }
 
     // --8<-- [start:axes]
@@ -133,7 +133,7 @@ impl Images {
     /// The grid's definition: a pixel is a cell of three `u8` channels, a frame per period. The image has no time
     /// pyramid: only its space overviews.
     pub fn def<'a>(&self, axes: &'a [FixedAxis<'static>]) -> Option<GridDef<'a>> {
-        let mut def = GridDef::of::<u8>(CHANNELS, Ratio64::new(PERIOD_NS, 1)?);
+        let mut def = GridDef::of::<u8>(CHANNELS, Ratio64::new(PERIOD_TICKS, 1)?);
         def.axes = RefVec::Slice { slice: axes };
         Some(def)
     }

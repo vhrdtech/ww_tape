@@ -16,7 +16,7 @@
 //!
 //! ```
 //! use example_wideband::{Source, Wideband};
-//! let wb = Wideband::scaled(100_000).expect("100 000 divides the rate").ms(2_000);
+//! let wb = Wideband::scaled(100_000).expect("100 000 divides the rate").length(std::time::Duration::from_secs(2));
 //! let tapes = ww_tape::MemPieces::new();
 //! let mux = ww_tape_mux::TapeMux::create(
 //!     tapes.clone(),
@@ -41,6 +41,7 @@
 
 use core::cell::Cell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ww_tape::reader::ByteSource;
 use ww_tape::samples::Samples;
@@ -53,7 +54,7 @@ use ww_tape_summary::Summary;
 
 pub mod ram;
 
-use example_capture::rf::{API_ROOT, Rf, RfError, Signal, clock, iq_shape};
+use example_capture::rf::{API_ROOT, Rf, RfError, Signal, clock, iq_shape, samples_in};
 
 /// The receiver's rate in all, complex samples a second.
 pub const RATE_HZ: u32 = 1_000_000_000;
@@ -68,8 +69,8 @@ pub struct Wideband {
     pub rate_hz: u32,
     /// The channels the band is split into, each at `rate_hz / channels`: 1 to [CHANNELS_MAX].
     pub channels: u32,
-    /// Length of the capture, ms.
-    pub ms: u64,
+    /// Length of the capture.
+    pub length: Duration,
     /// The codec of the samples.
     pub codec: Codec,
     /// Bytes of a piece of a chain at most: 0 for no cut by size.
@@ -94,7 +95,7 @@ impl Wideband {
         Self {
             rate_hz: RATE_HZ,
             channels: 8,
-            ms: 60_000,
+            length: Duration::from_secs(60),
             codec: Codec::PACKED12_LSB,
             piece_bytes: 1 << 30,
         }
@@ -112,9 +113,9 @@ impl Wideband {
         })
     }
 
-    /// The same capture cut to `ms`.
-    pub const fn ms(self, ms: u64) -> Self {
-        Self { ms, ..self }
+    /// The same capture cut to `length`.
+    pub const fn length(self, length: Duration) -> Self {
+        Self { length, ..self }
     }
 
     /// The same capture in `channels` channels.
@@ -135,7 +136,7 @@ impl Wideband {
     /// One channel as an RF capture: its rate, chunks of 10 ms, the codec and summaries.
     pub fn channel(&self) -> Rf {
         Rf {
-            seconds: u32::try_from(self.ms.div_ceil(1_000)).unwrap_or(u32::MAX),
+            length: self.length,
             codec: self.codec,
             ..Rf::at(self.channel_rate())
         }
@@ -143,7 +144,7 @@ impl Wideband {
 
     /// Samples of one channel in the capture.
     pub fn channel_samples(&self) -> u64 {
-        u64::from(self.channel_rate()) * self.ms / 1_000
+        samples_in(self.channel_rate(), self.length)
     }
 
     /// The chain options of a mux: cut at [Self::piece_bytes], no sync, no checkpoint by time and no wall clock.

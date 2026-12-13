@@ -14,6 +14,7 @@
 use ww_tape::ItemNum;
 
 use core::f64::consts::PI;
+use core::time::Duration;
 use ww_tape::TrackNum;
 
 use shrink_wrap::prelude::*;
@@ -28,6 +29,11 @@ use ww_tape::{
 use ww_tape_summary::{SeriesStart, SeriesSummaries};
 
 use crate::hash;
+
+/// Samples at `rate_hz` in `length`, the last one not whole left out.
+pub fn samples_in(rate_hz: u32, length: Duration) -> u64 {
+    u64::try_from(u128::from(rate_hz) * length.as_nanos() / 1_000_000_000).unwrap_or(u64::MAX)
+}
 
 /// The root of the front end's API: its track and clock keys start from it.
 pub const API_ROOT: u64 = 0x5d12_0001;
@@ -51,10 +57,16 @@ const TABLE_LEN: usize = 4096;
 const _: () = assert!(TABLE_LEN == 4096, "the table's turn divides by 4096.0");
 /// The carriers: each a frequency as a fraction of the rate (turns per sample, of 2^32) and an amplitude in steps.
 const CARRIERS: [(i64, i64, i16); 3] = [(1, 8, 600), (-3, 20, 300), (7, 25, 150)];
-/// The bursts: where each starts, ms into each minute of the capture.
-pub const BURSTS_MS: [u32; 5] = [7_300, 19_040, 33_610, 41_220, 52_870];
-/// How long a burst lasts, ms.
-pub const BURST_MS: u32 = 2;
+/// The bursts: where each starts into each minute of the capture.
+pub const BURST_STARTS: [Duration; 5] = [
+    Duration::from_millis(7_300),
+    Duration::from_millis(19_040),
+    Duration::from_millis(33_610),
+    Duration::from_millis(41_220),
+    Duration::from_millis(52_870),
+];
+/// How long a burst lasts.
+pub const BURST_LENGTH: Duration = Duration::from_millis(2);
 /// The burst's carrier, turns per sample, and its amplitude in steps.
 const BURST: (i64, i64, i16) = (1, 16, 900);
 /// The noise's seed.
@@ -66,8 +78,8 @@ const NOISE_SEED: u64 = 0x1f;
 pub struct Rf {
     /// Complex samples per second; it divides 10^9, so a sample period is a whole number of ns.
     pub rate_hz: u32,
-    /// Length of the capture, seconds.
-    pub seconds: u32,
+    /// Length of the capture.
+    pub length: Duration,
     /// Samples per series chunk.
     pub chunk_samples: u32,
     /// The codec of the samples.
@@ -88,7 +100,7 @@ impl Rf {
     pub const fn at(rate_hz: u32) -> Self {
         Self {
             rate_hz,
-            seconds: 60,
+            length: Duration::from_secs(60),
             chunk_samples: rate_hz / 100,
             codec: Codec::PACKED12_LSB,
             summaries: true,
@@ -109,9 +121,9 @@ impl Rf {
         })
     }
 
-    /// The same capture cut to `seconds`.
-    pub const fn seconds(self, seconds: u32) -> Self {
-        Self { seconds, ..self }
+    /// The same capture cut to `length`.
+    pub const fn length(self, length: Duration) -> Self {
+        Self { length, ..self }
     }
 
     /// The same capture with its samples in `codec`.
@@ -121,7 +133,7 @@ impl Rf {
 
     /// Samples in the capture.
     pub fn count(&self) -> u64 {
-        u64::from(self.rate_hz) * u64::from(self.seconds)
+        samples_in(self.rate_hz, self.length)
     }
 
     /// Ticks of the front end's sample clock (ns) from one sample to the next.
@@ -339,10 +351,10 @@ impl Signal {
                 libm::round(libm::sin(2.0 * PI * turn) * 32_768.0) as i32
             })
             .collect();
-        let at = |ms: u32| u64::from(ms) * u64::from(rate_hz) / 1_000;
-        let bursts = BURSTS_MS
+        let at = |d: Duration| samples_in(rate_hz, d);
+        let bursts = BURST_STARTS
             .iter()
-            .map(|&ms| (at(ms), at(ms + BURST_MS)))
+            .map(|&start| (at(start), at(start + BURST_LENGTH)))
             .collect();
         Self {
             table,

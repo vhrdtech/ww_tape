@@ -9,6 +9,8 @@
     reason = "tests compute expected values freely"
 )]
 
+use exact_units::origins::DeviceMicros;
+use exact_units::{Micros, Minutes};
 use example_capture::about;
 use example_drive::{
     CRASH_MINUTE, CRASH_PAST_END, Drive, Error, FAULT_MINUTE, Recording, Story, emergency_frame,
@@ -70,9 +72,9 @@ fn the_full_hour_is_the_same_every_run_and_tells_the_story() -> Result<(), Error
     );
     let minute = i64::from(CRASH_MINUTE) * US_PER_MINUTE;
     assert!(
-        (minute..minute + 1_000_000).contains(&story.torn_from_us),
+        (minute..minute + 1_000_000).contains(&story.torn_from.raw()),
         "the crash tears the frames of the second after minute 37: {}",
-        story.torn_from_us
+        story.torn_from.raw()
     );
     assert!(
         story.kept_bytes < story.crash.offset,
@@ -86,10 +88,10 @@ fn the_full_hour_is_the_same_every_run_and_tells_the_story() -> Result<(), Error
     assert!(story.pieces.len() > usize::try_from(story.crash.piece).unwrap_or(0) + 1);
 
     // the drive faults at minute 52 and says so on can0
-    let period_us = 1_000_000 / u64::from(drive.can_hz);
-    let (at, payload) = frame(emergency_frame(period_us), period_us);
+    let period = drive.can_period();
+    let (at, payload) = frame(emergency_frame(period), period);
     assert_eq!(story.fault_minute, FAULT_MINUTE);
-    assert!(at >= i64::from(FAULT_MINUTE) * US_PER_MINUTE);
+    assert!(at.raw() >= i64::from(FAULT_MINUTE) * US_PER_MINUTE);
     assert_eq!(payload[..4], example_drive::EMERGENCY_ID.to_le_bytes());
     Ok(())
 }
@@ -250,7 +252,7 @@ fn every_scale_tells_the_same_story() -> Result<(), Error> {
             .ok_or(Error::Settings("k divides 1000"))?
             .story()?;
         assert!(
-            (minute..minute + US_PER_MINUTE).contains(&story.torn_from_us),
+            (minute..minute + US_PER_MINUTE).contains(&story.torn_from.raw()),
             "at 1/{k} the crash tears the frames of minute 37"
         );
         assert!(story.same_bytes, "at 1/{k} the resume gives the same bytes");
@@ -268,7 +270,7 @@ fn every_scale_tells_the_same_story() -> Result<(), Error> {
 #[test]
 fn a_shorter_run_is_the_start_of_the_hour() -> Result<(), Error> {
     let drive = Drive::scaled(1000).ok_or(Error::Settings("1000 divides the rates"))?;
-    let first = drive.minutes(1).record()?;
+    let first = drive.length(Minutes::new(1)).record()?;
     let hour = drive.record()?;
     // the shorter run's blocks up to its last chunk of samples are the hour's; its last summaries and its end differ
     let (a, b) = (&first.pieces[0], &hour.pieces[0]);
@@ -291,12 +293,12 @@ fn a_shorter_run_is_the_start_of_the_hour() -> Result<(), Error> {
 #[test]
 fn the_overcurrent_passes_the_limit_within_16_bits() {
     // the 20 ms before the fault at full rate, a sample every 40 µs
-    let fault_us = i64::from(FAULT_MINUTE) * US_PER_MINUTE;
+    let fault = i64::from(FAULT_MINUTE) * US_PER_MINUTE;
     let peak = (0..500i64)
         .map(|k| {
-            let us = fault_us - 20_000 + 40 * k;
-            let n = (us / 40).cast_unsigned();
-            example_drive::phase_ma(us, n, 25_000).unsigned_abs()
+            let ticks = fault - 20_000 + 40 * k;
+            let n = (ticks / 40).cast_unsigned();
+            example_drive::phase_ma(DeviceMicros::from_raw(ticks), n, 25_000).unsigned_abs()
         })
         .max()
         .expect("samples");
@@ -310,7 +312,7 @@ fn the_overcurrent_passes_the_limit_within_16_bits() {
 #[test]
 fn the_command_frame_sends_the_trip_limit() {
     // frames at 1 ms; the first in each turn of four is the command 0x101
-    let (_, payload) = example_drive::frame(0, 1_000);
+    let (_, payload) = example_drive::frame(0, Micros::new(1_000));
     assert_eq!(payload[..4], 0x101u32.to_le_bytes(), "frame 0 is a command");
     let limit = u16::from_le_bytes([payload[6], payload[7]]);
     assert_eq!(

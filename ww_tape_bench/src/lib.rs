@@ -217,7 +217,7 @@ impl Bench {
     pub fn push(&mut self, m: Measure) -> String {
         let mut table = m.table;
         table.load_after = load();
-        table.seconds = m.started.elapsed().as_secs_f64();
+        table.took = m.started.elapsed();
         let md = markdown(&table, self.paint);
         self.report.tables.push(table);
         md

@@ -48,7 +48,7 @@ fn a_repeated_value_writes_nothing_and_a_group_writes_whole() {
     let kp: Vec<_> = report
         .kp_history
         .iter()
-        .map(|c| (c.ms, c.value.as_deref()))
+        .map(|c| (c.at.raw(), c.value.as_deref()))
         .collect();
     assert_eq!(kp, [(3_000, Some("1.20")), (0, Some("0.80"))]);
 }

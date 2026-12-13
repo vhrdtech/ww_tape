@@ -13,7 +13,7 @@
 
 use example_capture::about;
 use example_images::{
-    CHANNELS, Images, PERIOD_NS, SQUARE_COLUMNS, SQUARE_ROWS, STORY_FRAME, THUMB_CELLS_PER_PIXEL,
+    CHANNELS, Images, PERIOD_TICKS, SQUARE_COLUMNS, SQUARE_ROWS, STORY_FRAME, THUMB_CELLS_PER_PIXEL,
 };
 use ww_tape_summary::overview::div_even;
 
@@ -133,7 +133,7 @@ fn the_page_says_what_the_camera_measures() {
         format!(
             "A camera delivers {} pixels {} times a second.",
             grouped(pixels),
-            ten(PERIOD_NS)
+            ten(PERIOD_TICKS)
         ),
         format!(
             "Its frames are {} × {} pixels, and each pixel has three channels.",

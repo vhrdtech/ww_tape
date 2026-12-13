@@ -9,6 +9,17 @@ benchmarks, golden files and book pages.
 ### Changed
 
 - A usage error for a missing argument or subcommand lists the choices with their help texts.
+## [0.30.0] - 2026-12-13
+
+### Breaking
+
+- `Starts::period` is `Starts::period_ticks`: rename the call; the value is the same (REPO-86).
+- `Clock::now_ms` and `ClockRef::now_ms` are `now`, a `Duration` since the origin: return `Duration::from_millis(ms)` (REPO-86).
+- `ww_tape_bench_report`: `Table::seconds` is `Table::took`, a `Duration`; the JSON keeps `seconds` (REPO-86).
+- `example_capture::rf`: `Rf::seconds` is `Rf::length`, a `Duration`; `BURSTS_MS` and `BURST_MS` are `BURST_STARTS` and `BURST_LENGTH` (REPO-86).
+- `example_wideband`: `Wideband::ms` is `Wideband::length`, a `Duration` (REPO-86).
+- `example_ethernet`: `Link::micros` is `Link::length`, a `Duration`; `Ipv4::ttl` is `Ipv4::hop_limit` (REPO-86).
+- `example_drive`: `Drive::minutes`, `block_ms`, `piece_minutes` are typed `length`, `block`, `piece`; `BOOT_UNIX_NS` is `BOOT_AT`, `fault_us` is `fault_at`; signals typed (REPO-86).
 
 ## [0.29.0] - 2026-12-13
 

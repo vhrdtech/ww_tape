@@ -14,8 +14,9 @@
 
 use std::collections::BTreeMap;
 
+use core::time::Duration;
 use example_capture::pieces;
-use example_capture::rf::{BURST_MS, BURSTS_MS, Signal, iq_shape};
+use example_capture::rf::{BURST_LENGTH, BURST_STARTS, Signal, iq_shape};
 use example_wideband::ram::{Burst, RfCapture, RfRun, bursts_spec, kept_track};
 use example_wideband::{Source, channel_id};
 use ww_tape::payloads::Payloads;
@@ -52,14 +53,16 @@ fn run(c: &RfCapture) -> (RfRun, MemPieces, Vec<Vec<u8>>) {
     (run, kept, results)
 }
 
+/// `d` in ns.
+fn ns(d: Duration) -> i64 {
+    i64::try_from(d.as_nanos()).expect("a capture's times are within i64 ns")
+}
+
 /// Each true burst's span in ns: from its first sample to its end.
 fn true_bursts() -> Vec<(i64, i64)> {
-    BURSTS_MS
+    BURST_STARTS
         .iter()
-        .map(|&ms| {
-            let start = i64::from(ms) * 1_000_000;
-            (start, start + i64::from(BURST_MS) * 1_000_000)
-        })
+        .map(|&start| (ns(start), ns(start + BURST_LENGTH)))
         .collect()
 }
 
@@ -75,7 +78,7 @@ fn every_burst_is_found_and_its_pieces_kept() {
     // on each channel, one burst found around each true one, and none elsewhere
     for k in 0..c.wb.channels {
         let found: Vec<&Burst> = run.bursts.iter().filter(|b| b.channel == k).collect();
-        assert_eq!(found.len(), BURSTS_MS.len(), "channel {k}: {found:?}");
+        assert_eq!(found.len(), BURST_STARTS.len(), "channel {k}: {found:?}");
         for (b, (start, end)) in found.iter().zip(true_bursts()) {
             assert!(
                 b.start <= start && end <= b.end,
@@ -206,7 +209,7 @@ fn results_of(pieces: &[Vec<u8>], c: &RfCapture) -> (Vec<(u32, i64, i64)>, Vec<u
 fn a_detector_above_the_bursts_keeps_nothing() {
     let c = RfCapture {
         power_min: 1e9,
-        wb: capture().wb.ms(10_000),
+        wb: capture().wb.length(Duration::from_secs(10)),
         ..capture()
     };
     let (run, kept, _) = run(&c);

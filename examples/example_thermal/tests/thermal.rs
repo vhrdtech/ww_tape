@@ -15,7 +15,8 @@
 
 use example_capture::about;
 use example_thermal::{
-    BASE_SHIFT, BOX_COLUMNS, BOX_ROWS, FIRST_READINGS, PERIOD_NS, SPOT_READINGS_PER_CELL, Thermal,
+    BASE_SHIFT, BOX_COLUMNS, BOX_ROWS, FIRST_READINGS, PERIOD_TICKS, SPOT_READINGS_PER_CELL,
+    Thermal,
 };
 use ww_tape_summary::{Value, overview::div_even};
 
@@ -161,15 +162,15 @@ fn the_page_says_what_the_plate_measures() {
     let peak = story.sweep_peaks[0];
     let mut phrases = vec![
         format!("A plate of {} temperature sensors", grouped(cells)),
-        format!("reads {} times a second.", ten(PERIOD_NS)),
+        format!("reads {} times a second.", ten(PERIOD_TICKS)),
         format!(
             "The plate has {} rows of {} sensors.",
             plate.height, plate.width
         ),
         format!(
             "once per {} ms, for {} s.",
-            PERIOD_NS / 1_000_000,
-            secs(plate.steps * PERIOD_NS)
+            PERIOD_TICKS / 1_000_000,
+            secs(plate.steps * PERIOD_TICKS)
         ),
         format!(
             "The run is {} readings of {} cells. The cells take {} as written.",
@@ -203,7 +204,7 @@ fn the_page_says_what_the_plate_measures() {
         format!(
             "It finds {} chunks in the first {} s, where the whole plate has {} of them.",
             story.box_chunks,
-            secs(FIRST_READINGS * PERIOD_NS),
+            secs(FIRST_READINGS * PERIOD_TICKS),
             story.whole_first
         ),
         format!(

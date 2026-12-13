@@ -3,7 +3,7 @@
 //! "Reading a tape" keeps: [example_drive::fault::find] for `phase_a`, the same ticks for `can0`.
 
 use anyhow::{Context, ensure};
-use example_drive::fault::{fault_us, find, open};
+use example_drive::fault::{fault_at, find, open};
 use example_drive::{Drive, key};
 use ww_tape::index::IndexEntry;
 use ww_tape::{BlockKind, TapeReader};
@@ -16,9 +16,9 @@ const SCALE: u32 = 1000;
 /// Microseconds of a minute.
 const MINUTE: i64 = 60_000_000;
 
-/// `m:ss` of `us`.
-fn minutes(us: i64) -> String {
-    format!("{}:{:02}", us / MINUTE, us / 1_000_000 % 60)
+/// `m:ss` of `ticks` of the board's clock, µs since boot.
+fn minutes(ticks: i64) -> String {
+    format!("{}:{:02}", ticks / MINUTE, ticks / 1_000_000 % 60)
 }
 
 pub fn index_select() -> anyhow::Result<String> {
@@ -48,7 +48,7 @@ pub fn index_select() -> anyhow::Result<String> {
                 .collect(),
         ),
     ];
-    let fault = fault_us();
+    let fault = fault_at().raw();
     let (from, to) = (fault - 1_000_000, fault + 1_000_000);
     let can_kept = |e: &IndexEntry| e.first_tick < to && e.last_tick >= from;
     ensure!(

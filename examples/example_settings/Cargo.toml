@@ -11,6 +11,7 @@ homepage.workspace = true
 publish = false
 
 [dependencies]
+exact_units = { workspace = true, features = ["time"] }
 shrink_wrap.workspace = true
 ww_tape = { workspace = true, features = ["std"] }
 

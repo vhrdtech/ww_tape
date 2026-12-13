@@ -27,10 +27,11 @@ use ww_tape_summary::{SeriesStart, SeriesSummaries};
 use crate::defs::{DriveNumbers, define_on_mux, definitions, key};
 use crate::signals::{
     CRASH_MINUTE, FAULT_MINUTE, Mode, US_PER_HOUR, US_PER_MS, emergency_frame, frame, log_line,
-    temp_centi,
+    millis, temp_centi,
 };
 use crate::writing::{chunk_values, phase_values};
 use crate::{Drive, Error, OWNER, PRODUCER};
+use exact_units::origins::DeviceMicros;
 
 /// The codec of `phase_a`'s samples: differences, bit-packed in groups.
 pub(crate) const PHASE_CODEC: Codec = Codec::DELTA;
@@ -58,7 +59,7 @@ pub enum Act {
 }
 // --8<-- [end:act_item]
 
-/// The acts of a run in order: for each block of [Drive::block_ms] the puts of the mode, a records block, a chunk of
+/// The acts of a run in order: for each block of [Drive::block] the puts of the mode, a records block, a chunk of
 /// frames, a chunk of samples and the summary blocks those samples finish; the last summaries at the end.
 struct Acts {
     drive: Drive,
@@ -75,17 +76,17 @@ struct Acts {
     lean: bool,
 }
 
-/// The first item of a track of `per_hour` items, item `i` at `i * US_PER_HOUR / per_hour` µs, at or after `us`.
-pub(crate) fn first_at(us: i64, per_hour: u64) -> u64 {
-    let us = u128::from(us.unsigned_abs());
+/// The first item of a track of `per_hour` items, item `i` at `i * US_PER_HOUR / per_hour` µs, at or after `at`.
+pub(crate) fn first_at(at: DeviceMicros<i64>, per_hour: u64) -> u64 {
+    let us = u128::from(at.raw().unsigned_abs());
     let n = (us * u128::from(per_hour)).div_ceil(u128::from(US_PER_HOUR));
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// The time of item `i` of a track of `per_hour` items, µs.
-pub(crate) fn item_us(i: u64, per_hour: u64) -> i64 {
+/// The time of item `i` of a track of `per_hour` items on the board's clock.
+pub(crate) fn item_at(i: u64, per_hour: u64) -> DeviceMicros<i64> {
     let us = u128::from(i) * u128::from(US_PER_HOUR) / u128::from(per_hour.max(1));
-    i64::try_from(us).unwrap_or(i64::MAX)
+    DeviceMicros::from_raw(i64::try_from(us).unwrap_or(i64::MAX))
 }
 
 impl Acts {
@@ -106,12 +107,12 @@ impl Acts {
         if drive.can_hz == 0 || 1_000_000 % drive.can_hz != 0 {
             return Err(Error::Settings("can_hz divides 1 000 000"));
         }
-        if drive.block_ms == 0 || 60_000 % drive.block_ms != 0 {
-            return Err(Error::Settings("block_ms divides a minute"));
+        let block = drive.block.get();
+        if block == 0 || 60_000 % block != 0 {
+            return Err(Error::Settings("a block divides a minute"));
         }
         let numbers = drive.numbers()?;
-        let run_ms = u64::from(drive.minutes) * 60_000;
-        let blocks = run_ms.div_ceil(u64::from(drive.block_ms));
+        let blocks = (u64::from(drive.length.get()) * 60_000).div_ceil(u64::from(block));
         let summaries = if drive.summaries && !lean {
             let def = crate::defs::phase_def(drive.phase_hz, true)
                 .ok_or(Error::Settings("phase_hz is not 0"))?;
@@ -157,19 +158,24 @@ impl Acts {
             return Ok(());
         }
         let d = self.drive;
-        let end_us = i64::from(d.minutes) * 60_000 * US_PER_MS;
-        let block_us = i64::from(d.block_ms) * US_PER_MS;
+        let block = i64::from(d.block.get()) * US_PER_MS;
         let i = i64::try_from(self.block).map_err(|_e| Error::Settings("too many blocks"))?;
-        let t0 = i * block_us;
-        let t1 = (t0 + block_us).min(end_us);
+        let t0 = DeviceMicros::from_raw(i * block);
+        let t1 = DeviceMicros::from_raw(i * block + block).min(d.end());
         self.block += 1;
 
         // the modes in force in the block, each from where it starts
         let mut mode = Mode::at(t0);
-        self.queue.push_back(Act::Put { ticks: t0, mode });
-        while let Some(next) = mode.next_change_us().filter(|&c| c < t1) {
+        self.queue.push_back(Act::Put {
+            ticks: t0.raw(),
+            mode,
+        });
+        while let Some(next) = mode.next_change().filter(|&c| c < t1) {
             mode = Mode::at(next);
-            self.queue.push_back(Act::Put { ticks: next, mode });
+            self.queue.push_back(Act::Put {
+                ticks: next.raw(),
+                mode,
+            });
         }
 
         // log lines and temperatures
@@ -177,21 +183,21 @@ impl Acts {
         let (log, temp) = (u64::from(d.log_per_hour), u64::from(d.temp_per_hour));
         if log > 0 {
             for n in first_at(t0, log)..first_at(t1, log) {
-                let us = item_us(n, log);
+                let at = item_at(n, log);
                 records.push((
                     self.numbers.log,
-                    us,
-                    log_line(n, us / US_PER_MS).into_bytes(),
+                    at.raw(),
+                    log_line(n, millis(at)).into_bytes(),
                 ));
             }
         }
         if temp > 0 {
             for n in first_at(t0, temp)..first_at(t1, temp) {
-                let us = item_us(n, temp);
+                let at = item_at(n, temp);
                 records.push((
                     self.numbers.temp,
-                    us,
-                    temp_centi(us / US_PER_MS).to_le_bytes().to_vec(),
+                    at.raw(),
+                    temp_centi(millis(at)).to_le_bytes().to_vec(),
                 ));
             }
         }
@@ -202,11 +208,14 @@ impl Acts {
 
         // CAN frames
         let can = u64::from(d.can_hz) * 3_600;
-        let period_us = 1_000_000 / u64::from(d.can_hz);
+        let period = d.can_period();
         let frames = first_at(t0, can)..first_at(t1, can);
         if !frames.is_empty() {
-            let (starts, payloads): (Vec<i64>, Vec<Vec<u8>>) =
-                frames.clone().map(|k| frame(k, period_us)).unzip();
+            let (starts, payloads): (Vec<i64>, Vec<Vec<u8>>) = frames
+                .clone()
+                .map(|k| frame(k, period))
+                .map(|(at, payload)| (at.raw(), payload))
+                .unzip();
             // --8<-- [start:frames]
             let times = EncodedTimes::encode(&starts, None, None)?; // instants, no flags
             let payloads = EncodedPayloads::encode(payloads.iter().map(Vec::as_slice))?;
@@ -941,7 +950,7 @@ fn plant(done: &[Vec<u8>], torn: &[u8], offset: usize) -> Result<MemPieces, Erro
 
 impl Drive {
     // --8<-- [start:drive_acts_item]
-    /// The acts of the run in order: for each block of [Drive::block_ms] the puts of the mode, a records block, a
+    /// The acts of the run in order: for each block of [Drive::block] the puts of the mode, a records block, a
     /// chunk of frames, a chunk of samples and the summary blocks those samples finish; the last summaries at the end.
     pub fn acts(&self) -> Result<impl Iterator<Item = Result<Act, Error>> + use<>, Error> {
         Acts::new(*self)
@@ -1029,12 +1038,12 @@ impl Recording {
             samples,
             sample_bytes,
             crash,
-            torn_from_us: torn.first_tick,
+            torn_from: DeviceMicros::from_raw(torn.first_tick),
             kept_bytes: resume.resumed.kept_bytes,
             lost_acts: resume.lost,
             same_bytes: resume.recording.pieces == self.pieces,
             fault_minute: FAULT_MINUTE,
-            emergency_frame: emergency_frame(1_000_000 / u64::from(self.drive.can_hz)),
+            emergency_frame: emergency_frame(self.drive.can_period()),
         })
     }
 }
@@ -1053,8 +1062,8 @@ pub struct Story {
     pub sample_bytes: u64,
     /// Where the host lost power.
     pub crash: Crash,
-    /// The first frame time of the chunk the crash tore, µs since boot.
-    pub torn_from_us: i64,
+    /// The first frame time of the chunk the crash tore, on the board's clock.
+    pub torn_from: DeviceMicros<i64>,
     /// Bytes of the torn piece the resume kept.
     pub kept_bytes: u64,
     /// Acts made before the crash that the recorder gave again after the resume.

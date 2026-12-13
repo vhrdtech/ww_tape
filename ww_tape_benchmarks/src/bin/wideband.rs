@@ -26,7 +26,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use ww_tape::{Codec, MemPieces, OwnerId, PieceStore};
 use ww_tape_bench::{Bench, Cell, Common, Discard, cpu_time};
-use ww_tape_benchmarks::{TRIAGE_COLUMNS, WINDOW_COLUMNS, WindowRun, triage_row, window_row};
+use ww_tape_benchmarks::{
+    TRIAGE_COLUMNS, WINDOW_COLUMNS, WindowRun, millis_arg, triage_row, window_row,
+};
 use ww_tape_fs::{FilePieces, FileSource};
 use ww_tape_mux::{MuxOptions, TapeMux};
 
@@ -45,9 +47,9 @@ struct Args {
     /// The directory of the chains of piece files, removed after the run; none: the store that keeps no bytes only.
     #[arg(long)]
     dir: Option<PathBuf>,
-    /// Milliseconds of the capture a run records.
-    #[arg(long, default_value_t = 1_000)]
-    ms: u64,
+    /// The time of the capture a run records, ms.
+    #[arg(long = "ms", value_name = "MS", value_parser = millis_arg, default_value = "1000")]
+    length: Duration,
     /// The channels the band is split into, each a producer thread, a run per number.
     #[arg(long, value_delimiter = ',', default_values_t = [4, 8, 16])]
     channels: Vec<u32>,
@@ -57,9 +59,9 @@ struct Args {
     /// Chunks of each channel made before the run and pushed again and again.
     #[arg(long, default_value_t = 16)]
     replay_chunks: u64,
-    /// Milliseconds of the 250 MS/s capture into memory made live, its bursts included.
-    #[arg(long, default_value_t = 60_000)]
-    live_ms: u64,
+    /// The time of the 250 MS/s capture into memory made live, its bursts included, ms.
+    #[arg(long = "live-ms", value_name = "MS", value_parser = millis_arg, default_value = "60000")]
+    live_length: Duration,
 }
 
 /// An error of the library, kept as its debug text.
@@ -128,9 +130,9 @@ fn main() -> anyhow::Result<()> {
         vc_build::build_info!(),
         &args.common,
         vec![
-            ("ms", args.ms.to_string()),
+            ("ms", args.length.as_millis().to_string()),
             ("replay chunks", args.replay_chunks.to_string()),
-            ("live ms", args.live_ms.to_string()),
+            ("live ms", args.live_length.as_millis().to_string()),
         ],
     )?;
     println!("{}", bench.header());
@@ -139,7 +141,7 @@ fn main() -> anyhow::Result<()> {
         &format!(
             "{} ms of 1 GS/s of IQ in channels, a producer thread each, over one or several muxes. The samples come \
              as fast as the threads take them.",
-            args.ms
+            args.length.as_millis()
         ),
         &[
             "Store",
@@ -156,7 +158,7 @@ fn main() -> anyhow::Result<()> {
         ],
     );
     for &channels in &args.channels {
-        let wb = Wideband::full().ms(args.ms).channels(channels);
+        let wb = Wideband::full().length(args.length).channels(channels);
         for codec in [Codec::PACKED12_LSB, Codec::RAW] {
             let wb = wb.codec(codec);
             let source = wb.replay(args.replay_chunks);
@@ -188,7 +190,7 @@ fn main() -> anyhow::Result<()> {
         args.muxes.iter().max(),
     ) {
         (Some(dir), Some(&channels), Some(&muxes)) => {
-            let wb = Wideband::full().ms(args.ms).channels(channels);
+            let wb = Wideband::full().length(args.length).channels(channels);
             let muxes = muxes.min(channels as usize);
             let r = to_files(dir, &wb, muxes, &wb.replay(args.replay_chunks))?;
             table.row(row("piece files", &wb, muxes, &r));
@@ -215,7 +217,7 @@ fn overview_table(args: &Args, bench: &mut Bench, wb: Wideband, r: &Run) -> anyh
         &format!(
             "Channel 0's overview from its chain of piece files: every piece opened and one level of summary nodes \
              read, {} ms of {} MS/s.",
-            args.ms,
+            args.length.as_millis(),
             wb.channel_rate() / 1_000_000
         ),
         &["Level", "Samples a node", "Nodes", "ms", "Bytes read", "Reads", "Chain bytes"],
@@ -274,20 +276,21 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
         &[columns.as_slice(), &TRIAGE_COLUMNS].concat(),
     );
     let memory = bench.report().machine.memory_bytes;
-    let mut rows = |kept: &str, source: &str, ms: u64, r: &WindowRun| {
-        let head = [Cell::text(kept), Cell::text(source), Cell::count(ms)];
+    let mut rows = |kept: &str, source: &str, length: Duration, r: &WindowRun| {
+        let millis = u64::try_from(length.as_millis()).unwrap_or(u64::MAX);
+        let head = [Cell::text(kept), Cell::text(source), Cell::count(millis)];
         window.row([head.to_vec(), window_row(r, memory)].concat());
         triage.row([head.to_vec(), triage_row(r)].concat());
     };
     let replayed = RfCapture {
-        wb: full.wb.ms(args.ms),
+        wb: full.wb.length(args.length),
         ..full
     };
     let source = replayed.wb.replay(args.replay_chunks);
     let r = window_run(&replayed, source, MemPieces::new(), mem_results()?)?;
-    rows("memory", "replayed", args.ms, &r);
+    rows("memory", "replayed", args.length, &r);
     let live = RfCapture {
-        wb: full.wb.ms(args.live_ms),
+        wb: full.wb.length(args.live_length),
         ..full
     };
     if let Some(dir) = &args.dir {
@@ -309,11 +312,11 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
         )
         .map_err(err)?;
         let r = window_run(&live, Source::Live, FilePieces::new(&kept_dir), results)?;
-        rows("piece files", "live", args.live_ms, &r);
+        rows("piece files", "live", args.live_length, &r);
         std::fs::remove_dir_all(dir)?;
     } else {
         let r = window_run(&live, Source::Live, MemPieces::new(), mem_results()?)?;
-        rows("memory", "live", args.live_ms, &r);
+        rows("memory", "live", args.live_length, &r);
     }
     println!("{}", bench.push(window));
     println!("{}", bench.push(triage));
@@ -353,7 +356,7 @@ where
     let wall = start.elapsed();
     let closed = results.close().map_err(err)?;
     Ok(WindowRun {
-        signal_s: c.wb.ms as f64 / 1e3,
+        signal: c.wb.length,
         capture: run.capture_time,
         wall,
         triaged: vec![run.triaged],

@@ -12,7 +12,7 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-exact_units = { workspace = true, features = ["counting", "information"] }
+exact_units = { workspace = true, features = ["counting", "information", "time"] }
 example_drive.workspace = true
 example_ethernet.workspace = true
 example_thermal.workspace = true

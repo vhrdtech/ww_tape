@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 
+use exact_units::Minutes;
 use example_drive::Drive;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -18,7 +19,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if path.exists() {
         std::fs::remove_file(&path)?;
     }
-    let report = example_drive::first_tape::run(&path, &Drive::full().minutes(1))?;
+    let report = example_drive::first_tape::run(&path, &Drive::full().length(Minutes::new(1)))?;
     println!("wrote {}", path.display());
     print!("{report}");
     Ok(())

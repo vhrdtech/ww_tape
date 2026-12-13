@@ -143,8 +143,8 @@ fn tick_label(v: f64) -> String {
 /// and the width of the row labels.
 struct Frame {
     top: f64,
-    row_h: f64,
-    plot_h: f64,
+    row_height: f64,
+    plot_height: f64,
     labels: f64,
 }
 
@@ -160,7 +160,7 @@ impl Chart {
             TOP
         };
         let n = self.series.len() as f64;
-        let row_h = n * BAR + (n - 1.0) * BAR_GAP + ROW_GAP;
+        let row_height = n * BAR + (n - 1.0) * BAR_GAP + ROW_GAP;
         let longest = self
             .rows
             .iter()
@@ -169,8 +169,8 @@ impl Chart {
             .unwrap_or(0);
         let f = Frame {
             top,
-            row_h,
-            plot_h: row_h * self.rows.len() as f64,
+            row_height,
+            plot_height: row_height * self.rows.len() as f64,
             labels: CHAR * longest as f64 + 14.0,
         };
         let note = self
@@ -182,16 +182,16 @@ impl Chart {
         let panels = self.lines.iter().map(Vec::len).max().unwrap_or(1) as f64;
         let width = (f.labels + panels * PANEL + (panels - 1.0) * PANEL_GAP + 50.0)
             .max(f.labels + SMALL_CHAR * note as f64 + 10.0);
-        let line_h = top + f.plot_h + LINE_GAP;
+        let line_height = top + f.plot_height + LINE_GAP;
         let lines = self.lines.len() as f64;
-        let height = line_h * lines - LINE_GAP + 66.0 + 18.0 * self.note.len() as f64;
+        let height = line_height * lines - LINE_GAP + 66.0 + 18.0 * self.note.len() as f64;
         let mut s = Svg::new(width, height, &self.label);
         for (k, line) in self.lines.iter().enumerate() {
-            self.line(&mut s, line, k as f64 * line_h, &f);
+            self.line(&mut s, line, k as f64 * line_height, &f);
         }
         // the legend, below the axes
         let mut x = f.labels;
-        let y = line_h * (lines - 1.0) + top + f.plot_h + 36.0;
+        let y = line_height * (lines - 1.0) + top + f.plot_height + 36.0;
         for series in &self.series {
             s.rect((x, y - 9.0), (12.0, 10.0), 2.0, series.class);
             s.text(x + 17.0, y, "start", "small", &series.name);
@@ -219,14 +219,14 @@ impl Chart {
                 s.text(x0, y0 + 16.0, "start", "strong", h);
             }
             s.text(x0, top - 24.0, "start", "strong", &p.axis);
-            let base = top + f.plot_h;
+            let base = top + f.plot_height;
             for t in ticks(r, p.log) {
                 let x = x0 + at(t, r, p.log);
                 s.line((x, top - 6.0), (x, base), "thin");
                 s.text(x, base + 14.0, "middle", "small soft", &tick_label(t));
             }
             for (i, vals) in p.values.iter().enumerate() {
-                let y_row = top + i as f64 * f.row_h;
+                let y_row = top + i as f64 * f.row_height;
                 for (j, v) in vals.iter().enumerate() {
                     let (Some(v), Some(series)) = (v, self.series.get(j)) else {
                         continue;
@@ -254,7 +254,7 @@ impl Chart {
             s.line((x0, top - 6.0), (x0, base), "line");
         }
         for (i, row) in self.rows.iter().enumerate() {
-            let y = top + i as f64 * f.row_h + (f.row_h - ROW_GAP) / 2.0 + 4.0;
+            let y = top + i as f64 * f.row_height + (f.row_height - ROW_GAP) / 2.0 + 4.0;
             s.text(f.labels - 10.0, y, "end", "", row);
         }
     }

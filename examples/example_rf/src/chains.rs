@@ -10,7 +10,7 @@
 //! decoded items come out of a [TimeMerge] in time order: each burst right after the chunk its first sample is in.
 //!
 //! ```
-//! let rf = example_capture::rf::Rf::scaled(1000).expect("1000 divides the rate").seconds(10);
+//! let rf = example_capture::rf::Rf::scaled(1000).expect("1000 divides the rate").length(core::time::Duration::from_secs(10));
 //! let dir = std::env::temp_dir().join(format!("ww_tape_rf_chains_doc_{}", std::process::id()));
 //! let written = example_rf::chains::Chains::new(rf).write_followed(&dir)?;
 //! assert_eq!(written.followed.bursts.len(), 1, "a burst at 7.3 s");
@@ -111,7 +111,7 @@ impl Decoded {
 #[derive(Clone, Debug)]
 pub struct Detector {
     /// Ticks from one sample to the next.
-    period_ns: i64,
+    period_ticks: i64,
     /// Samples in a second.
     rate: u64,
     /// The next sample's number.
@@ -129,9 +129,9 @@ impl Detector {
     /// A detector for capture `rf`, from its first sample; None when its period isn't a whole number of ns.
     pub fn new(rf: &Rf) -> Option<Self> {
         let rate = u64::from(rf.rate_hz);
-        let period_ns = i64::try_from(1_000_000_000_u64.checked_div(rate)?).ok()?;
+        let period_ticks = i64::try_from(1_000_000_000_u64.checked_div(rate)?).ok()?;
         (rate > 0 && 1_000_000_000 % rate == 0).then_some(Self {
-            period_ns,
+            period_ticks,
             rate,
             next: 0,
             window: 0,
@@ -145,7 +145,7 @@ impl Detector {
     fn tick(&self, n: u64) -> i64 {
         i64::try_from(n)
             .unwrap_or(i64::MAX)
-            .saturating_mul(self.period_ns)
+            .saturating_mul(self.period_ticks)
     }
 
     /// Take the next samples, I and Q interleaved, and add what they end to `out`.

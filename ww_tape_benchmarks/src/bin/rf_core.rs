@@ -19,6 +19,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 use ww_tape::{Codec, SyncPolicy, TapeWriter};
 use ww_tape_bench::{Bench, Cell, Common};
+use ww_tape_benchmarks::seconds_arg;
 
 #[derive(Parser)]
 #[command(
@@ -35,12 +36,12 @@ struct Args {
     /// Complex samples a second, millions.
     #[arg(long, default_value_t = 20)]
     msps: u32,
-    /// Seconds of the capture the writer is timed on.
-    #[arg(long, default_value_t = 60)]
-    seconds: u32,
-    /// Seconds of the capture the reader is timed on, in memory.
-    #[arg(long, default_value_t = 10)]
-    read_seconds: u32,
+    /// The time of the capture the writer is timed on, seconds.
+    #[arg(long = "seconds", value_name = "SECONDS", value_parser = seconds_arg, default_value = "60")]
+    length: Duration,
+    /// The time of the capture the reader is timed on, in memory, seconds.
+    #[arg(long = "read-seconds", value_name = "SECONDS", value_parser = seconds_arg, default_value = "10")]
+    read_length: Duration,
     /// Rounds of the reader; the best is kept.
     #[arg(long, default_value_t = 3)]
     rounds: u32,
@@ -110,7 +111,7 @@ fn write(rf: &Rf) -> anyhow::Result<(Parts, u64)> {
 
 fn main() -> anyhow::Result<()> {
     let args: Args = ww_tape_bench::args();
-    let base = Rf::at(args.msps * 1_000_000).seconds(args.seconds);
+    let base = Rf::at(args.msps * 1_000_000).length(args.length);
     let samples = base.count() as f64;
     let mut bench = Bench::start(
         "rf_core",
@@ -118,9 +119,9 @@ fn main() -> anyhow::Result<()> {
         &args.common,
         vec![
             ("MS/s", args.msps.to_string()),
-            ("seconds", args.seconds.to_string()),
+            ("seconds", args.length.as_secs().to_string()),
             ("chunk samples", base.chunk_samples.to_string()),
-            ("read seconds", args.read_seconds.to_string()),
+            ("read seconds", args.read_length.as_secs().to_string()),
             ("rounds", args.rounds.to_string()),
         ],
     )?;
@@ -129,7 +130,7 @@ fn main() -> anyhow::Result<()> {
         "writer",
         &format!(
             "The writer on {} s of IQ at {} MS/s in {} chunks, one core: ms of work per second of capture.",
-            args.seconds,
+            args.length.as_secs(),
             args.msps,
             base.chunks()
         ),
@@ -149,7 +150,7 @@ fn main() -> anyhow::Result<()> {
         ("`DELTA`", Codec::DELTA),
     ];
     // ms of work per second of capture
-    let per_s = |d: Duration| d.as_secs_f64() * 1e3 / f64::from(args.seconds);
+    let per_s = |d: Duration| d.as_secs_f64() * 1e3 / args.length.as_secs_f64();
     for (name, codec) in codecs {
         let (parts, len) = write(&base.codec(codec))?;
         let msps = samples / parts.total().as_secs_f64() / 1e6;
@@ -168,12 +169,13 @@ fn main() -> anyhow::Result<()> {
         "reader",
         &format!(
             "The reader on {} s in memory, every chunk read with its CRCs checked and decoded, best of {}.",
-            args.read_seconds, args.rounds
+            args.read_length.as_secs(),
+            args.rounds
         ),
         &["Codec", "Reader MS/s", "Reader MB/s"],
     );
     for (name, codec) in codecs {
-        let rf = base.codec(codec).seconds(args.read_seconds);
+        let rf = base.codec(codec).length(args.read_length);
         let piece = example_rf::record(&rf).map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut best = f64::INFINITY;
         for _ in 0..args.rounds {

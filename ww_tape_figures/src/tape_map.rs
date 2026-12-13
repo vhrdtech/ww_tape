@@ -3,6 +3,7 @@
 //! slow tracks together, and chunks of one track each. The cuts between the pieces cross both.
 
 use anyhow::{Context, ensure};
+use exact_units::Micros;
 use example_drive::Drive;
 use std::fmt::Write as _;
 use ww_tape::chunk::ColumnKind;
@@ -14,8 +15,8 @@ use crate::svg::Svg;
 
 /// The scale the map draws the hour at.
 const SCALE: u32 = 100;
-/// Microseconds of the hour.
-const HOUR_US: f64 = 3_600_000_000.0;
+/// The hour of the run.
+const HOUR: Micros<i64> = Micros::new(3_600_000_000);
 /// Columns of the plot: a pixel each.
 const COLUMNS: usize = 600;
 
@@ -39,10 +40,10 @@ struct Hour {
     cuts: Vec<i64>,
 }
 
-/// The column of the plot `us` falls in.
-fn column(us: i64) -> usize {
-    let us = u128::try_from(us.max(0)).unwrap_or(0);
-    let c = us * COLUMNS as u128 / 3_600_000_000;
+/// The column of the plot that `ticks` of the board's clock (µs since boot) fall in.
+fn column(ticks: i64) -> usize {
+    let t = u128::try_from(ticks.max(0)).unwrap_or(0);
+    let c = t * COLUMNS as u128 / u128::from(HOUR.get().unsigned_abs());
     usize::try_from(c).map_or(COLUMNS - 1, |c| c.min(COLUMNS - 1))
 }
 
@@ -139,7 +140,7 @@ fn read() -> anyhow::Result<(Drive, Hour)> {
 pub fn tape_map() -> anyhow::Result<String> {
     let (drive, h) = read()?;
     let (left, width) = (112.0, COLUMNS as f64);
-    let x_of = |us: i64| left + us as f64 / HOUR_US * width;
+    let x_of = |ticks: i64| left + ticks as f64 / HOUR.get() as f64 * width;
     // the lanes of the tracks, then the rows of blocks: top and height
     let mode_y = 38.0;
     let log_y = 62.0;
@@ -183,7 +184,7 @@ pub fn tape_map() -> anyhow::Result<String> {
     // mode: a state track, a segment per mode
     lane(&mut s, mode_y, 18.0, "mode");
     for (i, (at, item)) in h.modes.iter().enumerate() {
-        let end = h.modes.get(i + 1).map_or(HOUR_US as i64, |m| m.0);
+        let end = h.modes.get(i + 1).map_or(HOUR.get(), |m| m.0);
         let (x0, x1) = (x_of(*at), x_of(end));
         let class = match i {
             0 => "tint-ink",
@@ -259,10 +260,10 @@ pub fn tape_map() -> anyhow::Result<String> {
         "small soft",
         &format!(
             "the blocks that hold them: a records block, a chunk of can0 and one of phase_a every {} s",
-            drive.block_ms / 1000
+            drive.block.get() / 1000
         ),
     );
-    let block_us = i64::from(drive.block_ms) * 1000;
+    let block_us = i64::from(drive.block.get()) * 1000;
     let rows: [(&str, Vec<(i64, i64)>); 3] = [
         (
             "records blocks",

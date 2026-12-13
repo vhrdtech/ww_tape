@@ -9,6 +9,7 @@
     reason = "tests fail by panicking and compute expected values freely"
 )]
 
+use core::time::Duration;
 use std::num::NonZeroU32;
 use std::sync::mpsc;
 
@@ -48,7 +49,7 @@ fn triaged(window: Window, keep: fn(u64) -> bool, hold: bool) -> (Triaged, MemPi
         triage_threads: NonZeroU32::new(2),
         link: Link {
             chunk_bytes: 16 << 10,
-            ..Link::full().micros(2_000)
+            ..Link::full().length(Duration::from_micros(2_000))
         },
         chains: 1,
         piece_bytes: 64 << 10,
@@ -141,7 +142,7 @@ fn each_chain_has_a_triage_of_its_own() {
         triage_threads: NonZeroU32::new(2),
         link: Link {
             chunk_bytes: 16 << 10,
-            ..Link::full().micros(2_000)
+            ..Link::full().length(Duration::from_micros(2_000))
         },
         chains: 2,
         piece_bytes: 64 << 10,
@@ -235,7 +236,7 @@ fn a_reader_follows_the_window_while_it_runs() {
         triage_threads: NonZeroU32::new(2),
         link: Link {
             chunk_bytes: 16 << 10,
-            ..Link::full().micros(2_000)
+            ..Link::full().length(Duration::from_micros(2_000))
         },
         chains: 1,
         piece_bytes: 64 << 10,

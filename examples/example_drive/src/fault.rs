@@ -7,6 +7,8 @@
 //! this file; [Fault::find] runs them all and counts the bytes each step reads ([Counted]).
 
 use core::cell::Cell;
+use exact_units::Micros;
+use exact_units::origins::DeviceMicros;
 use ww_tape::ItemNum;
 use ww_tape::TrackNum;
 
@@ -33,10 +35,10 @@ const US_PER_MINUTE: i64 = 60_000_000;
 pub const COLUMNS: usize = 600;
 /// [COLUMNS] as a number of µs to divide.
 const COLUMNS_I64: i64 = 600;
-/// Microseconds of the current before the fault that [current] reads.
-pub const BEFORE_US: i64 = 20_000;
-/// Microseconds of frames after the fault that [frames] lists.
-pub const AFTER_US: i64 = 5_000;
+/// The time of current before the fault that [current] reads.
+pub const BEFORE: Micros<i64> = Micros::new(20_000);
+/// The time of frames after the fault that [frames] lists.
+pub const AFTER: Micros<i64> = Micros::new(5_000);
 // --8<-- [end:fault_consts_item]
 
 /// A byte source over `bytes` that counts what a reader reads: each step of [Fault::find] reports its bytes.
@@ -134,12 +136,12 @@ impl<E> From<ReadError<E>> for FaultError<E> {
     }
 }
 
-// --8<-- [start:fault_us_item]
-/// The ticks of the fault on the board's clock, µs since boot.
-pub const fn fault_us() -> i64 {
-    FAULT_MINUTE as i64 * US_PER_MINUTE
+// --8<-- [start:fault_at_item]
+/// When the drive faults, on the board's clock.
+pub const fn fault_at() -> DeviceMicros<i64> {
+    DeviceMicros::from_raw(FAULT_MINUTE as i64 * US_PER_MINUTE)
 }
-// --8<-- [end:fault_us_item]
+// --8<-- [end:fault_at_item]
 
 // --8<-- [start:opened_item]
 /// What [open] found: the pieces, and the one that holds the fault.
@@ -154,7 +156,7 @@ pub struct Opened {
 pub fn open<S: ByteSource>(src: S) -> Result<(TapeReader<S>, Opened), FaultError<S::Error>> {
     // --8<-- [start:open]
     let reader = TapeReader::open(src)?; // the tails, the closes and the heads, last piece first
-    let fault = fault_us(); // 52:00 on the board's µs clock
+    let fault = fault_at().raw(); // 52:00 on the board's µs clock
     // the piece whose close says phase_a reaches the fault: no read beyond what opening read
     let piece = reader
         .pieces()
@@ -190,7 +192,7 @@ pub fn find<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
 ) -> Result<Found, FaultError<S::Error>> {
-    let fault = fault_us();
+    let fault = fault_at().raw();
     // --8<-- [start:find]
     let (from, to) = (fault - 1_000_000, fault + 1_000_000); // a second either side
     let entries = reader.track_entries(piece, key("phase_a").id())?; // the directory and one track's list
@@ -214,8 +216,8 @@ pub struct InForce {
     pub item: Vec<u8>,
     /// Bytes between the record and the place.
     pub behind: u64,
-    /// The record's time, µs since boot.
-    pub at_us: i64,
+    /// The record's time on the board's clock.
+    pub at: DeviceMicros<i64>,
     /// Nothing newer can hide: no block lost, every stretch covered.
     pub whole: bool,
 }
@@ -241,7 +243,7 @@ pub fn mode<S: ByteSource>(
         out.push(InForce {
             item: record.item.clone(),
             behind: chunk.offset - record.offset,
-            at_us: record.at.map_or(0, |t| t.ticks),
+            at: DeviceMicros::from_raw(record.at.map_or(0, |t| t.ticks)),
             whole: lookup.is_whole(),
         });
     }
@@ -254,15 +256,15 @@ pub fn mode<S: ByteSource>(
 pub struct Frame {
     /// Its item number on `can0`.
     pub item: ItemNum,
-    /// Its time, µs since boot.
-    pub us: i64,
+    /// Its time on the board's clock.
+    pub at: DeviceMicros<i64>,
     /// Its 11-bit identifier.
     pub id: u32,
     /// The bytes after the identifier.
     pub data: Vec<u8>,
 }
 
-/// What [frames] read: the chunk that holds the first frame at or after the fault, and the frames of [AFTER_US].
+/// What [frames] read: the chunk that holds the first frame at or after the fault, and the frames of [AFTER].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Frames {
     /// Frames in the chunk.
@@ -273,12 +275,12 @@ pub struct Frames {
 }
 // --8<-- [end:frame_types_item]
 
-/// Read the frames of `can0` in piece `piece` from the first at or after the fault, for [AFTER_US].
+/// Read the frames of `can0` in piece `piece` from the first at or after the fault, for [AFTER].
 pub fn frames<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
 ) -> Result<Frames, FaultError<S::Error>> {
-    let fault = fault_us();
+    let fault = fault_at().raw();
     // --8<-- [start:frames]
     // the first chunk of can0 whose last frame is at or after the fault
     let entry = reader
@@ -297,8 +299,8 @@ pub fn frames<S: ByteSource>(
         .ok_or(FaultError::Missing("payloads"))?;
     let mut frames = Vec::new();
     for j in times.starts().lower_bound(fault)..times.len() {
-        let us = times.start(j);
-        if us >= fault + AFTER_US {
+        let start = times.start(j);
+        if start >= fault + AFTER.get() {
             break;
         }
         let payload = payloads.get(j).ok_or(FaultError::Missing("payload"))?;
@@ -307,7 +309,7 @@ pub fn frames<S: ByteSource>(
             .ok_or(FaultError::Missing("id"))?;
         frames.push(Frame {
             item: chunk.head().first_item.saturating_add(j as u64), // the frame's item number on can0
-            us,
+            at: DeviceMicros::from_raw(start),
             id: u32::from_le_bytes(*id),
             data: data.to_vec(),
         });
@@ -321,11 +323,11 @@ pub fn frames<S: ByteSource>(
 }
 
 // --8<-- [start:current_type_item]
-/// What [current] read: the samples of `phase_a` for [BEFORE_US] up to the fault.
+/// What [current] read: the samples of `phase_a` for [BEFORE] up to the fault.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Current {
     /// The track's ticks per sample.
-    pub period: (u64, u64),
+    pub period: Ratio64,
     /// The scale of the chunk's numbers.
     pub scale: Magnitude,
     /// The first sample read, its item number.
@@ -382,14 +384,14 @@ pub(crate) fn number_of<S: ByteSource>(
 }
 // --8<-- [end:number_of_item]
 
-/// Read the samples of `phase_a` in `chunks` for [BEFORE_US] up to the fault.
+/// Read the samples of `phase_a` in `chunks` for [BEFORE] up to the fault.
 pub fn current<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
     chunks: &[IndexEntry],
 ) -> Result<Current, FaultError<S::Error>> {
-    let fault = fault_us();
-    let from = fault - BEFORE_US;
+    let fault = fault_at().raw();
+    let from = fault - BEFORE.get();
     let entry = chunks
         .iter()
         .find(|e| e.first_tick <= from && from <= e.last_tick)
@@ -418,7 +420,7 @@ pub fn current<S: ByteSource>(
         .ok_or(FaultError::Missing("sample"))?; // in the chunk
     let n = period
         .recip()
-        .apply(BEFORE_US)
+        .apply(BEFORE.get())
         .and_then(|n| usize::try_from(n).ok())
         .ok_or(FaultError::Missing("sample"))?;
     let column = chunk
@@ -441,7 +443,7 @@ pub fn current<S: ByteSource>(
         .max_by_key(|(_, v)| v.unsigned_abs())
         .ok_or(FaultError::Missing("samples"))?;
     Ok(Current {
-        period: period.parts(),
+        period,
         scale: grid.scale,
         first,
         peak: (first + k as u64, *v),
@@ -723,13 +725,13 @@ pub struct SameFrames {
 // --8<-- [end:same_frames_type_item]
 
 // --8<-- [start:frame_items_item]
-/// The item numbers of `can0` whose chunks start within minutes `from..to`, from the index of piece `piece`.
+/// The item numbers of `can0` whose chunks start within `span` of the board's clock, from the index of piece `piece`.
 fn frame_items<S: ByteSource>(
     reader: &TapeReader<S>,
     piece: usize,
-    minutes: core::ops::Range<i64>,
+    span: core::ops::Range<DeviceMicros<i64>>,
 ) -> Result<core::ops::Range<ItemNum>, FaultError<S::Error>> {
-    let (from, to) = (minutes.start * US_PER_MINUTE, minutes.end * US_PER_MINUTE);
+    let (from, to) = (span.start.raw(), span.end.raw());
     let chunks: Vec<IndexEntry> = reader
         .track_entries(piece, key("can0").id())?
         .into_iter()
@@ -767,7 +769,8 @@ pub fn same_frames<S: ByteSource<Error = OutOfRange>>(
     copy: &[u8],
 ) -> Result<SameFrames, FaultError<OutOfRange>> {
     let last = reader.pieces().len().saturating_sub(1);
-    let items = frame_items(reader, last, 51..53)?;
+    let minute = |m: i64| DeviceMicros::from_raw(m * US_PER_MINUTE);
+    let items = frame_items(reader, last, minute(51)..minute(53))?;
     let copy_reader = TapeReader::open(copy)?; // the last piece alone, as a colleague got it
     // --8<-- [start:range]
     let can0 = key("can0").id();
@@ -879,9 +882,9 @@ impl Fault {
     }
 }
 
-/// `m:ss.mmm` of `us` since boot.
-pub fn clock(us: i64) -> String {
-    let ms = us / 1000;
+/// `m:ss.mmm` of `ticks` of the board's clock, µs since boot.
+pub fn clock(ticks: i64) -> String {
+    let ms = ticks / 1000;
     format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
 }
 
@@ -926,7 +929,7 @@ impl core::fmt::Display for Fault {
                 format!(
                     "{:?} from {}, {} bytes behind{}",
                     String::from_utf8_lossy(&m.item),
-                    clock(m.at_us),
+                    clock(m.at.raw()),
                     m.behind,
                     if m.whole { "" } else { ", not whole" }
                 )
@@ -942,7 +945,7 @@ impl core::fmt::Display for Fault {
             .frames
             .frames
             .iter()
-            .map(|fr| format!("{} at {} id {:#05x}", fr.item, clock(fr.us), fr.id))
+            .map(|fr| format!("{} at {} id {:#05x}", fr.item, clock(fr.at.raw()), fr.id))
             .collect();
         writeln!(
             out,
@@ -961,20 +964,23 @@ impl core::fmt::Display for Fault {
             )?;
         }
         let c = &f.current;
-        let peak_us = |i: u64| {
-            let us = i128::from(i) * i128::from(c.period.0) / i128::from(c.period.1).max(1);
-            i64::try_from(us).unwrap_or(i64::MAX)
+        let tick_of = |i: u64| {
+            i64::try_from(i)
+                .ok()
+                .and_then(|i| c.period.apply_rounded(i, Rounding::Floor))
+                .unwrap_or(i64::MAX)
         };
+        let (num, den) = c.period.parts();
         writeln!(
             out,
             "| current | {} samples from {}, period {}/{} µs, scale {}; peak {} mA at {} | {} |",
             c.samples.len(),
             c.first,
-            c.period.0,
-            c.period.1,
+            num,
+            den,
             c.scale,
             c.peak.1,
-            clock(peak_us(c.peak.0)),
+            clock(tick_of(c.peak.0)),
             read(&f.current_read)
         )?;
         writeln!(
@@ -1006,7 +1012,7 @@ impl core::fmt::Display for Fault {
             out,
             "| zoom | the level-0 node from sample {} ({}) | {} |",
             o.zoom,
-            clock(peak_us(o.zoom)),
+            clock(tick_of(o.zoom)),
             read(&o.zoom_read)
         )?;
         writeln!(

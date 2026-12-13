@@ -26,7 +26,7 @@
 //! headers it decodes. One track has one producer, so the queues are what spreads a port's line rate over cores.
 //!
 //! ```
-//! let link = example_ethernet::Link::full().micros(200);
+//! let link = example_ethernet::Link::full().length(core::time::Duration::from_micros(200));
 //! let tapes = ww_tape::MemPieces::new();
 //! let mux = ww_tape_mux::TapeMux::create(
 //!     tapes.clone(),
@@ -53,6 +53,7 @@ pub mod ram;
 
 use std::sync::mpsc;
 use std::thread::ScopedJoinHandle;
+use std::time::Duration;
 
 use shrink_wrap::prelude::*;
 use ww_tape::OwnerId;
@@ -121,8 +122,8 @@ const RESET_SEED: u64 = 0xe7_f3;
 pub struct Link {
     /// The load of each direction, percent of the line rate, 1 to 100.
     pub load_percent: u64,
-    /// Length of the capture, µs.
-    pub micros: u64,
+    /// Length of the capture.
+    pub length: Duration,
     /// Frame bytes of a chunk of `frames` at most.
     pub chunk_bytes: u32,
     /// The receive queues of each port, 1 to [QUEUES_MAX]: the flows are spread over them, and each is a thread
@@ -165,7 +166,7 @@ impl Link {
     pub const fn full() -> Self {
         Self {
             load_percent: 100,
-            micros: 1_000_000,
+            length: Duration::from_secs(1),
             chunk_bytes: 1 << 20,
             queues: 2,
             reset_every: RESET_EVERY,
@@ -187,9 +188,9 @@ impl Link {
         }
     }
 
-    /// The same capture cut to `micros`.
-    pub const fn micros(self, micros: u64) -> Self {
-        Self { micros, ..self }
+    /// The same capture cut to `length`.
+    pub const fn length(self, length: Duration) -> Self {
+        Self { length, ..self }
     }
 
     /// The same capture at `load_percent` of the line rate.
@@ -555,7 +556,7 @@ impl Traffic {
             pool,
             next: 0,
             at_ps: 0,
-            end_ps: link.micros.saturating_mul(1_000_000),
+            end_ps: u64::try_from(link.length.as_nanos().saturating_mul(1_000)).unwrap_or(u64::MAX),
         }
     }
 
@@ -751,7 +752,8 @@ pub struct Ipv4 {
     pub src: [u8; 4],
     pub dst: [u8; 4],
     pub proto: u8,
-    pub ttl: u8,
+    /// The header's TTL: the hops left before a router drops the packet.
+    pub hop_limit: u8,
     /// The packet's length, its header included.
     pub len: u16,
 }
@@ -763,19 +765,32 @@ impl Ipv4 {
         let [s0, s1, s2, s3] = self.src;
         let [d0, d1, d2, d3] = self.dst;
         let [l0, l1] = self.len.to_be_bytes();
-        b.copy_from_slice(&[s0, s1, s2, s3, d0, d1, d2, d3, self.proto, self.ttl, l0, l1]);
+        b.copy_from_slice(&[
+            s0,
+            s1,
+            s2,
+            s3,
+            d0,
+            d1,
+            d2,
+            d3,
+            self.proto,
+            self.hop_limit,
+            l0,
+            l1,
+        ]);
         b
     }
 
     /// The item from its bytes in `ipv4`.
     pub fn from_bytes(b: &[u8]) -> Option<Self> {
-        let [s0, s1, s2, s3, d0, d1, d2, d3, proto, ttl, l0, l1] =
+        let [s0, s1, s2, s3, d0, d1, d2, d3, proto, hop_limit, l0, l1] =
             *b.first_chunk::<IPV4_BYTES>()?;
         Some(Self {
             src: [s0, s1, s2, s3],
             dst: [d0, d1, d2, d3],
             proto,
-            ttl,
+            hop_limit,
             len: u16::from_be_bytes([l0, l1]),
         })
     }
@@ -834,7 +849,7 @@ pub fn decode_frame(frame: &[u8]) -> Option<(Ipv4, Option<L4>)> {
         src: four(12)?,
         dst: four(16)?,
         proto: *ip.get(9)?,
-        ttl: *ip.get(8)?,
+        hop_limit: *ip.get(8)?,
         len: be(16)?,
     };
     let at = 14 + ihl;
@@ -1090,7 +1105,8 @@ impl core::fmt::Display for Sizes {
             f,
             "{} µs of the link at {} % of 10 Gbps in both directions: {frames} frames of {frame_bytes} bytes, \
              {wire_bytes} bytes on the wire.\n",
-            self.link.micros, self.link.load_percent
+            self.link.length.as_micros(),
+            self.link.load_percent
         )?;
         writeln!(
             f,

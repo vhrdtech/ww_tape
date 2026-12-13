@@ -73,10 +73,10 @@ piece's head waits until a read needs it ([`TapeReader::head`]). The row of `pha
 --8<-- "examples/example_drive/src/fault.rs:open"
 ```
 
-??? example "What the example uses here: `fault_us`, `key`, `Opened`"
+??? example "What the example uses here: `fault_at`, `key`, `Opened`"
 
     ```rust
-    --8<-- "examples/example_drive/src/fault.rs:fault_us_item"
+    --8<-- "examples/example_drive/src/fault.rs:fault_at_item"
 
     --8<-- "examples/example_drive/src/defs.rs:key_item"
 
@@ -111,10 +111,10 @@ index's head and that track's entries, each checked by its own CRC. It never wal
 --8<-- "examples/example_drive/src/fault.rs:find"
 ```
 
-??? example "What the example uses here: `fault_us`, `key`, `Found`"
+??? example "What the example uses here: `fault_at`, `key`, `Found`"
 
     ```rust
-    --8<-- "examples/example_drive/src/fault.rs:fault_us_item"
+    --8<-- "examples/example_drive/src/fault.rs:fault_at_item"
 
     --8<-- "examples/example_drive/src/defs.rs:key_item"
 

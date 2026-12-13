@@ -207,7 +207,7 @@ fn print(s: &Story) {
     println!(
         "The drive's run at scale 1/{}: {} minutes.",
         25_000 / s.drive.phase_hz,
-        s.drive.minutes
+        s.drive.length.get()
     );
     println!();
     println!("| Number | Value |");
@@ -227,7 +227,7 @@ fn print(s: &Story) {
         "| phase_a bytes per sample | {:.3} |",
         s.sample_bytes as f64 / s.samples as f64
     );
-    let at = s.torn_from_us / 1000;
+    let at = s.torn_from.raw() / 1000;
     println!(
         "| crash | byte {} of the recording, piece {} at {} |",
         s.crash.byte, s.crash.piece, s.crash.offset

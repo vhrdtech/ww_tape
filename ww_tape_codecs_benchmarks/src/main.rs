@@ -24,7 +24,7 @@ use data::{Columns, DataSet};
 use std::hint::black_box;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use ww_tape_bench::{Bench, Cell, Common, Measure};
 use ww_tape_codecs::Codec;
 use ww_tape_codecs::samples::{Lane, Sample, Samples, Scalar, encode, max_encoded_len};
@@ -184,11 +184,11 @@ fn int_scalar(scalar: Scalar) -> anyhow::Result<Scalar> {
     })
 }
 
-/// One codec on one set.
+/// One codec on one set: its bytes and its fastest pass each way over every value.
 struct Run {
     bytes: usize,
-    encode_ns: f64,
-    decode_ns: f64,
+    encode: Duration,
+    decode: Duration,
 }
 
 /// Code every chunk of `cols` and decode it back, checking every bit; the fastest of `repeats` passes.
@@ -201,7 +201,6 @@ fn run<T: Sample>(
 ) -> anyhow::Result<Run> {
     let lanes = shape.lanes.get();
     let pieces: Vec<&[T]> = cols.iter().flat_map(|c| c.chunks(chunk * lanes)).collect();
-    let values: usize = pieces.iter().map(|p| p.len()).sum();
     let mut coded: Vec<Vec<u8>> = pieces
         .iter()
         .map(|p| Ok(vec![0u8; codec.max_len(shape, p.len() / lanes)?]))
@@ -211,23 +210,23 @@ fn run<T: Sample>(
         u64s: Vec::with_capacity(chunk * lanes),
     };
     let mut lens = vec![0usize; pieces.len()];
-    let mut encode_ns = f64::MAX;
+    let mut encode = Duration::MAX;
     for _ in 0..repeats {
         let start = Instant::now();
         for ((p, out), len) in pieces.iter().zip(&mut coded).zip(&mut lens) {
             *len = codec.encode(shape, p, out, &mut scratch)?;
         }
-        encode_ns = encode_ns.min(start.elapsed().as_nanos() as f64 / values as f64);
+        encode = encode.min(start.elapsed());
     }
     let mut back = vec![T::default(); chunk * lanes];
-    let mut decode_ns = f64::MAX;
+    let mut decode = Duration::MAX;
     for _ in 0..repeats {
         let start = Instant::now();
         for ((p, out), len) in pieces.iter().zip(&coded).zip(&lens) {
             codec.decode(shape, &out[..*len], &mut back[..p.len()], &mut scratch)?;
             black_box(&back);
         }
-        decode_ns = decode_ns.min(start.elapsed().as_nanos() as f64 / values as f64);
+        decode = decode.min(start.elapsed());
     }
     for ((p, out), len) in pieces.iter().zip(&coded).zip(&lens) {
         codec.decode(shape, &out[..*len], &mut back[..p.len()], &mut scratch)?;
@@ -240,8 +239,8 @@ fn run<T: Sample>(
     }
     Ok(Run {
         bytes: lens.iter().sum(),
-        encode_ns,
-        decode_ns,
+        encode,
+        decode,
     })
 }
 
@@ -276,8 +275,8 @@ fn row(t: &mut Measure, set: &str, codec: &str, raw_bytes: usize, values: usize,
         Cell::text(codec),
         Cell::num(raw_bytes as f64 / r.bytes as f64, 2),
         Cell::num(r.bytes as f64 * 8.0 / values as f64, 2),
-        Cell::num(r.encode_ns, 1),
-        Cell::num(r.decode_ns, 2),
+        Cell::num(r.encode.as_nanos() as f64 / values as f64, 1),
+        Cell::num(r.decode.as_nanos() as f64 / values as f64, 2),
     ]);
 }
 
