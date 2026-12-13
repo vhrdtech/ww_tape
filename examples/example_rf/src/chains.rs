@@ -10,7 +10,7 @@
 //! decoded items come out of a [TimeMerge] in time order: each burst right after the chunk its first sample is in.
 //!
 //! ```
-//! let rf = example_capture::rf::Rf::scaled(1000).expect("1000 divides the rate").seconds(10);
+//! let rf = example_capture::rf::Rf::scaled(1000).expect("1000 divides the rate").length(core::time::Duration::from_secs(10));
 //! let dir = std::env::temp_dir().join(format!("ww_tape_rf_chains_doc_{}", std::process::id()));
 //! let written = example_rf::chains::Chains::new(rf).write_followed(&dir)?;
 //! assert_eq!(written.followed.bursts.len(), 1, "a burst at 7.3 s");

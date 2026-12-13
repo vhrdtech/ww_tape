@@ -566,7 +566,7 @@ fn main() -> anyhow::Result<()> {
     // a capture longer than any target needs
     let hours = (args.verify_gib.max(args.range_gib).div_ceil(10) + 1) as u32;
     let rf = Rf::at(args.msps * 1_000_000)
-        .seconds(3_600 * hours)
+        .length(Duration::from_secs(3_600 * u64::from(hours)))
         .codec(ww_tape::Codec::PACKED12_LSB);
     let rf = Rf {
         summaries: false,

@@ -14,7 +14,7 @@
 
 use example_capture::about;
 use example_capture::pieces;
-use example_capture::rf::{BURSTS_MS, Signal};
+use example_capture::rf::{BURST_STARTS, Signal};
 use example_wideband::{Source, Wideband, overview, read_channel};
 use ww_tape::{MemPieces, OwnerId};
 use ww_tape_mux::{MuxOptions, TapeMux};
@@ -98,9 +98,9 @@ fn the_overview_finds_the_bursts_from_the_summaries() {
         .channels(8);
     assert_eq!(wb.channel_rate(), 10_000);
     let chains = record(wb, 8);
-    let bursts: Vec<i64> = BURSTS_MS
+    let bursts: Vec<i64> = BURST_STARTS
         .iter()
-        .map(|&ms| i64::from(ms) * 1_000_000)
+        .map(|d| i64::try_from(d.as_nanos()).expect("within i64 ns"))
         .collect();
     for k in 0..wb.channels {
         let chain = &chains[k as usize];

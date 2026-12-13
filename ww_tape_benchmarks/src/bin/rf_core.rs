@@ -110,7 +110,7 @@ fn write(rf: &Rf) -> anyhow::Result<(Parts, u64)> {
 
 fn main() -> anyhow::Result<()> {
     let args: Args = ww_tape_bench::args();
-    let base = Rf::at(args.msps * 1_000_000).seconds(args.seconds);
+    let base = Rf::at(args.msps * 1_000_000).length(Duration::from_secs(u64::from(args.seconds)));
     let samples = base.count() as f64;
     let mut bench = Bench::start(
         "rf_core",
@@ -173,7 +173,9 @@ fn main() -> anyhow::Result<()> {
         &["Codec", "Reader MS/s", "Reader MB/s"],
     );
     for (name, codec) in codecs {
-        let rf = base.codec(codec).seconds(args.read_seconds);
+        let rf = base
+            .codec(codec)
+            .length(Duration::from_secs(u64::from(args.read_seconds)));
         let piece = example_rf::record(&rf).map_err(|e| anyhow::anyhow!("{e}"))?;
         let mut best = f64::INFINITY;
         for _ in 0..args.rounds {

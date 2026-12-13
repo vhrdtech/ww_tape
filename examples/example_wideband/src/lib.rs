@@ -41,6 +41,7 @@
 
 use core::cell::Cell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ww_tape::reader::ByteSource;
 use ww_tape::samples::Samples;
@@ -135,7 +136,7 @@ impl Wideband {
     /// One channel as an RF capture: its rate, chunks of 10 ms, the codec and summaries.
     pub fn channel(&self) -> Rf {
         Rf {
-            seconds: u32::try_from(self.ms.div_ceil(1_000)).unwrap_or(u32::MAX),
+            length: Duration::from_millis(self.ms),
             codec: self.codec,
             ..Rf::at(self.channel_rate())
         }

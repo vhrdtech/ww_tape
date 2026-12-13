@@ -254,7 +254,7 @@ fn main() -> anyhow::Result<()> {
     );
     // a capture longer than the target needs: an hour per 100 GiB at 20 MS/s is ample
     let hours = (args.gib.div_ceil(100) * 2) as u32;
-    let rf = Rf::at(args.msps * 1_000_000).seconds(3_600 * hours);
+    let rf = Rf::at(args.msps * 1_000_000).length(Duration::from_secs(3_600 * u64::from(hours)));
     let mut table = bench.table(
         "chain",
         &format!(
