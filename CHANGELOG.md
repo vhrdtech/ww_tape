@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-13
+
 ### Breaking
 
 - `Starts::period` is `Starts::period_ticks`: rename the call; the value is the same (REPO-86).
