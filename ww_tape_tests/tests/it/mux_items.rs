@@ -345,8 +345,8 @@ fn held_items_past_their_caps_are_refused_before_a_write() {
 struct TestClock(std::sync::Arc<std::sync::atomic::AtomicU64>);
 
 impl ww_tape::Clock for TestClock {
-    fn now_ms(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    fn now(&self) -> std::time::Duration {
+        std::time::Duration::from_millis(self.0.load(std::sync::atomic::Ordering::SeqCst))
     }
 }
 

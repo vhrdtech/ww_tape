@@ -172,7 +172,7 @@ pub struct TapeWriter<S: TapeSink> {
     unsynced: u32,
     clock: ClockRef,
     /// When the writer last synced, by [Self::clock]
-    last_sync: Option<u64>,
+    last_sync: Option<Duration>,
     /// [Self::bytes] at the last sync
     synced: u64,
     failed: bool,
@@ -226,7 +226,7 @@ pub struct TapeWriter<S: TapeSink> {
     twice: twice::Twice,
     /// The copies due are being written
     twice_writing: bool,
-    last_checkpoint: Option<u64>,
+    last_checkpoint: Option<Duration>,
     /// The piece's content hash so far: BLAKE3 of its bytes, each chunk payload by its hash; untouched below
     /// [Integrity::Full]
     hash: blake3::Hasher,
@@ -575,7 +575,7 @@ impl<S: TapeSink> TapeWriter<S> {
     /// [TapeWriter::append_on] alike: offsets in the index are from where the writer starts).
     pub fn create_on(sink: S, policy: SyncPolicy) -> Self {
         let clock = ClockRef::default();
-        let now = clock.now_ms();
+        let now = clock.now();
         Self {
             clock,
             sink,
@@ -655,7 +655,7 @@ impl<S: TapeSink> TapeWriter<S> {
 
     /// Read time from `clock` from now on ([ClockRef]); the intervals start again at its reading now.
     pub fn set_clock(&mut self, clock: ClockRef) {
-        self.last_sync = clock.now_ms();
+        self.last_sync = clock.now();
         self.last_checkpoint = self.last_sync;
         self.clock = clock;
     }
@@ -2796,7 +2796,7 @@ impl<S: TapeSink> TapeWriter<S> {
 
     fn place_checkpoint(&mut self) -> Result<(), WriteError<S::Error>> {
         self.index_due = false;
-        self.last_checkpoint = self.clock.now_ms();
+        self.last_checkpoint = self.clock.now();
         if self.indexer.pending() == 0 {
             return Ok(());
         }
@@ -4029,7 +4029,7 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         self.unsynced = 0;
         self.synced = self.bytes;
-        self.last_sync = self.clock.now_ms();
+        self.last_sync = self.clock.now();
         Ok(())
     }
 

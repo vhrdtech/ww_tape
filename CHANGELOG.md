@@ -9,6 +9,7 @@ benchmarks, golden files and book pages.
 ### Breaking
 
 - `Starts::period` is `Starts::period_ticks`: rename the call; the value is the same (REPO-86).
+- `Clock::now_ms` and `ClockRef::now_ms` are `now`, a `Duration` since the origin: return `Duration::from_millis(ms)` (REPO-86).
 
 ## [0.29.0] - 2026-12-13
 

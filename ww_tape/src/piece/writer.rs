@@ -119,7 +119,7 @@ pub struct PieceChain<T: PieceStore> {
     writer: Option<TapeWriter<T::Sink>>,
     cut: CutPolicy,
     /// When the current piece was started or resumed, by its writer's clock
-    started: Option<u64>,
+    started: Option<Duration>,
     seq: u64,
     closed: Vec<ChainPiece<T::Key>>,
     /// Pieces removed whose tapes are still in the store, by sequence number: taken out at the next removal
@@ -170,7 +170,7 @@ impl<T: PieceStore> PieceChain<T> {
             pieces: options.tapes,
             writer: Some(writer),
             cut: options.cut,
-            started: options.writer.clock.now_ms(),
+            started: options.writer.clock.now(),
             seq: 0,
             closed: Vec::new(),
             left: Vec::new(),
@@ -345,7 +345,7 @@ impl<T: PieceStore> PieceChain<T> {
                 pieces: options.tapes,
                 writer: Some(writer),
                 cut: options.cut,
-                started: options.writer.clock.now_ms(),
+                started: options.writer.clock.now(),
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left,
@@ -442,7 +442,7 @@ impl<T: PieceStore> PieceChain<T> {
                 pieces: options.tapes,
                 writer: Some(writer),
                 cut: options.cut,
-                started: options.writer.clock.now_ms(),
+                started: options.writer.clock.now(),
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left: Vec::new(),
@@ -858,7 +858,7 @@ impl<T: PieceStore> PieceChain<T> {
         self.writer = Some(next);
         self.closed.push(ChainPiece { tape, piece });
         self.seq = seq;
-        self.started = self.writer.as_ref().and_then(|w| w.clock().now_ms());
+        self.started = self.writer.as_ref().and_then(|w| w.clock().now());
         Ok(())
     }
 
