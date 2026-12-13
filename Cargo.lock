@@ -570,6 +570,7 @@ dependencies = [
 name = "example_settings"
 version = "0.29.0"
 dependencies = [
+ "exact_units",
  "shrink_wrap",
  "ww_tape",
  "ww_tape_book_outputs",

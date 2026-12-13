@@ -26,6 +26,7 @@
 )]
 
 use core::fmt::{self, Write as _};
+use exact_units::origins::DeviceMillis;
 use std::error::Error;
 
 use shrink_wrap::prelude::*;
@@ -93,7 +94,8 @@ pub fn definitions() -> Result<(Definitions, Numbers), Box<dyn Error>> {
 /// What one put wrote: its time, what it put and whether it wrote a record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Put {
-    pub ms: i64,
+    /// When the tool put it, on its clock.
+    pub at: DeviceMillis<i64>,
     pub what: String,
     pub written: bool,
 }
@@ -101,7 +103,8 @@ pub struct Put {
 /// A record of one parameter, as its history lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
-    pub ms: i64,
+    /// When the tool put it, on its clock.
+    pub at: DeviceMillis<i64>,
     /// The value, None for a deletion.
     pub value: Option<String>,
 }
@@ -197,7 +200,13 @@ pub fn run() -> Result<Report, Box<dyn Error>> {
     };
     let mut chain = PieceChain::create_on(mem.clone(), OWNER, 0, &[], options)?;
     let mut puts = Vec::new();
-    let mut log = |ms, what: String, written| puts.push(Put { ms, what, written });
+    let mut log = |ms, what: String, written| {
+        puts.push(Put {
+            at: DeviceMillis::from_raw(ms),
+            what,
+            written,
+        });
+    };
 
     // --8<-- [start:keys]
     // The tool sets each parameter by its path: one record per key.
@@ -283,7 +292,7 @@ pub fn run() -> Result<Report, Box<dyn Error>> {
         .items
         .iter()
         .map(|item| Change {
-            ms: item.at.map_or(0, |at| at.ticks),
+            at: DeviceMillis::from_raw(item.at.map_or(0, |at| at.ticks)),
             value: item.keyed().and_then(|k| k.value).map(text),
         })
         .collect();
@@ -322,7 +331,7 @@ impl Report {
         let mut out = String::new();
         for p in &self.puts {
             let written = if p.written { "written" } else { "nothing new" };
-            writeln!(out, "{:>5} ms  {:<52} {written}", p.ms, p.what)?;
+            writeln!(out, "{:>5} ms  {:<52} {written}", p.at.raw(), p.what)?;
         }
         Ok(out)
     }
@@ -381,7 +390,7 @@ impl Report {
         out.push_str("pid/kp in the first piece, newest first:\n");
         for c in &self.kp_history {
             let value = c.value.as_deref().unwrap_or("deleted");
-            writeln!(out, "  {:>5} ms  {value}", c.ms)?;
+            writeln!(out, "  {:>5} ms  {value}", c.at.raw())?;
         }
         Ok(out)
     }
