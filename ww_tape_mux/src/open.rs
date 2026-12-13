@@ -46,12 +46,12 @@ pub(crate) trait Encoder: Send {
 
 /// An open chunk the writing thread may complete.
 pub(crate) trait Complete<T: PieceStore>: Send + Sync {
-    /// When its latency is up, in nanoseconds from the mux's epoch; None while it holds no item.
-    fn due_ns(&self) -> Option<u64>;
+    /// When its latency is up, as time since the mux's epoch; None while it holds no item.
+    fn due(&self) -> Option<Duration>;
     /// Complete it and hand the unit to `out` while the chunk is still held, so the unit is queued before any later
     /// chunk of its handle. With `due_by`, only when its latency is up by then, and not when its producer holds it
     /// (the producer completes it then); without, waiting for the producer. Whether it completed a unit.
-    fn complete_unit(&self, due_by: Option<u64>, out: &mut dyn FnMut(Work<T>, u64)) -> bool;
+    fn complete_unit(&self, due_by: Option<Duration>, out: &mut dyn FnMut(Work<T>, u64)) -> bool;
 }
 
 /// A handle's open chunk, shared with the writing thread.
@@ -185,11 +185,12 @@ where
     T::Key: Send,
     T::Sink: Send,
 {
-    fn due_ns(&self) -> Option<u64> {
-        self.due.load(Ordering::Relaxed).checked_sub(1)
+    fn due(&self) -> Option<Duration> {
+        let nanos = self.due.load(Ordering::Relaxed).checked_sub(1)?;
+        Some(Duration::from_nanos(nanos))
     }
 
-    fn complete_unit(&self, due_by: Option<u64>, out: &mut dyn FnMut(Work<T>, u64)) -> bool {
+    fn complete_unit(&self, due_by: Option<Duration>, out: &mut dyn FnMut(Work<T>, u64)) -> bool {
         let mut e = match due_by {
             None => lock(&self.encoder),
             Some(_) => match self.encoder.try_lock() {
@@ -204,7 +205,7 @@ where
         };
         // looked at again with the chunk held: its producer may have completed it since
         if let Some(now) = due_by
-            && self.due_ns().is_none_or(|d| d > now)
+            && self.due().is_none_or(|d| d > now)
         {
             return false;
         }
@@ -214,11 +215,11 @@ where
 
 /// The earliest deadline of an open chunk, as an instant.
 pub(crate) fn next_due<T: PieceStore>(shared: &Shared<T>) -> Option<Instant> {
-    let ns = lock(&shared.open_chunks)
+    let due = lock(&shared.open_chunks)
         .iter()
-        .filter_map(|w| w.upgrade()?.due_ns())
+        .filter_map(|w| w.upgrade()?.due())
         .min()?;
-    shared.epoch.checked_add(Duration::from_nanos(ns))
+    shared.epoch.checked_add(due)
 }
 
 /// Complete the open chunks whose latency is up at `now`, each unit handed to `out` while its chunk is held; with
@@ -229,15 +230,14 @@ pub(crate) fn complete_due<T: PieceStore>(
     all: bool,
     out: &mut dyn FnMut(Work<T>, u64),
 ) {
-    let now_ns =
-        u64::try_from(now.saturating_duration_since(shared.epoch).as_nanos()).unwrap_or(u64::MAX);
+    let now = now.saturating_duration_since(shared.epoch);
     let open: Vec<Arc<dyn Complete<T>>> = lock(&shared.open_chunks)
         .iter()
         .filter_map(Weak::upgrade)
         .collect();
     for o in open {
-        let due_by = (!all).then_some(now_ns);
-        if (all || o.due_ns().is_some_and(|d| d <= now_ns)) && o.complete_unit(due_by, out) {
+        let due_by = (!all).then_some(now);
+        if (all || o.due().is_some_and(|d| d <= now)) && o.complete_unit(due_by, out) {
             Counters::add(&shared.counters.latency_complete_count, u64::from(!all));
         }
     }
