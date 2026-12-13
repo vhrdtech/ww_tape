@@ -14,7 +14,7 @@ benchmarks, golden files and book pages.
 - `example_capture::rf`: `Rf::seconds` is `Rf::length`, a `Duration`; `BURSTS_MS` and `BURST_MS` are `BURST_STARTS` and `BURST_LENGTH` (REPO-86).
 - `example_wideband`: `Wideband::ms` is `Wideband::length`, a `Duration` (REPO-86).
 - `example_ethernet`: `Link::micros` is `Link::length`, a `Duration`; `Ipv4::ttl` is `Ipv4::hop_limit` (REPO-86).
-- `example_drive`: `Drive::minutes`, `block_ms`, `piece_minutes` are typed `length`, `block`, `piece`; `BOOT_UNIX_NS` is `BOOT_AT`, `fault_us` is `fault_at`; signals take typed times (REPO-86).
+- `example_drive`: `Drive::minutes`, `block_ms`, `piece_minutes` are typed `length`, `block`, `piece`; `BOOT_UNIX_NS` is `BOOT_AT`, `fault_us` is `fault_at`; signals typed (REPO-86).
 
 ## [0.29.0] - 2026-12-13
 
