@@ -47,8 +47,8 @@ pub const API_ROOT: u64 = 0x7e12_0001;
 pub const OWNER: OwnerId = OwnerId([0x7e; 32]);
 /// Time steps of a level-0 summary node: `2^BASE_SHIFT`.
 pub const BASE_SHIFT: u8 = 4;
-/// Ticks (ns) between two readings: 100 ms.
-pub const PERIOD_NS: u64 = 100_000_000;
+/// Ticks of the plate's clock (ns) between two readings: 100 ms.
+pub const PERIOD_TICKS: u64 = 100_000_000;
 /// The plate's rest temperature, in 0.01 °C.
 pub const AMBIENT: i16 = 2_000;
 /// Readings the hot spot takes to cross one cell.
@@ -95,12 +95,12 @@ impl Thermal {
 
     /// The tick (ns) after the last reading.
     pub fn ticks(&self) -> i64 {
-        (self.steps * PERIOD_NS) as i64
+        (self.steps * PERIOD_TICKS) as i64
     }
 
     /// The time of reading `step`, in ticks.
     pub fn tick(&self, step: u64) -> i64 {
-        (step * PERIOD_NS) as i64
+        (step * PERIOD_TICKS) as i64
     }
 
     // --8<-- [start:axes]
@@ -124,7 +124,7 @@ impl Thermal {
     /// The grid's definition: one `i16` per cell, a reading per period, in 0.01 °C, with a summary node per 16
     /// readings of a tile.
     pub fn def<'a>(&self, axes: &'a [FixedAxis<'static>]) -> Option<GridDef<'a>> {
-        let mut def = GridDef::of::<i16>(1, Ratio64::new(PERIOD_NS, 1)?);
+        let mut def = GridDef::of::<i16>(1, Ratio64::new(PERIOD_TICKS, 1)?);
         def.scale = Magnitude::pow10(-2); // a stored 2 000 is 20.00 °C
         def.summaries = Some(SeriesSummarySpec {
             base_shift: BASE_SHIFT,
