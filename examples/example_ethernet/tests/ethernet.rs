@@ -12,6 +12,7 @@
     reason = "tests fail by panicking, compute expected values freely and print what they saw"
 )]
 
+use core::time::Duration;
 use example_capture::about;
 use example_ethernet::{Link, PayloadMix, Rx, Traffic, digest};
 use ww_tape::payloads::PayloadCodec;
@@ -42,7 +43,9 @@ fn record(link: Link) -> (example_ethernet::Captured, example_ethernet::ReadBack
 #[test]
 fn every_frame_and_header_reads_back() {
     for queues in [1, 3] {
-        let link = Link::full().micros(2_000).queues(queues);
+        let link = Link::full()
+            .length(Duration::from_micros(2_000))
+            .queues(queues);
         let (captured, read) = record(link);
         for port in [0, 1] {
             let (sent, got) = (&captured.ports[port], &read.ports[port]);
@@ -98,7 +101,7 @@ fn every_frame_and_header_reads_back() {
 
 #[test]
 fn the_queues_split_the_ports_frames() {
-    let link = Link::full().micros(500);
+    let link = Link::full().length(Duration::from_micros(500));
     let one = Traffic::new(link.queues(1), Rx { port: 0, queue: 0 }).all();
     let mut split: Vec<_> = (0..4)
         .flat_map(|queue| Traffic::new(link.queues(4), Rx { port: 0, queue }).all())
@@ -112,7 +115,7 @@ fn the_queues_split_the_ports_frames() {
 
 #[test]
 fn a_mux_per_port_writes_two_chains() {
-    let link = Link::full().micros(1_000);
+    let link = Link::full().length(Duration::from_micros(1_000));
     let tapes = [MemPieces::new(), MemPieces::new()];
     let muxes: Vec<_> = (0..2)
         .map(|chain| {
@@ -151,7 +154,7 @@ fn a_mux_per_port_writes_two_chains() {
 #[test]
 fn the_link_runs_at_its_load() {
     for load in [100, 40] {
-        let link = Link::full().micros(1_000).load(load);
+        let link = Link::full().length(Duration::from_micros(1_000)).load(load);
         let traffic: Vec<_> = (0..link.queues)
             .flat_map(|queue| Traffic::new(link, Rx { port: 0, queue }).all())
             .collect();
@@ -175,14 +178,18 @@ fn the_link_runs_at_its_load() {
 
 #[test]
 fn decoded_headers_say_what_the_frame_holds() {
-    let traffic = Traffic::new(Link::full().micros(100).queues(1), Rx { port: 1, queue: 0 }).all();
+    let traffic = Traffic::new(
+        Link::full().length(Duration::from_micros(100)).queues(1),
+        Rx { port: 1, queue: 0 },
+    )
+    .all();
     let (mut tcp, mut udp) = (0, 0);
     for (_, f) in &traffic {
         let Some((ip, l4)) = example_ethernet::decode_frame(f) else {
             continue;
         };
         assert_eq!(usize::from(ip.len) + 14, f.len(), "the IPv4 length");
-        assert_eq!(ip.ttl, 57, "port 1 is the servers' side");
+        assert_eq!(ip.hop_limit, 57, "port 1 is the servers' side");
         let l4 = l4.expect("TCP or UDP");
         let header = if l4.proto == 6 { 54 } else { 42 };
         assert_eq!(
@@ -210,7 +217,7 @@ fn page(name: &str) -> String {
 #[test]
 fn the_page_gives_what_the_link_takes() {
     let sizes = Link::full()
-        .micros(10_000)
+        .length(Duration::from_micros(10_000))
         .sizes()
         .expect("the link records");
     let (frames, frame_bytes, _) = sizes.frames();
@@ -269,7 +276,7 @@ fn grouped(n: u64) -> String {
 /// The bytes the `frames` track's chunks take over the same frames under `mix` and `codec`, and the frames' digests.
 fn frames_bytes(mix: PayloadMix, codec: PayloadCodec) -> (u64, Vec<u64>) {
     let link = Link::full()
-        .micros(2_000)
+        .length(Duration::from_micros(2_000))
         .queues(2)
         .payload(mix)
         .payload_codec(codec);

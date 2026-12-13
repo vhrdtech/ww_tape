@@ -177,7 +177,7 @@ fn main() -> anyhow::Result<()> {
     for &muxes in &args.muxes {
         for &queues in &args.queues {
             let link = Link::full()
-                .micros(args.ms * 1_000)
+                .length(Duration::from_millis(args.ms))
                 .load(args.load)
                 .queues(queues);
             let start = Instant::now();
@@ -208,7 +208,7 @@ fn main() -> anyhow::Result<()> {
             dir.display()
         );
         let link = Link::full()
-            .micros(args.ms * 1_000)
+            .length(Duration::from_millis(args.ms))
             .load(args.load)
             .queues(queues);
         let start = Instant::now();
@@ -259,7 +259,7 @@ fn payloads(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
     for mix in [PayloadMix::Random, PayloadMix::Plain] {
         for (codec, name) in [(PayloadCodec::Raw, "Raw"), (PayloadCodec::Auto, "Auto")] {
             let link = Link::full()
-                .micros(args.ms * 1_000)
+                .length(Duration::from_millis(args.ms))
                 .load(args.load)
                 .queues(queues)
                 .payload(mix)
@@ -324,7 +324,7 @@ fn windows(args: &Args, bench: &mut Bench) -> anyhow::Result<()> {
     let capture = |chains: u32, queues: u32, threads: Option<NonZeroU32>| RamCapture {
         triage_threads: threads,
         link: Link::full()
-            .micros(args.ms * 1_000)
+            .length(Duration::from_millis(args.ms))
             .load(args.load)
             .queues(queues),
         chains,
@@ -431,7 +431,7 @@ where
     let wall = start.elapsed();
     let closed = results.close().map_err(err)?;
     Ok(WindowRun {
-        signal_s: c.link.micros as f64 / 1e6,
+        signal_s: c.link.length.as_secs_f64(),
         capture: run.capture_time,
         wall,
         triaged: run.triaged,

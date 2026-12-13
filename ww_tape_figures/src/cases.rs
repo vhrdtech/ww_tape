@@ -7,7 +7,10 @@ use std::fmt::Write as _;
 
 /// What 10 ms of the link at its line rate take, track by track: items, bytes per item stored and as received.
 pub fn ethernet_sizes() -> anyhow::Result<String> {
-    let s = Link::full().micros(10_000).sizes().or_debug()?;
+    let s = Link::full()
+        .length(std::time::Duration::from_millis(10))
+        .sizes()
+        .or_debug()?;
     let (frames, frame_bytes, _) = s.frames();
     let mut out = String::from(
         "| Track | Items | Bytes per item | Bytes per item in the chain | Chunks | Summary bytes |\n\

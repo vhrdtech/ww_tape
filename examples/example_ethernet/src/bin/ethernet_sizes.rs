@@ -16,7 +16,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(ms) => ms.parse()?,
         None => 10,
     };
-    let sizes = Link::full().micros(ms * 1_000).sizes()?;
+    let sizes = Link::full()
+        .length(std::time::Duration::from_millis(ms))
+        .sizes()?;
     println!("{sizes}");
     Ok(())
 }

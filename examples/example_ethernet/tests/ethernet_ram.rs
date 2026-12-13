@@ -10,6 +10,7 @@
     reason = "tests fail by panicking and compute expected values freely"
 )]
 
+use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
@@ -31,7 +32,10 @@ fn capture(chains: u32) -> RamCapture {
         triage_threads: NonZeroU32::new(2),
         link: Link {
             chunk_bytes: 16 << 10,
-            ..Link::full().micros(5_000).queues(2).resets(5_000)
+            ..Link::full()
+                .length(Duration::from_micros(5_000))
+                .queues(2)
+                .resets(5_000)
         },
         chains,
         piece_bytes: 128 << 10,
