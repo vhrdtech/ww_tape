@@ -16,6 +16,7 @@
 use super::{Reports, Set, grouped, row, rows, set_rows, shown, table, text, value};
 use anyhow::{Context, ensure};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 use ww_tape_bench_report::{Cell, Report, Table};
 
 /// Phrases with numbers the page writes that are no measurement, and why.
@@ -492,10 +493,10 @@ fn samples(r: &Reports, pins: &mut Vec<(String, String)>) -> anyhow::Result<()> 
             pair_short.iter().copied().fold(0.0, f64::max)
         ),
     ));
-    let seconds: f64 = r.sample_codecs.tables.iter().map(|t| t.seconds).sum();
+    let took: Duration = r.sample_codecs.tables.iter().map(|t| t.took).sum();
     pins.push((
         "the sample codec bench's run time".to_owned(),
-        format!("about {seconds:.0} s"),
+        format!("about {:.0} s", took.as_secs_f64()),
     ));
     Ok(())
 }

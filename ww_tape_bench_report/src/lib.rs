@@ -16,6 +16,7 @@ use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 use std::io::Read as _;
 use std::path::Path;
+use std::time::Duration;
 
 /// The shape of a report: a reader refuses another one.
 pub const FORMAT: u32 = 1;
@@ -177,8 +178,23 @@ pub struct Table {
     pub load_before: Option<Load>,
     /// The load average when the table was done.
     pub load_after: Option<Load>,
-    /// Seconds the table took.
-    pub seconds: f64,
+    /// How long the table took.
+    #[serde(rename = "seconds", with = "seconds")]
+    pub took: Duration,
+}
+
+/// A [Duration] as a report's JSON holds it: a number of seconds.
+mod seconds {
+    use serde::{Deserialize as _, Deserializer, Serializer, de::Error as _};
+    use std::time::Duration;
+
+    pub(super) fn serialize<S: Serializer>(d: &Duration, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_f64(d.as_secs_f64())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Duration, D::Error> {
+        Duration::try_from_secs_f64(f64::deserialize(from)?).map_err(D::Error::custom)
+    }
 }
 
 impl Table {
@@ -191,7 +207,7 @@ impl Table {
             rows: Vec::new(),
             load_before: None,
             load_after: None,
-            seconds: 0.0,
+            took: Duration::ZERO,
         }
     }
 
@@ -316,6 +332,21 @@ impl Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_table_holds_its_time_as_seconds() -> Result<(), serde_json::Error> {
+        let mut t = Table::new("t", "T", &["a"]);
+        t.took = Duration::from_millis(1_250);
+        let json = serde_json::to_string(&t)?;
+        assert!(json.ends_with(r#""seconds":1.25}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Table>(&json)?, t);
+        let negative = json.replace("1.25", "-1.25");
+        assert!(
+            serde_json::from_str::<Table>(&negative).is_err(),
+            "no table takes negative time"
+        );
+        Ok(())
+    }
 
     #[test]
     #[should_panic(expected = "a row of table t has a cell per column")]
