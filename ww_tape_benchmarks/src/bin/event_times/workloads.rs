@@ -1,5 +1,6 @@
 //! The workloads: seeded generators of start ticks (and ends, for spans), and a system journal read from a file.
 
+use std::time::Duration;
 use ww_tape_bench::Rng;
 
 /// Start ticks, non-decreasing, and for spans an end per start.
@@ -10,8 +11,9 @@ pub struct Workload {
     pub ends: Option<Vec<i64>>,
 }
 
-const US: i64 = 1_000;
-const MS: i64 = 1_000_000;
+/// Ticks in a microsecond and in a millisecond: a tick is a nanosecond.
+const MICRO_TICKS: i64 = 1_000;
+const MILLI_TICKS: i64 = 1_000_000;
 
 /// Log-uniform in `[lo, hi)`, truncated: as many values per decade.
 fn log_uniform(r: &mut Rng, lo: f64, hi: f64) -> i64 {
@@ -29,7 +31,7 @@ pub fn exact_gaps(n: usize) -> Workload {
     let mut starts = Vec::with_capacity(n);
     let mut k = 0i64;
     while starts.len() < n {
-        starts.push(k * MS);
+        starts.push(k * MILLI_TICKS);
         k += 1;
         if r.below(100_000) == 0 {
             k += r.range(1, 10);
@@ -45,7 +47,9 @@ pub fn exact_gaps(n: usize) -> Workload {
 /// Every 1 ms with uniform jitter of ±300 ns, on a 1 ns clock.
 pub fn jitter(n: usize) -> Workload {
     let mut r = Rng(2);
-    let starts = (0..n as i64).map(|i| i * MS + r.range(-300, 301)).collect();
+    let starts = (0..n as i64)
+        .map(|i| i * MILLI_TICKS + r.range(-300, 301))
+        .collect();
     Workload {
         name: "1 ms period, ±300 ns jitter".to_owned(),
         starts,
@@ -63,9 +67,9 @@ pub fn bursty(n: usize) -> Workload {
         let burst = 1 + exponential(&mut r, 31.0) as usize;
         for _ in 0..burst.min(n - starts.len()) {
             starts.push(t);
-            t += r.range(US, 20 * US + 1);
+            t += r.range(MICRO_TICKS, 20 * MICRO_TICKS + 1);
         }
-        t += log_uniform(&mut r, MS as f64, 2e9);
+        t += log_uniform(&mut r, MILLI_TICKS as f64, 2e9);
     }
     Workload {
         name: "bursty traffic".to_owned(),
@@ -139,12 +143,12 @@ pub struct Journal {
 }
 
 impl Journal {
-    /// Days from the first entry to the last.
-    pub fn days(&self) -> f64 {
+    /// The time from the first entry to the last.
+    pub fn span(&self) -> Duration {
         let s = &self.workload.starts;
         match (s.first(), s.last()) {
-            (Some(a), Some(b)) => (b - a) as f64 / 86_400e6,
-            _ => 0.0,
+            (Some(a), Some(b)) => Duration::from_micros(b.abs_diff(*a)),
+            _ => Duration::ZERO,
         }
     }
 }

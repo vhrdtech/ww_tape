@@ -127,8 +127,8 @@ impl Chunk for EventTimes<'_> {
     }
 }
 
-/// Check `track` against the raw ticks, then time item `j` and the first at or after a tick.
-fn lookup_ns(
+/// Check `track` against the raw ticks, then time item `j` and the first at or after a tick: ns per lookup of each.
+fn ns_per_lookup(
     a: &Args,
     v: &[i64],
     q: &Lookups,
@@ -173,7 +173,7 @@ fn other<C: Column>(a: &Args, t: &mut Measure, w: &Workload, q: &Lookups) {
         track = Some(built);
     }
     let track = track.expect("one round or more");
-    let look = lookup_ns(a, &w.starts, q, &track, C::NAME);
+    let look = ns_per_lookup(a, &w.starts, q, &track, C::NAME);
     row(t, w, C::NAME, track.bytes(), encode, look);
 }
 
@@ -210,7 +210,7 @@ fn workload(a: &Args, t: &mut Measure, w: &Workload) -> anyhow::Result<()> {
             .map(EventTimes::read)
             .collect::<Result<_, _>>()?,
     );
-    let look = lookup_ns(a, &w.starts, &q, &tape, "ww_tape");
+    let look = ns_per_lookup(a, &w.starts, &q, &tape, "ww_tape");
     let bytes = time_bytes(&w.starts, None, a.chunk)?;
     row(t, w, "ww_tape linear groups", bytes, encode, look);
     other::<Raw>(a, t, w, &q);
@@ -236,7 +236,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(j) = &journal {
         settings.push(("journal entries", j.workload.starts.len().to_string()));
         settings.push(("journal lines skipped", j.skipped.to_string()));
-        settings.push(("journal days", format!("{:.1}", j.days())));
+        settings.push((
+            "journal days",
+            format!("{:.1}", j.span().as_secs_f64() / 86_400.0),
+        ));
     }
     let mut bench = Bench::start("event_times", vc_build::build_info!(), &a.common, settings)?;
     println!("{}", bench.header());

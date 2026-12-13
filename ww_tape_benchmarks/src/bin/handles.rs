@@ -19,7 +19,7 @@
 
 use clap::Parser;
 use exact_units::{Count, Magnitude};
-use example_capture::rf::{IQ_ELEMENT, Rf, iq_shape, summaries};
+use example_capture::rf::{IQ_ELEMENT, Rf, iq_shape, samples_in, summaries};
 use shrink_wrap::prelude::*;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -35,6 +35,7 @@ use ww_tape::{
     clock_key, track_key,
 };
 use ww_tape_bench::{Bench, Cell, Common, Discard};
+use ww_tape_benchmarks::seconds_arg;
 use ww_tape_mux::{Event, EventsOptions, GridOptions, MuxOptions, TapeMux};
 use ww_tape_summary::{EventFields, EventTree, SeriesStart, SeriesSummaries};
 
@@ -59,9 +60,9 @@ struct Args {
     /// Items of an events chunk.
     #[arg(long, default_value_t = 4_096)]
     event_chunk: u32,
-    /// Seconds of the RF capture (20 MS/s of IQ) a run writes, split evenly across its tracks.
-    #[arg(long, default_value_t = 16)]
-    rf_seconds: u32,
+    /// The time of the RF capture (20 MS/s of IQ) a run writes, split evenly across its tracks, seconds.
+    #[arg(long = "rf-seconds", value_name = "SECONDS", value_parser = seconds_arg, default_value = "16")]
+    rf_length: Duration,
 }
 
 /// An error of the library, kept as its debug text.
@@ -491,10 +492,10 @@ fn table(bench: &mut Bench, args: &Args, load: Load, rf: &Rf, iq: &[i16]) -> any
             "iq",
             format!(
                 "{} s of 20 MS/s IQ, 12-bit packed with summaries, chunks of 10 ms, split across the tracks.",
-                args.rf_seconds
+                args.rf_length.as_secs()
             ),
             "MS/s",
-            u64::from(args.rf_seconds) * u64::from(rf.rate_hz),
+            samples_in(rf.rate_hz, args.rf_length),
         ),
     };
     let mut t = bench.table(
@@ -560,7 +561,7 @@ fn main() -> anyhow::Result<()> {
         vec![
             ("tracks", producers.join(",")),
             ("events", args.events.to_string()),
-            ("RF s", args.rf_seconds.to_string()),
+            ("RF s", args.rf_length.as_secs().to_string()),
         ],
     )?;
     println!("{}", bench.header());

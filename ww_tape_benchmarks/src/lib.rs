@@ -22,6 +22,16 @@ use std::time::Duration;
 use example_capture::window::Triaged;
 use ww_tape_bench::Cell;
 
+/// A time given on the command line in whole milliseconds (`--ms 2000`).
+pub fn millis_arg(s: &str) -> Result<Duration, core::num::ParseIntError> {
+    s.parse().map(Duration::from_millis)
+}
+
+/// A time given on the command line in whole seconds (`--seconds 60`).
+pub fn seconds_arg(s: &str) -> Result<Duration, core::num::ParseIntError> {
+    s.parse().map(Duration::from_secs)
+}
+
 /// The columns of [window_row], after the run's own.
 pub const WINDOW_COLUMNS: [&str; 8] = [
     "Capture ms",
@@ -47,8 +57,8 @@ pub const TRIAGE_COLUMNS: [&str; 7] = [
 
 /// One capture into a window in memory.
 pub struct WindowRun {
-    /// Seconds of the signal the run captured.
-    pub signal_s: f64,
+    /// The time of the signal the run captured.
+    pub signal: Duration,
     /// Until every byte was in memory.
     pub capture: Duration,
     /// Until the triage read the last piece.
@@ -67,7 +77,7 @@ impl WindowRun {
 
     /// Bytes the capture takes in memory per second of the signal, in all chains.
     fn tape_per_s(&self) -> f64 {
-        self.sum(|t| t.piece_bytes) as f64 / self.signal_s.max(f64::MIN_POSITIVE)
+        self.sum(|t| t.piece_bytes) as f64 / self.signal.as_secs_f64().max(f64::MIN_POSITIVE)
     }
 }
 
@@ -87,7 +97,7 @@ pub fn window_row(r: &WindowRun, memory_bytes: Option<u64>) -> Vec<Cell> {
     });
     vec![
         Cell::num(capture * 1e3, 0),
-        Cell::num(r.signal_s / capture, 2),
+        Cell::num(r.signal.as_secs_f64() / capture, 2),
         Cell::num(r.wall.as_secs_f64() * 1e3, 0),
         Cell::count(r.sum(|t| t.pieces)),
         Cell::count(r.sum(|t| t.overrun.len() as u64)),
@@ -110,7 +120,7 @@ pub fn triage_row(r: &WindowRun) -> Vec<Cell> {
         .iter()
         .map(|t| {
             let (read, looking) = read_of(t);
-            read / looking / (t.piece_bytes as f64 / r.signal_s.max(f64::MIN_POSITIVE))
+            read / looking / (t.piece_bytes as f64 / r.signal.as_secs_f64().max(f64::MIN_POSITIVE))
         })
         .fold(f64::INFINITY, f64::min);
     let (pieces, kept) = (r.sum(|t| t.piece_bytes), r.sum(|t| t.kept_bytes));
@@ -121,7 +131,10 @@ pub fn triage_row(r: &WindowRun) -> Vec<Cell> {
         Cell::count(r.sum(|t| t.kept.len() as u64)),
         Cell::num(100.0 * kept as f64 / pieces.max(1) as f64, 1),
         Cell::num(r.results_bytes as f64 / 1e3, 0),
-        Cell::num((kept + r.results_bytes) as f64 / r.signal_s / 1e6, 1),
+        Cell::num(
+            (kept + r.results_bytes) as f64 / r.signal.as_secs_f64() / 1e6,
+            1,
+        ),
         if copying > 0.0 {
             Cell::num(kept as f64 / copying / 1e6, 0)
         } else {

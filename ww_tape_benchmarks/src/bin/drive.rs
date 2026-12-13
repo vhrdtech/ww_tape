@@ -148,9 +148,7 @@ fn items(bench: &Bench, rec: &Recording) -> Measure {
     // raw: a frame's 64-bit time and its payload, a sample's 16 bits
     let (_, frames) = rec.chunk_bytes(rec.numbers.can0);
     let period = rec.drive.can_period();
-    let payloads: u64 = (0..frames)
-        .map(|k| frame(k, period).1.len() as u64)
-        .sum();
+    let payloads: u64 = (0..frames).map(|k| frame(k, period).1.len() as u64).sum();
     let raw_frame = (8 * frames + payloads) as f64 / frames as f64;
     let seconds = f64::from(rec.drive.length.get()) * 60.0;
     for (name, track, raw) in [
