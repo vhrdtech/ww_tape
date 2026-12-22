@@ -2800,14 +2800,15 @@ impl<S: TapeSink> TapeWriter<S> {
         if self.indexer.pending() == 0 {
             return Ok(());
         }
-        // a checkpoint holds at most CHECKPOINT_ENTRIES_MAX entries: one block of many state records may need more
+        // a checkpoint holds at most CHECKPOINT_ENTRIES_MAX entries, and puts may have added more since the last block
+        // that asked for one: a reader scans only what follows the newest, so none waits
         loop {
             let b = self
                 .indexer
                 .checkpoint(self.offset(), self.structural_id())
                 .map_err(WriteError::Index)?;
             self.write_own(&b)?;
-            if self.indexer.pending() < crate::index::CHECKPOINT_ENTRIES_MAX {
+            if self.indexer.pending() == 0 {
                 return Ok(());
             }
         }

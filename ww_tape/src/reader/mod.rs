@@ -33,8 +33,8 @@ use exact_units::{Bytes, Count, Ratio64};
 use crate::bytes::le_u8;
 use crate::chunk::{CHUNK_HEAD_PREFIX, ChunkHead};
 use crate::index::{
-    HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey,
-    TrackList,
+    CHECKPOINT_ENTRIES_MAX, HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError,
+    IndexKind, ListKey, TrackList,
 };
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
@@ -1398,6 +1398,9 @@ impl<S: ByteSource> TapeReader<S> {
         if sorted {
             entries.sort_by_key(|e| e.offset);
         }
+        if ix.kind() == IndexKind::Checkpoint && ix.entries().count() >= CHECKPOINT_ENTRIES_MAX {
+            self.list_unlisted(start, at, &mut piece, &mut entries)?;
+        }
         // the stretch after the checkpoint is read with the gap rules the piece's definitions state
         let mut walk = SessionState::new(Medium::File);
         if let Some(layout) = self.layout_of(start, &entries, at)? {
@@ -1406,6 +1409,60 @@ impl<S: ByteSource> TapeReader<S> {
         piece.entries = Some(entries);
         piece.after_checkpoint = Some((end, walk));
         self.scan_with(end, hi, piece, walk)
+    }
+
+    /// Add to `entries` (of the piece at `start`) those of the blocks between the last one they list and the newest
+    /// checkpoint at `at`. A checkpoint holding [CHECKPOINT_ENTRIES_MAX] may leave some for the next one, which a
+    /// crash, or an older writer, left unwritten. The last block listed is read again: its records may be listed in
+    /// part.
+    fn list_unlisted(
+        &self,
+        start: u64,
+        at: u64,
+        piece: &mut PieceInfo,
+        entries: &mut Vec<IndexEntry>,
+    ) -> R<(), S> {
+        let end_of = |e: &IndexEntry| {
+            let end = e.offset.checked_add(u64::from(e.len))?;
+            start.checked_add(end).filter(|end| *end <= at)
+        };
+        let Some(last) = entries
+            .iter()
+            .filter(|e| end_of(e).is_some())
+            .max_by_key(|e| e.offset)
+            .copied()
+        else {
+            return Ok(());
+        };
+        let (Some(last_at), Some(last_end)) = (start.checked_add(last.offset), end_of(&last))
+        else {
+            return Ok(());
+        };
+        let mut walk = SessionState::new(Medium::File);
+        if let Some(layout) = self.layout_of(start, entries, at)? {
+            walk.set_layout(&layout);
+        }
+        // a damaged last block keeps the entries it has
+        let whole = self.good_block(last_at, at)?.is_ok();
+        let from = if whole { last_at } else { last_end };
+        let found = PieceInfo::new(start, Found::Scan { scanned: 0 });
+        for p in self.scan_with(from, at, found, walk)? {
+            if p.start != start {
+                break;
+            }
+            let listed = p.entries.unwrap_or_default();
+            if listed.iter().any(|e| e.offset == last.offset) {
+                entries.retain(|e| e.offset != last.offset);
+            }
+            entries.extend(listed);
+            piece.gaps.extend(p.gaps);
+            piece.replaced.extend(p.replaced);
+            piece.dropped_runs.extend(p.dropped_runs);
+            if let Some(cut) = p.cut {
+                piece.gaps.push((cut, at.saturating_sub(cut)));
+            }
+        }
+        Ok(())
     }
 
     /// The close record right after the final index block at `final_off` in the piece at `start` (ending at

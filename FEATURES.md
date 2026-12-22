@@ -69,11 +69,14 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 
 - A checkpoint index every 4 MiB (`DEFAULT_CHECKPOINT_BYTES`) lists the blocks since the one before, so a crash costs
   at most the open chunk.
+- A checkpoint holds 8737 entries; blocks beyond them get further checkpoints right after it. A reader of an unclosed
+  piece reads the blocks before a full newest checkpoint that no checkpoint lists, as older files have them.
 - A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
 - The close holds a BLAKE3 hash of the piece's content.
 - Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
 - Lives in: `ww_tape::index`, `ww_tape::piece` (`Close`, `Tail`).
-- Tested: golden file `v1-index.hex`; `index::tests`; fuzz targets `tape-index`, `tape-index-hostile`.
+- Tested: golden file `v1-index.hex`; `index::tests`; `checkpoint_full.rs`; fuzz targets `tape-index` and
+  `tape-index-hostile`.
 - Docs: [Index, close and tail](docs/format.md#index-close-and-tail).
 
 ### ✅ FMT-6 series-tracks · `v0.5`

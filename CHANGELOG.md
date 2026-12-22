@@ -11,6 +11,10 @@ benchmarks, golden files and book pages.
 - A usage error for a missing argument or subcommand lists the choices with their help texts.
 - Closing or cutting a piece with thousands of state tracks is several times faster.
 
+### Fixes
+
+- An unclosed piece with more than 8737 blocks between checkpoints reads whole, also in files already written (FMT-4).
+
 ## [0.30.0] - 2026-12-13
 
 ### Breaking
