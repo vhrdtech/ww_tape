@@ -1,194 +1,133 @@
 name: CI
 
-# The checks of `just lint` (spl check among them), `just test`, `just check`, `just coverage` and `just book-check`, one
-# job each.
+# The standard workflow, the same in every repository: `lint` runs `just lint`, `test` runs `just test`, so a PC and
+# CI run the same recipe. The toolchain is rust-toolchain.toml's; tools are prebuilt binaries at the versions named
+# here. Jobs beyond these two have their own names below them. `just lint` skips
+# `ww api check` here, `ww` is not installed.
 
 on:
+  push:
+    branches: [main, next]
+  pull_request:
   merge_group:
   workflow_dispatch:
   workflow_call:
-  pull_request:
-  push:
-    # next is the integration branch: main moves to it only after its checks pass
-    branches: [main, next]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  fmt:
-    name: rustfmt
+  lint:
+    name: just lint
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          components: rustfmt
-          cache: false
-      - run: cargo fmt --all --check
-
-  cargo-sort:
-    name: cargo sort
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+          fetch-depth: 0
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      # the fuzz workspace is formatted by the nightly
+      - run: rustup toolchain install nightly-2026-11-19 --profile minimal --component rustfmt
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-sort
-      # --grouped keeps the blank line separated groups in [workspace.dependencies]
-      - run: cargo sort --workspace --grouped --check
-
-  typos:
-    name: typos
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: crate-ci/typos@v1
-
-  clippy:
-    name: clippy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+          tool: just@1.59.0,cargo-sort@2.1.5,cargo-binstall@1.31.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: spl
         with:
-          components: clippy
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-
-  doc:
-    name: rustdoc
-    runs-on: ubuntu-latest
-    env:
-      RUSTDOCFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      - run: cargo doc --workspace --no-deps --all-features
-
-  spl:
-    name: spl check, every lint of spirit_level.toml
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          components: clippy, rustfmt
-          # spl's cargo-no-std lint (X0007) builds for a bare-metal target
-          target: thumbv7em-none-eabihf
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-binstall
-      # spl, spirit_level's CLI, at 0.10.2
-      - run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.10.2 spirit_level_cli
+          path: ~/.cargo/bin/spl
+          key: spl-v0.20.0-${{ runner.os }}-${{ runner.arch }}
+      # spl has no prebuilt release; its own build warnings are not this repository's
+      - if: steps.spl.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.20.0 spirit_level_cli
+        env:
+          CARGO_BUILD_WARNINGS: warn
+      # typos, cargo-machete, cargo-deny and the rest, at the versions spl is tested with
       - run: spl tools needed --spec --missing | xargs -r cargo binstall -y
-      # cargo-msrv builds the workspace on the declared rust-version (Cargo.toml) to check that it is the real minimum
-      - run: rustup toolchain install 1.99.0 --profile minimal
-      - run: spl check --progress never
+      # cargo-msrv builds with the declared rust-version
+      - run: spl tools needed --toolchains --missing | xargs -r -n1 rustup toolchain install --profile minimal
+      - run: just lint
 
   test:
-    name: test
+    name: just test
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-      # uv runs the book kit's `vz check` in ww_tape_tests (book_frame)
-      - uses: astral-sh/setup-uv@v10.2.0
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      # the fuzz smoke run
+      - run: rustup toolchain install nightly-2026-11-19 --profile minimal
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-nextest
-      # the seed replay and hostile streams of every fuzz target run here
-      - run: cargo nextest run --workspace --all-targets --profile ci
-      # nextest does not run doctests
-      - run: cargo test --workspace --doc
+          tool: just@1.59.0,cargo-nextest@0.9.151,cargo-fuzz@0.13.2
+      - run: just test
 
   coverage:
     name: coverage
     runs-on: ubuntu-latest
-    env:
-      NEXTEST_PROFILE: ci
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           components: llvm-tools
-      # uv runs the book kit's `vz check` in ww_tape_tests (book_frame)
-      - uses: astral-sh/setup-uv@v10.2.0
-      - uses: taiki-e/install-action@v2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-nextest,cargo-llvm-cov@0.9.2,just
-      # nextest under cargo-llvm-cov: target/coverage/lcov.info and the table per crate in target/coverage/summary.md
+          tool: just@1.59.0,cargo-nextest@0.9.151,cargo-llvm-cov@0.9.4
       - run: just coverage
       - run: cat target/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lcov
           path: target/coverage/lcov.info
-      - uses: codecov/codecov-action@v7
+      - uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
-          token: ${{ secrets.CODECOV_TOKEN }}
           files: target/coverage/lcov.info
-          fail_ci_if_error: false
-
-  wasm:
-    name: positional reader on wasm32
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          target: wasm32-unknown-unknown
-      - run: cargo check -p ww_tape --no-default-features --features=alloc --target wasm32-unknown-unknown
-      - run: RUSTFLAGS="-D warnings" cargo check -p ww_tape --no-default-features --target wasm32-unknown-unknown
-      - run: cargo check -p ww_tape_codecs --no-default-features --target wasm32-unknown-unknown
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail-ci-if-error: false
 
   arm:
     name: test and clippy on aarch64
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          components: clippy
-      # uv runs the book kit's `vz check` in ww_tape_tests (book_frame)
-      - uses: astral-sh/setup-uv@v10.2.0
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-nextest
+          tool: cargo-nextest@0.9.151
       # the ARMv8 CRC extension kernel (ww_tape_codecs/src/crc32c/hw_aarch64.rs) only runs here
       - run: cargo nextest run --workspace --all-targets --profile ci
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
-  fuzz:
-    name: fuzz smoke run
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions-rust-lang/setup-rust-toolchain@v2
-        with:
-          toolchain: nightly-2026-11-19
-          cache-workspaces: fuzz
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-fuzz,just
-      - run: just fuzz-smoke
-
   book:
-    name: the book builds without warnings and passes the prose lints
+    name: just book-check
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.2.0
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: just
-      # spl, spirit_level's CLI, at 0.10.2
-      - run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.10.2 spirit_level_cli
+          tool: just@1.59.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: spl
+        with:
+          path: ~/.cargo/bin/spl
+          key: spl-v0.20.0-${{ runner.os }}-${{ runner.arch }}
+      # spl has no prebuilt release; its own build warnings are not this repository's
+      - if: steps.spl.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.20.0 spirit_level_cli
+        env:
+          CARGO_BUILD_WARNINGS: warn
       - run: just book-check
