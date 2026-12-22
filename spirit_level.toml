@@ -105,30 +105,36 @@ allow = ["cc", "rayon-core"]
 reason = "cc is a build-dependency of blake3, built pure: its build script compiles no C. rayon-core has an empty build script, there for `links`, so that one copy is linked (AGENTS.md, Dependencies)"
 
 [lints.commit-subject-length]
+base = "origin/main"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
 [lints.commit-body-lines]
+base = "origin/main"
 level = "deny"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
 [lints.commit-prose]
+base = "origin/main"
 level = "deny"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
 [lints.fixes-tag]
+base = "origin/main"
 level = "deny"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
 [lints.fix-without-test]
+base = "origin/main"
 level = "deny"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
 [lints.commit-tested-line]
+base = "origin/main"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
@@ -224,6 +230,7 @@ level = "deny"
 reason = "no finding left; a new one fails the run"
 
 [lints.commit-mixed-move]
+base = "origin/main"
 level = "deny"
 reason = "no finding left; a new one fails the run"
 
