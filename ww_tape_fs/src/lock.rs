@@ -248,6 +248,7 @@ mod fork {
 
     /// The descriptors of files this process holds the lock of. Owned by [super::Locked]: added in its take, given
     /// back in its drop; read by [child].
+    // spirit-level: allow(static-interior-mutability) pthread_atfork hands its handlers no argument
     static LOCKED: Mutex<BTreeSet<RawFd>> = Mutex::new(BTreeSet::new());
 
     /// `/dev/null`, opened to read only: what a locked descriptor names in a forked child.
@@ -328,6 +329,7 @@ mod fork {
     extern "C" fn prepare() {
         let locked = locked();
         let pipe = if locked.is_empty() { None } else { pipe() };
+        // spirit-level: allow(nested-locks) the guard is held across the fork on purpose; FORKING is per thread
         FORKING.with(|f| {
             if let Ok(mut f) = f.try_borrow_mut() {
                 *f = Some(Forking { locked, pipe });
