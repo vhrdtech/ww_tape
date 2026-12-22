@@ -58,10 +58,11 @@ check:
 
 # nextest (unit and golden tests, the seed replay of every fuzz target, the hostile streams) under cargo-llvm-cov, which
 # needs the llvm-tools component. Doctests are not measured: cargo-llvm-cov runs them only on a nightly rustdoc.
+# The codecs' loops count in registers (counter promotion, as clang does), not in memory shared by the threads.
 # Line coverage of the tests: target/coverage/lcov.info, and the table per crate in target/coverage/summary.md
 coverage:
     mkdir -p target/coverage
-    NEXTEST_PROFILE=coverage cargo llvm-cov nextest --workspace --all-targets --lcov --output-path target/coverage/lcov.info
+    RUSTFLAGS="-C llvm-args=-do-counter-promotion" NEXTEST_PROFILE=coverage cargo llvm-cov nextest --workspace --all-targets --lcov --output-path target/coverage/lcov.info
     cargo run -q -p ww_tape_coverage -- target/coverage/lcov.info > target/coverage/summary.md
     cat target/coverage/summary.md
 
@@ -336,9 +337,11 @@ _logo out kind theme size="":
 fuzz-install:
     cargo install cargo-fuzz
 
-# Every fuzz target for 2000 runs: a smoke run, part of `just test` (the seed replay in ww_tape_fuzz runs every seed)
+# Every fuzz target, built side by side, for 2000 runs: a smoke run, part of `just test` (the seed replay in
+# ww_tape_fuzz runs every seed)
 [working-directory('fuzz')]
 fuzz-smoke:
+    cargo +{{ nightly }} fuzz build -O --target {{ fuzz_host_triple }}
     for t in {{ fuzz_targets }}; do cargo +{{ nightly }} fuzz run -O --target {{ fuzz_host_triple }} tape-$t -- -runs=2000 -max_len=4096 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10 || exit 1; done
 
 # The targets below run with libFuzzer limits: -rss_limit_mb=1024 (1 GiB of memory), -malloc_limit_mb=128 (no

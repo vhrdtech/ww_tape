@@ -3,6 +3,11 @@
 [profile.default]
 slow-timeout = { period = "15s", terminate-after = 2 }
 
+# records the drive's hour once per sync policy, on threads of its own: it gets the machine to itself
+[[profile.default.overrides]]
+filter = 'binary_id(example_drive::writing)'
+threads-required = "num-test-threads"
+
 # CI runners are slower: never less time than the default
 [profile.ci]
 slow-timeout = { period = "15s", terminate-after = 2 }

@@ -184,7 +184,10 @@ pub(super) fn stretches_fit(entries: &[IndexEntry], stretches: &[TrackStretches<
         .all(|w| matches!(w, [a, b] if a.track_id < b.track_id));
     ascending
         && stretches.iter().all(|t| {
-            let track = || entries.iter().filter(|e| e.track_id == t.track_id);
+            // the entries go by track
+            let from = entries.partition_point(|e| e.track_id < t.track_id);
+            let listed_here = entries.get(from..).unwrap_or_default();
+            let track = || listed_here.iter().take_while(|e| e.track_id == t.track_id);
             // the rows go on the track's list of series chunks of level 0
             let listed = track().any(is_stretched);
             // each row reads back as itself

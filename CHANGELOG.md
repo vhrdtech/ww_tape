@@ -9,6 +9,8 @@ benchmarks, golden files and book pages.
 ### Changed
 
 - A usage error for a missing argument or subcommand lists the choices with their help texts.
+- Closing or cutting a piece with thousands of state tracks is several times faster.
+
 ## [0.30.0] - 2026-12-13
 
 ### Breaking
