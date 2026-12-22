@@ -58,10 +58,11 @@ check:
 
 # nextest (unit and golden tests, the seed replay of every fuzz target, the hostile streams) under cargo-llvm-cov, which
 # needs the llvm-tools component. Doctests are not measured: cargo-llvm-cov runs them only on a nightly rustdoc.
+# The codecs' loops count in registers (counter promotion, as clang does), not in memory shared by the threads.
 # Line coverage of the tests: target/coverage/lcov.info, and the table per crate in target/coverage/summary.md
 coverage:
     mkdir -p target/coverage
-    NEXTEST_PROFILE=coverage cargo llvm-cov nextest --workspace --all-targets --lcov --output-path target/coverage/lcov.info
+    RUSTFLAGS="-C llvm-args=-do-counter-promotion" NEXTEST_PROFILE=coverage cargo llvm-cov nextest --workspace --all-targets --lcov --output-path target/coverage/lcov.info
     cargo run -q -p ww_tape_coverage -- target/coverage/lcov.info > target/coverage/summary.md
     cat target/coverage/summary.md
 
