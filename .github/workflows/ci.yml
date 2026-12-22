@@ -33,6 +33,9 @@ jobs:
         with:
           fetch-depth: 0
       - uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          # a tool cached at an older pin would count as installed for spl
+          cache-bin: "false"
       # the fuzz workspace is formatted by the nightly
       - run: rustup toolchain install nightly-2026-11-19 --profile minimal --component rustfmt
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
