@@ -40,7 +40,7 @@ jobs:
       - run: rustup toolchain install nightly-2026-11-19 --profile minimal --component rustfmt
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: just@1.59.0,cargo-sort@2.1.5,cargo-binstall@1.31.0
+          tool: just@1.59.0,cargo-sort@2.1.5,cargo-binstall
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: spl
         with:
@@ -95,7 +95,7 @@ jobs:
         with:
           files: target/coverage/lcov.info
           token: ${{ secrets.CODECOV_TOKEN }}
-          fail-ci-if-error: false
+          fail_ci_if_error: false
 
   arm:
     name: test and clippy on aarch64
