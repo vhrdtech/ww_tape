@@ -191,6 +191,23 @@ fn final_index_refuses_overlapping_blocks() {
         write_index(&mut buf, id(0), &head, &overlap, &[], &[]),
         Err(IndexError::Invalid("a track's blocks overlap"))
     );
+    // so do blocks of two lists of a track, also where the later list has the earlier block
+    let level = |level, offset, len| IndexEntry {
+        len,
+        kind: BlockKind::Series,
+        level,
+        ..entry(1, offset)
+    };
+    for lists in [
+        [level(0, 0, 100), level(1, 64, 64)],
+        [level(0, 64, 64), level(1, 0, 100)],
+        [level(0, 64, 64), level(1, 64, 64)],
+    ] {
+        assert_eq!(
+            write_index(&mut buf, id(0), &head, &lists, &[], &[]),
+            Err(IndexError::Invalid("a track's blocks overlap"))
+        );
+    }
     // blocks of different tracks are listed apart, each track in file order
     let n = write_index(
         &mut buf,

@@ -912,38 +912,45 @@ fn same_list(a: &IndexEntry, b: &IndexEntry) -> bool {
     a.list() == b.list()
 }
 
+/// Bytes of a row [lists_apart] sorts: a block's offset and length, big-endian so that rows sort by them.
+const PLACE_LEN: usize = 12;
+const _: () = assert!(PLACE_LEN <= ENTRY_LEN);
+
 /// Whether the lists of one track, `track` (sorted as [write_index] takes them), name blocks that don't overlap,
-/// each list in file order: no block is in two lists. Each entry is checked against the one of each later list that
-/// starts last before its end.
-fn lists_apart(track: &[IndexEntry]) -> bool {
-    let mut rest = track;
-    while let Some(first) = rest.first() {
-        let n = rest.partition_point(|e| same_list(e, first));
-        let (list, later) = rest.split_at(n);
-        if !in_file_order(list) {
-            return false;
-        }
-        // a block of state records has an entry in each list of what its records are of: the same block
-        let one_block = |o: &IndexEntry, e: &IndexEntry| {
-            o.track_id == STATE_TRACK_ID && o.offset == e.offset && o.len == e.len
-        };
-        let overlaps = later.chunk_by(same_list).any(|other| {
-            list.iter().any(|e| {
-                let end = e.offset.saturating_add(u64::from(e.len));
-                let at = other.partition_point(|o| o.offset < end);
-                at.checked_sub(1)
-                    .and_then(|i| other.get(i))
-                    .is_some_and(|o| {
-                        o.offset.saturating_add(u64::from(o.len)) > e.offset && !one_block(o, e)
-                    })
-            })
-        });
-        if overlaps {
-            return false;
-        }
-        rest = later;
+/// each list in file order: no block is in two lists, but a block of state records has an entry in each list of what
+/// its records are of. `scratch` holds [PLACE_LEN] bytes per entry; what it held is lost.
+fn lists_apart(track: &[IndexEntry], scratch: &mut [u8]) -> bool {
+    if !track.chunk_by(same_list).all(in_file_order) {
+        return false;
     }
-    true
+    // one list, in file order as a whole
+    if matches!((track.first(), track.last()), (Some(a), Some(b)) if same_list(a, b)) {
+        return true;
+    }
+    let (places, _) = scratch.as_chunks_mut::<PLACE_LEN>();
+    let Some(places) = places.get_mut(..track.len()) else {
+        return track.is_empty();
+    };
+    for (place, e) in places.iter_mut().zip(track) {
+        let (offset, len) = place.split_at_mut(size_of::<u64>());
+        offset.copy_from_slice(&e.offset.to_be_bytes());
+        len.copy_from_slice(&e.len.to_be_bytes());
+    }
+    places.sort_unstable();
+    // the entries of a track are all state records or none
+    let state = track.first().is_some_and(|e| e.track_id == STATE_TRACK_ID);
+    let ends_by = |a: &[u8; PLACE_LEN], b: &[u8; PLACE_LEN]| {
+        let offset = |p: &[u8; PLACE_LEN]| p.first_chunk().map(|o| u64::from_be_bytes(*o));
+        let len = a.last_chunk().map(|l| u64::from(u32::from_be_bytes(*l)));
+        offset(a)
+            .zip(len)
+            .map(|(o, n)| o.saturating_add(n))
+            .zip(offset(b))
+            .is_some_and(|(end, next)| end <= next)
+    };
+    places
+        .windows(2)
+        .all(|w| matches!(w, [a, b] if ends_by(a, b) || (state && a == b)))
 }
 
 /// Bytes of a checkpoint index block with `entries`; saturating at `usize::MAX`, a length over [MAX_BLOCK_LEN] no
@@ -1096,14 +1103,6 @@ pub fn write_index_as(
                     "final index not sorted by track, list and offset",
                 ));
             }
-            // a reader refuses a track whose blocks overlap (IndexBlock::list_entries, a merge of its lists), so no
-            // writer writes one
-            if entries
-                .chunk_by(|a, b| a.track_id == b.track_id)
-                .any(|t| !lists_apart(t))
-            {
-                return Err(IndexError::Invalid("a track's blocks overlap"));
-            }
             if !(1..=INDEX_PAGE_ENTRIES_MAX).contains(&head.page_entries) {
                 return Err(IndexError::Invalid(
                     "entries per page outside 1 to INDEX_PAGE_ENTRIES_MAX",
@@ -1136,6 +1135,15 @@ pub fn write_index_as(
     let count = u32::try_from(entries.len()).ok().ok_or(too_long)?;
     let short = IndexError::Full { needed: len };
     let buf = buf.get_mut(..len).ok_or(short)?;
+    // a reader refuses a track whose blocks overlap (IndexBlock::list_entries, a merge of its lists), so no writer
+    // writes one; the block's own bytes, longer than its entries, are the room to sort them in
+    if head.kind == IndexKind::Final
+        && !entries
+            .chunk_by(|a, b| a.track_id == b.track_id)
+            .all(|t| lists_apart(t, buf))
+    {
+        return Err(IndexError::Invalid("a track's blocks overlap"));
+    }
     // the parts below sum to len, at most MAX_BLOCK_LEN
     let dir_len = lists.checked_mul(lens.list).ok_or(too_long)?;
     let pages_len = pages.checked_mul(lens.page).ok_or(too_long)?;
