@@ -584,6 +584,31 @@ fn reserved_header_flags_on_other_blocks_are_not_read() {
     }
 }
 
+/// The checkpoint index block `block` with the first `entries_max` of its entries, each `extra` bytes longer.
+pub(crate) fn with_longer_entries(block: &[u8], extra: usize, entries_max: usize) -> Vec<u8> {
+    let entries_at = u32::from_le_bytes(block[32..36].try_into().unwrap()) as usize;
+    let mut wide = block[..entries_at].to_vec();
+    let entries = block[entries_at..block.len() - 4].chunks(ENTRY_LEN);
+    let listed = entries.len().min(entries_max);
+    for e in entries.take(entries_max) {
+        wide.extend_from_slice(e);
+        wide.extend(std::iter::repeat_n(0xa5, extra));
+    }
+    wide.extend([0; 4]);
+    let len = wide.len() as u32;
+    wide[8..12].copy_from_slice(&len.to_le_bytes());
+    wide[12..16].copy_from_slice(&(listed as u32).to_le_bytes());
+    wide[58..60].copy_from_slice(&(ENTRY_LEN as u16 + extra as u16).to_le_bytes());
+    let head = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
+    let mut d = head.digest();
+    d.update(&wide[..28]);
+    d.update(&wide[32..entries_at]);
+    let crc = d.finalize();
+    wide[28..32].copy_from_slice(&crc.to_le_bytes());
+    reseal(&mut wide);
+    wide
+}
+
 /// A checkpoint whose entries are longer than [ENTRY_LEN] bytes (a later writer's), the extra bytes not zero: a
 /// reader takes each entry's first [ENTRY_LEN] bytes, and the piece reads as with entries of [ENTRY_LEN] bytes.
 #[test]
@@ -603,24 +628,7 @@ fn index_entries_longer_than_a_reader_knows_read_end_to_end() {
     let ix = IndexBlock::read(&ww_tape::Block::read(&block).unwrap()).unwrap();
     assert_eq!(ix.kind(), IndexKind::Checkpoint);
     let short = base[..at + block.len()].to_vec();
-    let extra = 24;
-    let entries_at = u32::from_le_bytes(block[32..36].try_into().unwrap()) as usize;
-    let mut wide = block[..entries_at].to_vec();
-    for e in block[entries_at..block.len() - 4].chunks(ENTRY_LEN) {
-        wide.extend_from_slice(e);
-        wide.extend(std::iter::repeat_n(0xa5, extra));
-    }
-    wide.extend([0; 4]);
-    let len = wide.len() as u32;
-    wide[8..12].copy_from_slice(&len.to_le_bytes());
-    wide[58..60].copy_from_slice(&(ENTRY_LEN as u16 + extra as u16).to_le_bytes());
-    let head = crc::Crc::<u32>::new(&crc::CRC_32_ISCSI);
-    let mut d = head.digest();
-    d.update(&wide[..28]);
-    d.update(&wide[32..entries_at]);
-    let crc = d.finalize();
-    wide[28..32].copy_from_slice(&crc.to_le_bytes());
-    reseal(&mut wide);
+    let wide = with_longer_entries(&block, 24, usize::MAX);
     let mut long = base[..at].to_vec();
     long.extend(&wide);
     let (a, b) = (

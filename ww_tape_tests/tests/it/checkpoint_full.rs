@@ -1,7 +1,7 @@
 //! A checkpoint index block that is full: a writer leaves no block of the piece unlisted, and a reader finds the
 //! blocks an older writer, or a crash before the next index block, left unlisted (FMT-4).
 
-use ww_tape::index::{CHECKPOINT_ENTRIES_MAX, IndexBlock};
+use ww_tape::index::{CHECKPOINT_ENTRIES_MAX, ENTRY_LEN, INDEX_LEN_MAX, IndexBlock};
 use ww_tape::reader::Found;
 use ww_tape::{
     Block, BlockId, BlockKind, GroupPut, MemPieces, PieceChain, SessionTag, TapeReader, TapeSink,
@@ -11,6 +11,7 @@ use crate::keyed::{KEYED, defs};
 use crate::keyed_carry::{
     Model, OWNER, boundaries, chain_with, key, keys_of, piece_bytes, value, wide_options,
 };
+use crate::reserved::with_longer_entries;
 
 /// Puts in a group: no divisor of a full checkpoint's entries, so one is listed in part.
 const GROUP: u32 = 100;
@@ -117,6 +118,18 @@ fn a_reader_finds_the_blocks_a_full_checkpoint_left_unlisted() {
     // a crash between the two index blocks leaves the same
     let end = indexes(&old)[0].1;
     reads_whole(&old[..end], &model);
+}
+
+/// A full checkpoint of 128-byte entries holds fewer than one of [ENTRY_LEN]: full by the length its block states.
+#[test]
+fn a_full_checkpoint_of_longer_entries_is_seen_as_full() {
+    let (bytes, model) = written();
+    let (at, end) = indexes(&bytes)[0];
+    let fit = (INDEX_LEN_MAX - (end - at - CHECKPOINT_ENTRIES_MAX * ENTRY_LEN)) / 128;
+    assert!(fit < CHECKPOINT_ENTRIES_MAX);
+    let wide = with_longer_entries(&bytes[at..end], 128 - ENTRY_LEN, fit);
+    assert!(wide.len() <= INDEX_LEN_MAX && wide.len() + 128 > INDEX_LEN_MAX);
+    reads_whole(&[&bytes[..at], &wide].concat(), &model);
 }
 
 /// The last block a full checkpoint lists is damaged: its entries stay, and the blocks after it are found.

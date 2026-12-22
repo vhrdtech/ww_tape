@@ -33,8 +33,8 @@ use exact_units::{Bytes, Count, Ratio64};
 use crate::bytes::le_u8;
 use crate::chunk::{CHUNK_HEAD_PREFIX, ChunkHead};
 use crate::index::{
-    CHECKPOINT_ENTRIES_MAX, HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError,
-    IndexKind, ListKey, TrackList,
+    HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey,
+    TrackList,
 };
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
@@ -1398,7 +1398,10 @@ impl<S: ByteSource> TapeReader<S> {
         if sorted {
             entries.sort_by_key(|e| e.offset);
         }
-        if ix.kind() == IndexKind::Checkpoint && ix.entries().count() >= CHECKPOINT_ENTRIES_MAX {
+        // full: no room for one more entry of the length this block states, which another writer's build may differ in
+        if ix.kind() == IndexKind::Checkpoint
+            && ix.len().saturating_add(ix.entry_len()) > INDEX_LEN_MAX
+        {
             self.list_unlisted(start, at, &mut piece, &mut entries)?;
         }
         // the stretch after the checkpoint is read with the gap rules the piece's definitions state
@@ -1412,7 +1415,7 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// Add to `entries` (of the piece at `start`) those of the blocks between the last one they list and the newest
-    /// checkpoint at `at`. A checkpoint holding [CHECKPOINT_ENTRIES_MAX] may leave some for the next one, which a
+    /// checkpoint at `at`. A full checkpoint ([INDEX_LEN_MAX]) may leave some for the next one, which a
     /// crash, or an older writer, left unwritten. The last block listed is read again: its records may be listed in
     /// part.
     fn list_unlisted(
