@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- A piece written on after its close no longer writes again the definitions it holds near behind (WRITE-22).
+
 ### Changed
 
 - `ChainFollower` makes its inotify watch at the first wait: a follower only read with `try_next` holds none (READ-6).

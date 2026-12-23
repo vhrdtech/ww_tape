@@ -18,6 +18,9 @@
 //!   a slot forgotten costs one more write, never a wrong read. The layout and the producer, two slots every call
 //!   uses, are held besides and never forgotten. A slot whose newest record lies in a damaged block
 //!   (a resume knows it from the index) is held as unknown: the next put writes.
+//! - **Before a close.** A writer going on after a close knows the definitions before it from the index
+//!   (`Before`), read at its first put. A put relies on one only once its block was read back and holds the item:
+//!   one that doesn't is written again. Such a record gets a copy on use, none without.
 //!
 //! Everything here follows from the blocks written, in order (the writer learns every state record of every block, a
 //! resume's replay included), so a resumed writer decides as the writer did before the crash. A relay that hands
@@ -90,9 +93,23 @@ pub struct Rule {
     pub twice: bool,
 }
 
+/// The newest record of a slot before the close a writer goes on after, as the piece's index lists it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Before {
+    pub(crate) hash: ItemHash,
+    /// Where the block holding it starts in the piece
+    pub(crate) at: u64,
+    /// Bytes of that block
+    pub(crate) len: u32,
+    /// Records of this item in the slot, the newest included
+    pub(crate) records: u32,
+}
+
 /// The state records of a piece a writer remembers, see the [module docs](self).
 #[derive(Clone, Debug, Default)]
 pub struct Near {
+    /// The records before the close in force no put has relied on yet, their blocks not read back
+    before: BTreeMap<Slot, Before>,
     slots: BTreeMap<Slot, Written>,
     /// The slots remembered by where their newest record lies, oldest first
     by_age: BTreeSet<(u64, Slot)>,
@@ -117,6 +134,52 @@ impl Near {
     /// Forget everything: a new piece has nothing behind it.
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Hold `before`, the records of the slots before the close the writer goes on after, the newest `policy` keeps.
+    pub(crate) fn hold_before(&mut self, before: BTreeMap<Slot, Before>, policy: &NearPolicy) {
+        self.before = before;
+        let max = crate::cap_usize(policy.memory_max.get()).max(1);
+        let over = self.before.len().saturating_sub(max);
+        if over > 0 {
+            let mut ages: alloc::vec::Vec<_> =
+                self.before.iter().map(|(s, b)| (b.at, *s)).collect();
+            ages.sort_unstable();
+            for (_, slot) in ages.into_iter().take(over) {
+                self.before.remove(&slot);
+            }
+        }
+    }
+
+    /// The record of the item `hash` in `slot` before the close, when no put relied on it yet.
+    pub(crate) fn before(&self, slot: &Slot, hash: ItemHash) -> Option<Before> {
+        self.before.get(slot).filter(|b| b.hash == hash).copied()
+    }
+
+    /// The block at `at`, before the close, was read back and holds the records `held`: the slots whose newest
+    /// record it holds are remembered, the others the index places there forgotten.
+    pub(crate) fn read_back(&mut self, at: u64, held: &[(Slot, ItemHash)], policy: &NearPolicy) {
+        let there: alloc::vec::Vec<_> = self
+            .before
+            .iter()
+            .filter(|(_, b)| b.at == at)
+            .map(|(s, b)| (*s, *b))
+            .collect();
+        for (slot, b) in there {
+            self.before.remove(&slot);
+            if held.contains(&(slot, b.hash)) {
+                self.remember(
+                    slot,
+                    Written {
+                        hash: Some(b.hash),
+                        at,
+                        records: b.records,
+                    },
+                    false,
+                    policy,
+                );
+            }
+        }
     }
 
     /// Whether a put of the item `hash` in `slot` writes it, with the next block at `pos` in the piece: not when the
@@ -226,18 +289,29 @@ impl Near {
     /// Note a record of item `hash` in `slot` written in the block at `offset` (None: the block is damaged and the
     /// item unknown); `policy` caps the memory.
     pub fn wrote(&mut self, slot: Slot, hash: Option<ItemHash>, offset: u64, policy: &NearPolicy) {
-        let records = match self.slots.get(&slot) {
+        let before = self.before.remove(&slot).map(|b| Written {
+            hash: Some(b.hash),
+            at: b.at,
+            records: b.records,
+        });
+        let records = match self.slots.get(&slot).copied().or(before) {
             Some(o) if hash.is_some() && o.hash == hash => o.records.saturating_add(1),
             _ => 1,
         };
-        let old = self.slots.insert(
-            slot,
-            Written {
-                hash,
-                at: offset,
-                records,
-            },
-        );
+        let written = Written {
+            hash,
+            at: offset,
+            records,
+        };
+        let sweep = hash.is_some() && records <= 2 && swept(&slot);
+        self.remember(slot, written, sweep, policy);
+    }
+
+    /// Hold `written` as the newest record of `slot`, due its first copy without a use when `sweep`; `policy` caps
+    /// the memory.
+    fn remember(&mut self, slot: Slot, written: Written, sweep: bool, policy: &NearPolicy) {
+        let offset = written.at;
+        let old = self.slots.insert(slot, written);
         if let Some(o) = old {
             self.by_age.remove(&(o.at, slot));
             self.unswept.remove(&(o.at, slot));
@@ -245,7 +319,7 @@ impl Near {
         if !matches!(slot, Slot::Layout | Slot::Producer) {
             self.by_age.insert((offset, slot));
         }
-        if hash.is_some() && records <= 2 && swept(&slot) {
+        if sweep {
             self.unswept.insert((offset, slot));
         }
         while self.by_age.len() > crate::cap_usize(policy.memory_max.get()).max(1) {

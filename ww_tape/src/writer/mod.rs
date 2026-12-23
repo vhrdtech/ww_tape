@@ -73,6 +73,7 @@ mod group_records;
 pub(crate) mod kept;
 mod keyed;
 pub mod near;
+mod recall;
 mod relations;
 mod relay;
 pub mod resume;
@@ -288,6 +289,8 @@ pub struct TapeWriter<S: TapeSink> {
     /// The close in force of a resumed closed piece, before which the writer hasn't read the keys yet, the track
     /// each number stood for there, and the keys of the pieces before it ([Self::load_keys])
     keys_base: Option<(u64, BTreeMap<TrackNum, TrackIdent>, kept::Kept)>,
+    /// The definitions before the close of a resumed closed piece, not read yet ([recall])
+    near_unread: Option<recall::Unread>,
     /// The tracks known when the writer first met bytes that may hold keyed records of tracks it doesn't know, or
     /// those of the piece head's rows when the head says the pieces before met such bytes
     /// ([PieceHead::unlisted_keys_unknown]): the keys of every other keyed track are doubted, and the next head and
@@ -633,6 +636,7 @@ impl<S: TapeSink> TapeWriter<S> {
             removed_added: false,
             carried_due: false,
             keys_base: None,
+            near_unread: None,
             carried: 0,
             head_run: false,
             carried_for: Vec::new(),
@@ -1210,6 +1214,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let copies = head.len();
         let mut all = head;
         all.extend_from_slice(cands);
+        self.recall(&all);
         let mut chosen = self.choose(&all)?;
         // copies are skipped where the piece has no room for their state entries: they never refuse a call. Those of
         // the layout, the producer and the first copies go first, then any other
@@ -2145,6 +2150,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.unlisted = None;
         self.unlisted_from_head(head.unlisted_keys_unknown);
         self.near.clear();
+        self.near_unread = None;
         // the layout and the producer follow every piece head, the definitions of the tracks it carries them
         self.head_put = false;
         self.carried_due = !tracks.is_empty();
@@ -3264,6 +3270,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let chunk_max = self.check_chunk(defs, head, columns, &mut bufs.specs)?;
         let specs = &bufs.specs;
         self.needed_into(defs, &[head.track_number], &mut bufs.needs);
+        self.recall(&bufs.needs);
         self.track_room(defs, &[head.track_number])?;
         self.room(0, !self.head_put)?;
         self.ensure_carried(defs)?;

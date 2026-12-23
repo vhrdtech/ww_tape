@@ -51,10 +51,9 @@
 //! close. The writer's state there comes from the close record (each track's range, hash and counted records, the
 //! session and the seq of its id), the piece head, the puts after the head (the layout and the producer to check), and,
 //! for a piece holding chunks or bytes after the tail, the index chain and each track's last chunk (the newest
-//! relation values; a chain that doesn't read leaves those tracks unread). The record of what lies near starts empty
-//! but for the layout and the producer read after the head, so the writer puts again after the append head what the
-//! blocks after it need. Only the close record, its tail and
-//! the bytes after them are walked and replayed. Damage before the close never stops a writer going on.
+//! relation values; a chain that doesn't read leaves those tracks unread). The definitions before the close are known
+//! from the index once a put needs them, and not written again while they lie near (`super::recall`). Only the close
+//! record, its tail and the bytes after them are walked and replayed. Damage before the close never stops a writer going on.
 //!
 //! Since what the writer adds depends only on the blocks before it, the calls since and the [WriterOptions] (give the
 //! ones it was written with), the same calls after the resume as after the last block kept give the bytes, and the
@@ -1068,7 +1067,7 @@ impl<S: TapeSink> TapeWriter<S> {
         // the copies of definitions written twice at once that the bytes stop before, as the writer would have
         // written them next
         w.write_copies()?;
-        w.take_head_puts(named.past_head, base.is_some().then_some(&named.read))?;
+        w.take_head_puts(named.past_head)?;
         // the definitions of the tracks the head carries follow the layout and the producer: lost with them, the next
         // call given definitions puts them
         w.carried_due =
@@ -1176,6 +1175,16 @@ impl<S: TapeSink> TapeWriter<S> {
             Some(_) => named_after_head(&w.sink, kept_bytes)?,
             None => Named::default(),
         };
+        if let Some(b) = base {
+            w.near_unread = Some(super::recall::Unread {
+                close_at: b.close_at,
+                head: named.read.clone(),
+            });
+            // blocks after the close are replayed over what lies before it
+            if kept_bytes > b.tail_at.saturating_add(wide(TAIL_LEN)) {
+                w.load_near();
+            }
+        }
         let mut past_head = base.is_some();
         // the carry: the head and the run of blocks after it that belong with the next; none after a close
         let mut carry = CarryRun {
@@ -1262,21 +1271,11 @@ impl<S: TapeSink> TapeWriter<S> {
     }
 
     /// Take the layout and the producer the piece holds: put when a block lies `past_head` (they follow the head
-    /// first), so a use copies them as the writer before the crash did; of a closed piece, whose record of what lies
-    /// near starts empty, those `read_of_closed` after its head ([Named::read]) are its first records.
-    fn take_head_puts(
-        &mut self,
-        past_head: bool,
-        read_of_closed: Option<&BTreeMap<Slot, (ItemHash, u64)>>,
-    ) -> Result<(), WriteError<S::Error>> {
+    /// first), so a use copies them as the writer before the crash did.
+    fn take_head_puts(&mut self, past_head: bool) -> Result<(), WriteError<S::Error>> {
         self.head_put = past_head;
         if past_head {
             self.head_items = self.head_candidates()?;
-        }
-        if let Some(read) = read_of_closed {
-            for (slot, (hash, at)) in read {
-                self.near.wrote(*slot, Some(*hash), *at, &self.near_policy);
-            }
         }
         Ok(())
     }
@@ -1284,7 +1283,7 @@ impl<S: TapeSink> TapeWriter<S> {
     /// Take the state of a closed piece at its close in force, before the close record: the piece head's tracks,
     /// the close's rows, the session and seq of the close record's id, the chunk count, the newest relation values
     /// and the newest series chunks.
-    /// The record of what lies near starts empty: what the writer puts after the close it puts again.
+    /// The definitions before the close are read once a put needs them ([super::recall]).
     fn take_base(&mut self, b: &Base) {
         let (head, tracks) = &b.head;
         self.session = b.id.session;

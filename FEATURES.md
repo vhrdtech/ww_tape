@@ -729,6 +729,17 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
   `mux.rs` (`a_mux_writes_on_when_a_piece_file_is_not_deleted`).
 - Docs: [When a piece file is not deleted](docs/old_pieces.md#when-a-piece-file-is-not-deleted).
 
+### ✅ WRITE-22 appends-keep-definitions
+
+- A piece written on after its close holds each definition once with its copies, not once more per append.
+- The writer reads from the index where the definitions before the close lie, at its first put.
+- It relies on a record only after reading its block back; a damaged one is written again.
+- Where the index doesn't read, it knows only the layout and the producer and puts the rest again.
+- A crash in an append changes no byte: a replay after the close reads the same lists first.
+- Lives in: `ww_tape::writer::recall`, `ww_tape::writer::near`.
+- Tested: `reopened.rs`, `integrity.rs`, golden files `v2-appended-*.hex`.
+- Docs: [Resuming a closed piece](docs/format.md#resuming-a-closed-piece).
+
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.

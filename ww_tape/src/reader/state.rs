@@ -737,6 +737,11 @@ impl<S: ByteSource> TapeReader<S> {
         self.definitions_of(i, offset, Slot::is_definition)
     }
 
+    /// The index entries of the definitions of piece `i`, in file order, from the index alone.
+    pub(crate) fn definition_entries(&self, i: usize) -> R<Vec<IndexEntry>, S> {
+        self.entries_of(self.piece(i)?, Lists::State(0))
+    }
+
     /// [Self::definitions_at] of only the definition slots `of` takes, and the producer's, whose wire line it checks:
     /// a lookup that reads no other block.
     pub(crate) fn definitions_of(

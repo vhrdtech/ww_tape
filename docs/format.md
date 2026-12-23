@@ -2269,8 +2269,12 @@ as a torn append, make a resume read the index chain too.
 An index chain that does not read leaves the tracks with chunks unread. The next chunk of such a track then needs a
 break the caller accepts (`TapeWriter::accept_relation_break`), so damage before the close never stops an append.
 
-The record of what lies near starts empty. The writer thus puts again, after the append head, the definitions the
-blocks after it need.
+The definitions before the close stay known: at its first put the writer reads from the index where each one lies.
+
+- One that lies near behind is not written again after the append head, and counts toward its copies.
+- The writer relies on a record only once it has read its block back and the block holds the item. A damaged one is
+  written again.
+- Where the index does not read, the writer puts again every definition the blocks after the append head need.
 
 Only the close record, its tail and the bytes after them are walked and replayed. A crash during an append resumes
 from the same close, so the piece ends with the same bytes as an append without the crash.

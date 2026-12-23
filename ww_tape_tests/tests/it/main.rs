@@ -89,6 +89,7 @@ mod reader;
 mod reclose;
 mod relations;
 mod removed;
+mod reopened;
 mod reserved;
 mod resume;
 mod sample_codecs;

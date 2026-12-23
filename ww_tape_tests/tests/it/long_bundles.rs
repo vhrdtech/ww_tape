@@ -27,12 +27,12 @@ const LONG: [usize; 2] = [80_000, 200_000];
 const LONGEST_16_BIT: &str = "131340a07a0e770dc8e4c5191284d5aac88ba2998d3565ad880cf7540648db74";
 
 /// A bundle of `len` bytes and the hash it is named by.
-struct Bundle {
+pub(crate) struct Bundle {
     hash: [u8; 32],
     bytes: Vec<u8>,
 }
 
-fn bundle(len: usize) -> Bundle {
+pub(crate) fn bundle(len: usize) -> Bundle {
     let bytes: Vec<u8> = (0..len as u32)
         .map(|i| (i.wrapping_mul(0x9e37_79b1) >> 24) as u8)
         .collect();
@@ -42,7 +42,7 @@ fn bundle(len: usize) -> Bundle {
     }
 }
 
-fn define(b: &Bundle) -> Describe<'_> {
+pub(crate) fn define(b: &Bundle) -> Describe<'_> {
     Describe::Bundle {
         hash: RefVec::Slice { slice: &b.hash },
         bytes: RefVec::Slice { slice: &b.bytes },
@@ -75,7 +75,7 @@ fn typed_by(number: u32, bundle: &Bundle) -> Describe<'_> {
 }
 
 /// The clock, the bundles of `lens`, and a track per bundle: number 1 of the first, 2 of the second.
-fn definitions(lens: &[usize]) -> Definitions {
+pub(crate) fn definitions(lens: &[usize]) -> Definitions {
     let bundles: Vec<Bundle> = lens.iter().map(|n| bundle(*n)).collect();
     let mut batch = vec![clock(CLOCK)];
     batch.extend(bundles.iter().map(define));
@@ -247,7 +247,7 @@ fn long_bundles_are_in_every_piece() {
 }
 
 /// The slot `d` fills.
-fn slot_of(d: &Describe<'_>) -> Slot {
+pub(crate) fn slot_of(d: &Describe<'_>) -> Slot {
     let kind = match d {
         Describe::Bundle { .. } => DefinitionKind::Bundle,
         Describe::Schema(_) => DefinitionKind::Schema,

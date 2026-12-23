@@ -380,15 +380,41 @@ fn golden_piece(level: Integrity) -> Vec<u8> {
     crate::reclose::close(w)
 }
 
+/// The goldens release 0.31.1 wrote with [golden_piece] read, verify and seal to its Full one.
+#[test]
+fn released_levels_read_and_seal() {
+    let read = |name: &str| {
+        let path = crate::reclose::golden_dir().join(name);
+        ww_tape_golden::blocks(&std::fs::read_to_string(path).unwrap(), b"WWTP")
+    };
+    let full = read("v2-level-full.hex");
+    for name in [
+        "v2-level-full.hex",
+        "v2-level-crc-only.hex",
+        "v2-level-none.hex",
+    ] {
+        let bytes = read(name);
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        assert!(r.pieces()[0].is_closed(), "{name}");
+        assert_eq!(r.closes(0).unwrap().len(), 2, "{name}");
+        let mem = store(&[bytes], false);
+        mem.seal(&0, None).unwrap().unwrap();
+        assert!(
+            mem.get(&0).unwrap().unwrap().to_vec().unwrap() == full,
+            "{name}"
+        );
+    }
+}
+
 /// One golden piece per level pins the level byte, the unchecked chunks, the unhashed entries and the absent hashes
 /// (`WW_TAPE_GOLDEN=update` rewrites them); sealed, each lower one is Full's.
 #[test]
 fn golden_levels() {
     let full = golden_piece(Integrity::Full);
     for (level, name) in [
-        (Integrity::Full, "level-full"),
-        (Integrity::CrcOnly, "level-crc-only"),
-        (Integrity::None, "level-none"),
+        (Integrity::Full, "appended-full"),
+        (Integrity::CrcOnly, "appended-crc-only"),
+        (Integrity::None, "appended-none"),
     ] {
         let bytes = golden_piece(level);
         crate::reclose::golden(&bytes, name);
