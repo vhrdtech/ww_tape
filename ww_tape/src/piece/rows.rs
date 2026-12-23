@@ -113,14 +113,12 @@ impl CloseRows {
     }
 
     /// The rows, ascending id then owner.
-    #[cfg(feature = "std")]
     pub(crate) fn rows(&self) -> impl Iterator<Item = TrackRange> + '_ {
         self.rows.values().map(|(r, _)| *r)
     }
 }
 
 /// The rows of a close gathered from it back to the full close it goes back to.
-#[cfg(feature = "std")]
 pub(crate) struct Gathered {
     /// Newest first
     chain: Vec<(u32, u64)>,
@@ -130,7 +128,6 @@ pub(crate) struct Gathered {
     next: Option<(u32, u64)>,
 }
 
-#[cfg(feature = "std")]
 impl Gathered {
     /// Start from the short close `short` at `at` in the piece, whose own rows are `rows`.
     pub(crate) fn from(at: u64, short: ShortClose, rows: &[TrackRange]) -> Self {
