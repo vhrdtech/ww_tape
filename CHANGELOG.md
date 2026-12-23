@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-23
+
 ### Breaking
 
 - A piece appended to after a close may end in a short close, refused up to 0.32 (FMT-29).
