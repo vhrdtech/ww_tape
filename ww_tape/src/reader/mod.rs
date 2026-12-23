@@ -22,7 +22,7 @@
 
 use crate::{ItemNum, TrackId};
 use alloc::borrow::Cow;
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -385,8 +385,10 @@ pub struct PieceInfo {
     /// last block, damage, something that isn't a block, or a block of another session where no session may start
     /// (stale data behind the end of data).
     pub cut: Option<u64>,
-    /// Blank or bad stretches a scan read past, the session's data going on after them within the layout's
-    /// [gap](Layout::gap_max): offset and length of each.
+    /// Stretches of the piece that no index block covers and no scan read, ascending: offset and length of each. A
+    /// blank or bad stretch a scan read past, the session's data going on after it within the layout's
+    /// [gap](Layout::gap_max); also, where an older index block is damaged, the bytes from the place the scan of the
+    /// blocks before it stopped to the next block listed.
     pub gaps: Vec<(u64, u64)>,
     /// Blocks a scan took in place of the block before them: the same session and seq with other bytes (the later
     /// copy wins); their offsets. A copy with the same bytes is dropped silently.
@@ -521,6 +523,12 @@ impl PieceInfo {
     pub fn after_checkpoint(&self) -> Option<crate::WalkPoint> {
         self.after_checkpoint
             .map(|(offset, walk)| crate::WalkPoint::new(offset, walk))
+    }
+
+    /// The gaps of the stretch a scan read last: not those among the blocks its checkpoints list.
+    pub(crate) fn gaps_scanned(&self) -> impl Iterator<Item = (u64, u64)> {
+        let from = self.after_checkpoint.map_or(0, |(offset, _)| offset);
+        self.gaps.iter().copied().filter(move |(at, _)| *at >= from)
     }
 
     /// The piece as found, without the index entries its scan or checkpoints gave, which are not copied: what a
@@ -885,6 +893,7 @@ impl<S: ByteSource> TapeReader<S> {
                 len,
                 PieceInfo::new(start, Found::Scan { scanned: 0 }),
                 walk,
+                After::End,
             )?;
             return Ok(r);
         }
@@ -1369,31 +1378,13 @@ impl<S: ByteSource> TapeReader<S> {
             piece.close_offset = Some(offset);
             piece.tail = Some(tail);
         }
+        // the first block the oldest good index block lists
+        let first = lists
+            .last()
+            .and_then(|oldest| oldest.iter().map(|e| e.offset).min());
         let mut entries: Vec<IndexEntry> = lists.into_iter().rev().flatten().collect();
         if !chain_whole {
-            // the chain broke: what is before the oldest good checkpoint is scanned
-            let scanned = self.scan(
-                start,
-                newest_at,
-                PieceInfo::new(start, Found::Scan { scanned: 0 }),
-            )?;
-            // no final index in the good chain names a whole close: the newest whole close the scan met is in force
-            if piece.close.is_none()
-                && let Some(p) = scanned.iter().rev().find(|p| p.start == start)
-                && p.closed_end().is_some()
-            {
-                piece.close.clone_from(&p.close);
-                piece.removed.clone_from(&p.removed);
-                piece.close_error = None;
-                piece.close_offset = p.close_offset;
-                piece.tail = p.tail;
-            }
-            let mut early: Vec<IndexEntry> = scanned
-                .into_iter()
-                .flat_map(|p| p.entries.unwrap_or_default())
-                .collect();
-            early.append(&mut entries);
-            entries = early;
+            self.list_before(start, newest_at, first, &mut piece, &mut entries)?;
         }
         if sorted {
             entries.sort_by_key(|e| e.offset);
@@ -1411,7 +1402,7 @@ impl<S: ByteSource> TapeReader<S> {
         }
         piece.entries = Some(entries);
         piece.after_checkpoint = Some((end, walk));
-        self.scan_with(end, hi, piece, walk)
+        self.scan_with(end, hi, piece, walk, After::End)
     }
 
     /// Add to `entries` (of the piece at `start`) those of the blocks between the last one they list and the newest
@@ -1449,22 +1440,47 @@ impl<S: ByteSource> TapeReader<S> {
         let whole = self.good_block(last_at, at)?.is_ok();
         let from = if whole { last_at } else { last_end };
         let found = PieceInfo::new(start, Found::Scan { scanned: 0 });
-        for p in self.scan_with(from, at, found, walk)? {
-            if p.start != start {
-                break;
-            }
-            let listed = p.entries.unwrap_or_default();
-            if listed.iter().any(|e| e.offset == last.offset) {
-                entries.retain(|e| e.offset != last.offset);
-            }
-            entries.extend(listed);
-            piece.gaps.extend(p.gaps);
-            piece.replaced.extend(p.replaced);
-            piece.dropped_runs.extend(p.dropped_runs);
-            if let Some(cut) = p.cut {
-                piece.gaps.push((cut, at.saturating_sub(cut)));
-            }
+        let scanned = self.scan_with(from, at, found, walk, After::Listed)?;
+        take_scanned(start, at, first_of(start, from, scanned), piece, entries);
+        Ok(())
+    }
+
+    /// Add to `entries` (of the piece at `start`) those of the blocks before `first`, the offset in the piece of the
+    /// first block listed by its oldest good index block at `at`: scanned, since the index block before that one
+    /// doesn't read. The block at `first` is scanned again: its records may be listed in part. A whole close the scan
+    /// met is `piece`'s, when it has none.
+    fn list_before(
+        &self,
+        start: u64,
+        at: u64,
+        first: Option<u64>,
+        piece: &mut PieceInfo,
+        entries: &mut Vec<IndexEntry>,
+    ) -> R<(), S> {
+        let first = first
+            .and_then(|off| start.checked_add(off))
+            .filter(|first| *first < at);
+        let to = match first {
+            // a damaged first block keeps the entries it has
+            Some(first) => self.good_block(first, at)?.map_or(first, |(_, end)| end),
+            None => at,
+        };
+        let mut walk = SessionState::new(Medium::File);
+        if let Some(layout) = self.layout_of(start, entries, at)? {
+            walk.set_layout(&layout);
         }
+        let found = PieceInfo::new(start, Found::Scan { scanned: 0 });
+        let scanned = self.scan_with(start, to, found, walk, After::Listed)?;
+        let p = first_of(start, start, scanned);
+        // no final index in the good chain names a whole close: the newest whole close the scan met is in force
+        if piece.close.is_none() && p.closed_end().is_some() {
+            piece.close.clone_from(&p.close);
+            piece.removed.clone_from(&p.removed);
+            piece.close_error = None;
+            piece.close_offset = p.close_offset;
+            piece.tail = p.tail;
+        }
+        take_scanned(start, at, p, piece, entries);
         Ok(())
     }
 
@@ -1576,16 +1592,18 @@ impl<S: ByteSource> TapeReader<S> {
     /// Read blocks one after the other from `from` to `hi` into `piece`, starting a new piece at a piece head and
     /// closing one at a tail; stops at the first block that isn't good.
     fn scan(&self, from: u64, hi: u64, piece: PieceInfo) -> R<Vec<PieceInfo>, S> {
-        self.scan_with(from, hi, piece, SessionState::new(Medium::File))
+        self.scan_with(from, hi, piece, SessionState::new(Medium::File), After::End)
     }
 
-    /// [Self::scan] keeping to the sessions `walk` takes, reading past gaps its layout allows.
+    /// [Self::scan] keeping to the sessions `walk` takes, reading past gaps its layout allows; `after` says what
+    /// follows `hi`.
     fn scan_with(
         &self,
         from: u64,
         hi: u64,
         mut piece: PieceInfo,
         mut walk: SessionState,
+        after: After,
     ) -> R<Vec<PieceInfo>, S> {
         let mut out = Vec::new();
         let mut at = from;
@@ -1726,7 +1744,12 @@ impl<S: ByteSource> TapeReader<S> {
             at = end;
             piece.end = at;
         }
-        runs.drop_torn(&mut piece);
+        match after {
+            After::End => runs.drop_torn(&mut piece),
+            // the blocks the run goes on with are listed
+            After::Listed if at >= hi => runs.end_whole(&mut piece),
+            After::Listed => runs.damaged(&mut piece),
+        }
         let scanned = since(piece.end.max(at), from);
         set_scanned(&mut piece, scanned);
         piece.settle_close();
@@ -2886,6 +2909,59 @@ fn ranges_in_order<E>(p: &PieceInfo, entries: &[IndexEntry]) -> Result<(), ReadE
         top.insert(e.number, hi);
     }
     Ok(())
+}
+
+/// What follows the stretch a scan reads.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum After {
+    /// Nothing the reader knows: a run of blocks open there was torn.
+    End,
+    /// Blocks an index block lists: the piece goes on.
+    Listed,
+}
+
+/// The piece at `start` of those a scan from `from` gave: one with nothing read past `from` when the first block
+/// there is of another version.
+fn first_of(start: u64, from: u64, scanned: Vec<PieceInfo>) -> PieceInfo {
+    scanned
+        .into_iter()
+        .next()
+        .filter(|p| p.start == start && p.version.is_none())
+        .unwrap_or_else(|| {
+            let mut unread = PieceInfo::new(start, Found::Scan { scanned: 0 });
+            unread.end = from;
+            unread
+        })
+}
+
+/// Take what a scan of a stretch of the piece at `start` before its index block at `at` found into `piece` and
+/// `entries`. The scan's entries of a block stand for those listed: they are all of it. Where the scan stopped, the
+/// bytes up to the next block listed (else to `at`) are a gap: no index block covers them.
+fn take_scanned(
+    start: u64,
+    at: u64,
+    scanned: PieceInfo,
+    piece: &mut PieceInfo,
+    entries: &mut Vec<IndexEntry>,
+) {
+    let found = scanned.entries.unwrap_or_default();
+    let offsets: BTreeSet<u64> = found.iter().map(|e| e.offset).collect();
+    entries.retain(|e| !offsets.contains(&e.offset));
+    piece.gaps.extend(scanned.gaps);
+    piece.replaced.extend(scanned.replaced);
+    piece.dropped_runs.extend(scanned.dropped_runs);
+    piece.unknown_index = piece.unknown_index.or(scanned.unknown_index);
+    let stopped = scanned.cut.unwrap_or(scanned.end);
+    let next = entries
+        .iter()
+        .filter_map(|e| start.checked_add(e.offset))
+        .filter(|next| *next >= stopped)
+        .fold(at, u64::min);
+    if stopped < next {
+        piece.gaps.push((stopped, since(next, stopped)));
+    }
+    entries.extend(found);
+    entries.sort_by_key(|e| e.offset);
 }
 
 /// The close record of `piece` and its offset when its close and tail, the tail ending at `end`, read whole and name

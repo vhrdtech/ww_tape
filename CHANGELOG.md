@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- An unclosed piece with a damaged older index block tells the gaps, copies and torn groups before it (FMT-4).
+
 ## [0.30.1] - 2026-12-22
 
 ### Changed

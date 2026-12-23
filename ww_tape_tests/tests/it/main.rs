@@ -24,6 +24,7 @@ mod chain_numbers;
 mod chain_removal;
 mod chains;
 mod check_parallel;
+mod checkpoint_damaged;
 mod checkpoint_full;
 mod checks;
 mod clock;

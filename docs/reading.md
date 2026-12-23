@@ -198,7 +198,8 @@ The five minutes before the fault hold one put to `mode`, found by reading about
 
 Damage is a reason to look further back, never an error. When the newest record of a slot does not read, the lookup
 lists it as lost and takes the next older record. It also names the stretches the index does not cover, because a
-newer record may lie there. Such a stretch is a [[gap]] a scan read past, or the bytes after a [[torn end]].
+newer record may lie there. Such a stretch is a [[gap]] a scan read past, the bytes after a [[torn end]], or what a
+damaged index block left unread.
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/figures/state_lookup.svg"

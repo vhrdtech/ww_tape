@@ -1399,7 +1399,8 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
             entries.entry(at).or_default().push(*e);
         }
     }
-    let gaps = p.gaps.iter().copied().collect();
+    // a gap before the newest checkpoint may hold a close the piece goes on after: its blocks are walked by their headers
+    let gaps = p.gaps_scanned().collect();
     let base = match closed {
         Some((closed_end, close, rows, close_at, head)) => {
             let mut header = [0u8; HEADER_LEN];

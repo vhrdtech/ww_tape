@@ -1657,6 +1657,7 @@ Nothing is repeated at the close. Offsets count from the start of the piece: the
 concatenated.
 
 A lost index block costs a scan to the neighbouring checkpoint, and a lost tail or close only the content-hash check.
+Where that scan stops at damage, `PieceInfo::gaps` names the bytes from there to the next block an index lists.
 
 #### 7.3.1 Aligned piece ends {#aligned-piece-ends}
 
@@ -2329,7 +2330,8 @@ Each piece the reader finds has a `PieceInfo`. Its `found` says how the reader f
 A `PieceInfo` also lists what a scan met:
 
 - `cut`: where the bytes stopped being good blocks, when a scan stopped before the end of the piece's stretch;
-- `gaps`: the blank or bad stretches the session's data goes on after, as offset and length;
+- `gaps`: the blank or bad stretches the session's data goes on after, and those a damaged older index block left
+  unread, as offset and length;
 - `replaced`: the blocks a later copy with the same session and seq but other bytes replaced ([Duplicates](#duplicates));
 - `version`: the format version of a piece of another version, which every lookup refuses ([below](#versions-and-unknown-blocks)).
 
