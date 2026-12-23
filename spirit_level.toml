@@ -130,8 +130,8 @@ reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewrit
 [lints.fix-without-test]
 base = "origin/main"
 level = "deny"
-after = "17ad6a7185a627efb58e066af34e83de9f078d97"
-reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
+after = "802d8900609bee6df20b5b3057cd50f9f02913da"
+reason = "history up to 802d8900 is pushed and cannot be rewritten; its fix of the build without std is tested by CI's build"
 
 [lints.commit-tested-line]
 base = "origin/main"
