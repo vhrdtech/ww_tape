@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-23
+
 ### Features
 
 - A resume that cannot cut a torn end goes on past it where the layout has gaps (`Resumed::padded_to`, WRITE-2).
