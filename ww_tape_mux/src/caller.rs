@@ -70,6 +70,7 @@ where
 }
 
 // owned by this module: every writer without a thread, in the order their turns come
+// spirit-level: allow(static-interior-mutability) a page has one thread: a wait on one mux must run every other's writer
 static WRITERS: Mutex<VecDeque<Weak<dyn Turn>>> = Mutex::new(VecDeque::new());
 // owned by this module: how many WRITERS holds, so that a wait on a mux with a thread takes no lock
 static WRITERS_COUNT: AtomicUsize = AtomicUsize::new(0);

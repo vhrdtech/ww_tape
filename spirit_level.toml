@@ -101,8 +101,8 @@ published = ["ww_tape", "ww_tape_codecs"]
 reason = "ww_tape and ww_tape_codecs are published; every other crate is a build unit and says publish = false"
 
 [lints.no-sys-crates]
-allow = ["cc", "rayon-core"]
-reason = "cc is a build-dependency of blake3, built pure: its build script compiles no C. rayon-core has an empty build script, there for `links`, so that one copy is linked (AGENTS.md, Dependencies)"
+allow = ["cc", "rayon-core", "wasm-bindgen-shared"]
+reason = "cc is a build-dependency of blake3, built pure: its build script compiles no C. rayon-core has an empty build script, there for `links`, so that one copy is linked; wasm-bindgen-shared has a `links` key alone and is pure Rust (AGENTS.md, Dependencies)"
 
 [lints.commit-subject-length]
 base = "origin/main"
