@@ -280,6 +280,9 @@ pub struct ChainFollower {
 
 impl ChainFollower {
     /// Follow the chain at `path`: its directory, or with [PieceTapes::One] its file. Nothing needs to be there yet.
+    ///
+    /// The files are watched from the first wait on: a follower only read with [Self::try_next] holds no inotify
+    /// instance, of which a user has few (128 by default on Linux).
     pub fn new(path: &Path, options: FollowOptions) -> Result<Self, FollowError> {
         let mut f = Self {
             path: path.to_path_buf(),
@@ -354,6 +357,9 @@ impl ChainFollower {
             if self.closed {
                 return Ok(None);
             }
+            if self.wake.is_new() {
+                continue;
+            }
             self.wake.wait(self.options.poll);
         }
     }
@@ -370,6 +376,9 @@ impl ChainFollower {
             }
             if self.closed {
                 return Ok(None);
+            }
+            if self.wake.is_new() {
+                continue;
             }
             self.wake.changed(self.options.poll).await?;
         }
@@ -388,6 +397,9 @@ impl ChainFollower {
             };
             if self.closed {
                 return Ok(None);
+            }
+            if self.wake.is_new() {
+                continue;
             }
             self.wake.wait(left.min(self.options.poll));
         }
@@ -436,7 +448,8 @@ impl ChainFollower {
         self.stopped
     }
 
-    /// Whether a change of the files wakes a wait (inotify), or only the poll interval does.
+    /// Whether a change of the files wakes a wait (inotify), or only the poll interval does. Asked before the first
+    /// wait, it makes the watch that wait would make.
     pub fn is_woken(&self) -> bool {
         self.wake.watches()
     }

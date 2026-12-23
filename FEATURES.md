@@ -864,6 +864,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - `TrackFollower` decodes one track and reports item-number gaps as lost items.
 - `ChainFollower::track_of` follows one owner's track in a chain several owners write.
 - `ChainFollower::wake` hands out a `FollowWake`, a watch a thread waits on without holding the follower.
+- A follower makes its own watch at its first wait: one only read with `try_next` holds no inotify instance.
 - `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint (`FollowFrom`), holding the
   definitions in force there.
 - `FollowFrom::after_close` starts a follower of a one-file chain right after a closed piece.
