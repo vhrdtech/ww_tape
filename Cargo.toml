@@ -35,7 +35,7 @@ ww_tape_summary = { version = "0.30.1", path = "./ww_tape_summary", default-feat
 ww_tape_testalloc = { path = "./ww_tape_testalloc" }
 
 # git dependencies without rev or tag: Cargo.lock pins the commit, `cargo update -p NAME` moves it
-exact_units = { version = "0.1.0", git = "https://github.com/romixlab/exact_units", default-features = false }
+exact_units = { version = "0.2.0", git = "https://github.com/romixlab/exact_units", default-features = false }
 # ww_tape_codecs_benchmarks: the motor simulation data set
 motor_sim = { git = "https://github.com/vhrdtech/motor_sim", default-features = false }
 shrink_wrap = { version = "0.2.0", git = "https://github.com/romixlab/shrink_wrap", default-features = false }
@@ -44,7 +44,7 @@ vc_build = { git = "https://github.com/vhrdtech/vhrd_cli", default-features = fa
 vc_complete = { git = "https://github.com/vhrdtech/vhrd_cli", default-features = false }
 vc_ui = { git = "https://github.com/vhrdtech/vhrd_cli", default-features = false }
 # ww_tape's tests/evolution.rs: the API snapshot check `ww api check` runs, as a test
-wire_weaver_evolution = { version = "0.5.0", git = "https://github.com/vhrdtech/wire_weaver", default-features = false, features = ["source"] }
+wire_weaver_evolution = { version = "0.18.0", git = "https://github.com/vhrdtech/wire_weaver", default-features = false, features = ["source"] }
 ww_version = { version = "0.2.0", git = "https://github.com/vhrdtech/ww_base", default-features = false }
 
 anyhow = { version = "1", default-features = false, features = ["std"] }

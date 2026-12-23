@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** takes exact_units 0.2.0, with ww_base and wire_weaver 0.18 on it.
+
 ## [0.30.1] - 2026-12-22
 
 ### Changed
