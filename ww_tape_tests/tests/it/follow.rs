@@ -579,6 +579,63 @@ fn a_wake_handle_returns_for_a_write_made_before_its_wait() {
     mux.close().unwrap();
 }
 
+/// The inotify watches this process holds on directory `dir`, by the kernel's list of each descriptor's.
+#[cfg(target_os = "linux")]
+fn watches_of(dir: &Path) -> usize {
+    use std::os::unix::fs::MetadataExt;
+
+    let ino = format!("ino:{:x}", std::fs::metadata(dir).unwrap().ino());
+    let of_fd = |e: std::fs::DirEntry| {
+        // a descriptor another test closed meanwhile lists nothing
+        let info = std::fs::read_to_string(e.path()).unwrap_or_default();
+        let lines = info.lines().filter(|l| l.starts_with("inotify "));
+        lines
+            .filter(|l| l.split(' ').any(|word| word == ino))
+            .count()
+    };
+    let fds = std::fs::read_dir("/proc/self/fdinfo").unwrap();
+    fds.map(|e| of_fd(e.unwrap())).sum()
+}
+
+/// A follower only read with `try_next` watches nothing, however many there are; the first wait makes its one watch,
+/// and a wake handle has one of its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_follower_watches_its_files_from_the_first_wait_on() {
+    let dir = scratch("follow-lazy-watch");
+    let mux =
+        ww_tape_fs::mux::create(&dir, OWNER, 0, &[], options(4), MuxOptions::default()).unwrap();
+    let senders = define(&mux);
+    send(&senders[0], 0, 0);
+    mux.flush().unwrap();
+    let options = FollowOptions {
+        poll: POLL,
+        ..FollowOptions::default()
+    };
+    let mut followers: Vec<_> = (0..8)
+        .map(|_| ChainFollower::new(&dir, options).unwrap())
+        .collect();
+    for f in &mut followers {
+        let mut seen = Seen::default();
+        seen.drain(f);
+        assert_eq!(seen.end_of(0), 50);
+    }
+    assert_eq!(watches_of(&dir), 0, "nothing waited");
+
+    let f = &mut followers[0];
+    assert!(f.wait_next_for(POLL).unwrap().is_none());
+    assert_eq!(watches_of(&dir), 1);
+    assert!(f.wait_next_for(POLL).unwrap().is_none());
+    assert_eq!(watches_of(&dir), 1, "the next wait takes the same watch");
+
+    let wake = f.wake();
+    assert_eq!(watches_of(&dir), 2);
+    drop((wake, followers));
+    assert_eq!(watches_of(&dir), 0);
+    drop(senders);
+    mux.close().unwrap();
+}
+
 /// A thread waits on the wake handle while the follower is shared behind a lock: it waits without the lock, so
 /// another thread takes the lock while nothing is written, and the reader reads each write and ends at the close.
 #[cfg(target_os = "linux")]

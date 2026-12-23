@@ -8,9 +8,9 @@
 
 use std::future::Future;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -87,29 +87,44 @@ impl core::fmt::Debug for FollowWake {
 
 /// Wakes a follower when a file of its directory changed, or after a poll interval at most.
 pub(crate) struct Wake {
-    watch: FollowWake,
+    dir: PathBuf,
+    /// The watch of `dir`, made for the first wait ([Self::is_new]).
+    watch: OnceLock<FollowWake>,
     /// The thread that waits for a task, started at the first [Self::changed].
     task: Option<TaskWait>,
 }
 
 impl Wake {
     /// A wake for changes in `dir`. Without inotify (another system, or `dir` can't be watched) it waits out the
-    /// interval it is given.
+    /// interval it is given. Nothing is watched before the first wait.
     pub(crate) fn new(dir: &Path) -> Self {
         Self {
-            watch: FollowWake::new(dir),
+            dir: dir.to_path_buf(),
+            watch: OnceLock::new(),
             task: None,
         }
     }
 
+    fn watch(&self) -> &FollowWake {
+        self.watch.get_or_init(|| FollowWake::new(&self.dir))
+    }
+
+    /// Whether this call made the watch: a change since the reader last looked is not in it, so the reader looks
+    /// once more before it waits.
+    pub(crate) fn is_new(&self) -> bool {
+        let new = self.watch.get().is_none();
+        self.watch();
+        new
+    }
+
     /// Whether a change wakes it before the interval is up.
     pub(crate) fn watches(&self) -> bool {
-        self.watch.watches()
+        self.watch().watches()
     }
 
     /// Return once a file of the directory changed, or `at_most` passed.
     pub(crate) fn wait(&self, at_most: Duration) {
-        self.watch.wait(at_most);
+        self.watch().wait(at_most);
     }
 
     /// [Self::wait] as a future: ready once a file of the directory changed, or `at_most` passed. Dropped before,
@@ -128,7 +143,7 @@ impl Wake {
             Some(t) => t,
             None => TaskWait::start(
                 #[cfg(target_os = "linux")]
-                self.watch.inotify.clone(),
+                self.watch().inotify.clone(),
             )?,
         };
         Ok(self.task.insert(task))
@@ -359,4 +374,22 @@ fn inotify(dir: &Path) -> Option<OwnedFd> {
 fn drain(fd: &OwnedFd) {
     let mut buf = [0u8; EVENTS_BUF];
     while rustix::io::read(fd, &mut buf).is_ok_and(|n| n > 0) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The reader looks at the files once more after the watch is made, and only then.
+    #[test]
+    fn a_watch_is_new_once() {
+        let wake = Wake::new(&std::env::temp_dir());
+        assert!(wake.is_new());
+        assert!(!wake.is_new());
+
+        // made by the question whether changes wake it: the read before the next wait is after it
+        let asked = Wake::new(&std::env::temp_dir());
+        let _ = asked.watches();
+        assert!(!asked.is_new());
+    }
 }

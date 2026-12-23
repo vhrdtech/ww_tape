@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Changed
+
+- `ChainFollower` makes its inotify watch at the first wait: a follower only read with `try_next` holds none (READ-6).
+
 ## [0.32.0] - 2026-12-23
 
 ### Features
