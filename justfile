@@ -86,6 +86,9 @@ fmt-check:
 api-save:
     cd ww_tape && WW_API_SAVE=1 cargo test --test evolution
 
+# The files of a new version, written by `perch release` after its bump: the API snapshot
+release-files: api-save
+
 # ww_tape's version and wire line against its newest snapshot (`ww api check`); skipped with a note without `ww`
 api-check:
     #!/usr/bin/env bash
