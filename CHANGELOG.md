@@ -8,6 +8,7 @@ benchmarks, golden files and book pages.
 
 ### Fixes
 
+- A prefix walk reads on past a torn block that names more bytes than the file has left (FMT-7).
 - An unclosed piece with a damaged older index block tells the gaps, copies and torn groups before it (FMT-4).
 
 ## [0.30.1] - 2026-12-22
