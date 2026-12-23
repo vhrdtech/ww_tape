@@ -15,6 +15,10 @@ benchmarks, golden files and book pages.
 - A prefix walk reads on past a torn block that names more bytes than the file has left (FMT-7).
 - An unclosed piece with a damaged older index block tells the gaps, copies and torn groups before it (FMT-4).
 
+### Changed
+
+- Checks its saved types with wire_weaver 0.19.0; nothing changes for users of the crate.
+
 ## [0.31.0] - 2026-12-23
 
 ### Changed
