@@ -685,7 +685,7 @@ impl<R: Read> FileBlocks<R> {
             }
             Here::Refused { len, error } if !blank => return self.refused(len, error),
             Here::Refused { error, .. } => error,
-            Here::Truncated if !blank => return Err(self.truncated()),
+            Here::Truncated if !blank => return self.past_truncated(start),
             Here::Truncated => BlockError::BadMagic,
             Here::Bad(e) => e,
         };
@@ -1016,6 +1016,18 @@ impl<R: Read> FileBlocks<R> {
         FileError::Cut { offset, why }
     }
 
+    /// Past a torn block at `start` that names more bytes than the file has left, where a [Recovery::Prefix] walk may
+    /// go on all the same: the gap up to there, else the end.
+    fn past_truncated(&mut self, start: u64) -> Result<Next, FileError> {
+        if self.recovery == Recovery::Prefix
+            && let Some(at) = self.resume_after(start, None, false)?
+            && self.skip_to(at)?
+        {
+            return self.gap(start);
+        }
+        Err(self.truncated())
+    }
+
     fn truncated(&mut self) -> FileError {
         let (offset, len) = (self.offset, wide(self.buf.len()));
         if self.recovery == Recovery::Prefix {
@@ -1102,13 +1114,19 @@ mod tests {
 
     /// A records block of session 1 with seq `seq`.
     fn records_block(seq: u64) -> Vec<u8> {
-        let mut buf = [0u8; 128];
+        records_block_of(seq, 20)
+    }
+
+    /// [records_block] with an item of `item_len` bytes.
+    fn records_block_of(seq: u64, item_len: usize) -> Vec<u8> {
+        let mut buf = vec![0u8; item_len + 108];
         let id = crate::BlockId::new(SessionTag::writable(1), seq);
         let mut w =
             crate::BlockWriter::new(&mut buf, crate::BlockKind::Records, id, &[ClockNum::new(1)])
                 .unwrap();
         let at = crate::ClockTime::new(ClockNum::new(1), 1);
-        w.push(TrackNum::new(9), at, &[&[seq as u8; 20]]).unwrap();
+        w.push(TrackNum::new(9), at, &[&vec![seq as u8; item_len]])
+            .unwrap();
         let len = w.finish();
         buf[..len].to_vec()
     }
@@ -1160,6 +1178,38 @@ mod tests {
                 .point()
                 .is_none()
         );
+    }
+
+    /// A torn block that names more bytes than the file has left is a gap where the layout's next resume place holds
+    /// the session's next block, and the end where none does.
+    #[test]
+    fn a_torn_block_longer_than_the_rest_is_a_gap_the_walk_reads_past() {
+        let mut file = records_block(0);
+        let start = file.len() as u64;
+        file.extend_from_slice(&records_block_of(1, 9000)[..300]);
+        let torn = file.len();
+        file.resize(1024, 0xff);
+        file.extend_from_slice(&records_block(1));
+        let layout = crate::Layout::UNALIGNED.on_sd_card();
+
+        let mut walk = FileBlocks::new(&file[..]).with_layout(&layout);
+        assert_eq!(walk.next_block().unwrap().unwrap().seq, 0);
+        assert!(matches!(
+            walk.next_block(),
+            Some(Err(FileError::Gap { offset, len })) if offset == start && len == 1024 - start
+        ));
+        assert_eq!(walk.next_block().unwrap().unwrap().seq, 1);
+        assert!(walk.next_block().is_none());
+
+        let mut walk = FileBlocks::new(&file[..torn]).with_layout(&layout);
+        assert_eq!(walk.next_block().unwrap().unwrap().seq, 0);
+        assert!(matches!(
+            walk.next_block(),
+            Some(Err(FileError::Cut {
+                offset,
+                why: Cut::Truncated { len: 300 },
+            })) if offset == start
+        ));
     }
 
     /// A reader that says it read one byte more than it was asked for.

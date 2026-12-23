@@ -50,6 +50,13 @@ pub trait TapeSink {
     /// Drop every byte from `len` on: what resume keeps.
     fn truncate(&mut self, len: u64) -> Result<(), Self::Error>;
 
+    /// Whether `error` of [Self::truncate] says that the store refuses to cut bytes in use and left them as they
+    /// were, as Windows does with a file a reader maps. A resume then writes on past the bytes where the piece's
+    /// layout has gaps ([TapeWriter::resume_on](crate::TapeWriter::resume_on)). False unless a sink says so.
+    fn refuses_cut(_error: &Self::Error) -> bool {
+        false
+    }
+
     /// Make room for `bytes` more, so that appending them never moves what is written: a hint, nothing changes when
     /// it can't be met. A file does nothing.
     fn reserve(&mut self, _bytes: u64) {}

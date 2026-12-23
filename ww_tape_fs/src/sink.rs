@@ -41,7 +41,8 @@ pub enum FsError {
     /// freed: a file keeps every byte ([ww_tape::PieceStore::drop_front]).
     Whole(PathBuf),
     /// The file at `path` is mapped ([crate::mapped]) and Windows refuses to cut a mapped file
-    /// (`ERROR_USER_MAPPED_FILE`): a resume cuts its torn end once every mapping of it, in any process, is gone.
+    /// (`ERROR_USER_MAPPED_FILE`). A resume writes on past the torn end where the layout has gaps
+    /// ([ww_tape::Resumed::padded_to]); else it cuts it once every mapping of the file, in any process, is gone.
     Mapped(PathBuf),
     /// A label for a piece file's name that [crate::chain::check_label] refuses.
     Label { label: String, why: LabelRefused },
@@ -262,6 +263,10 @@ impl TapeSink for FileSink {
             file.sync_all()
         };
         truncate(self.file.file_mut()).map_err(io_err("truncating the file", &self.path))
+    }
+
+    fn refuses_cut(error: &FsError) -> bool {
+        matches!(error, FsError::Mapped(_))
     }
 
     fn base(&self) -> u64 {

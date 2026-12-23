@@ -13,10 +13,11 @@ torn at minute 37.
 
 Blank bytes are all 0x00 or all 0xFF: what an erased or preallocated medium reads, depending on its kind. No block
 starts with either value, so blank space that runs to the end of the medium is the end of the data. A blank or damaged
-stretch in the middle is not always the end. A writer leaves one in two cases:
+stretch in the middle is not always the end. A writer leaves one in three cases:
 
 - a writer on raw NAND flash whose page program failed moves on to the next erase block;
-- a writer that pads a NAND page at a sync leaves 0xFF behind.
+- a writer that pads a NAND page at a sync leaves 0xFF behind;
+- a resume that cannot cut a [[torn end]] [leaves it in the file](resume_cases.md#a-file-that-cannot-be-cut).
 
 The [[layout]] says how far a writer may skip and where it goes on, at a multiple of its resume alignment:
 
