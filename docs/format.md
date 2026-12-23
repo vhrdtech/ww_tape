@@ -53,6 +53,8 @@ A recording cut into several files is a chain of [tape pieces](#tape-pieces).
 - It syncs the file and its directory after the create, so the name survives a crash.
 - A `SyncPolicy` decides when the data is synced: never, every N blocks, or at most an interval apart (1 s by default).
   A sync is `fdatasync` on Linux, `F_FULLFSYNC` on macOS and `FlushFileBuffers` on Windows.
+- A close syncs twice, whatever the policy. `WriterOptions::close_sync` can leave it to the operating system instead
+  ([a close left to the system](files.md#a-close-left-to-the-system)).
 - A failed write or sync ends the file, and the writer never retries it. After a failed `fsync`, Linux may drop the
   dirty pages, and a second `fsync` then succeeds without them.
 
@@ -1712,7 +1714,41 @@ The new close's content hash chains over the old one:
 Each close names the one before it (close offset 88), and `TapeReader::closes` lists them oldest first.
 `TapeReader::verify` checks each stretch between two closes against the hash the earlier close states.
 
-##### 7.3.2.1 What an append costs {#what-an-append-costs}
+##### 7.3.2.1 Short closes {#short-closes}
+
+A close holds a row of 136 bytes for each track of the piece. A piece of 1,000 tracks would thus grow by 136 KB at
+each append, however little the append adds. A close after an append may therefore be a **short close**. It holds
+only the rows that changed since an earlier close of the piece, its **base**, and names that close:
+
+| At | Type | Field |
+|---|---|---|
+| 192 | u64 | the offset of the base, a close record of the same piece |
+| 200 | u32 | the number of this close: 1 for the first after a full one, counting up |
+| 204 | u32 | the tracks with a row in this close or in those it rests on |
+| 208 | 136 each | the rows, as in a full close |
+
+Bytes 32..192 are those of a full close. A full close is number 0. The base of close n is n less the largest power
+of 16 that divides it:
+
+| Close | Its base | The closes a reader reads for all rows |
+|---|---|---|
+| 1 | 0 | 1, 0 |
+| 17 | 16 | 17, 16, 0 |
+| 33 | 32 | 33, 32, 16, 0 |
+| 5000 | 4999 | 21 of the 5,001 |
+
+A reader takes each track's row from the newest close that holds one. It reads at most 15 closes for each hexadecimal
+digit of n, and the last is the full one. A changed row is written again at most once per digit.
+
+- A row that states other counts than the tracks at 204, or a base that isn't the close named, leaves rows out. The
+  reader says so (`PieceInfo::rows_lost`) and still reads the blocks.
+- The writer writes a short close only where it makes the piece shorter than a full one, both padded to
+  `PIECE_ALIGN`.
+- A close that names a next piece is always full.
+- The header's version byte of a short close is 3 (`SHORT_CLOSE_VERSION`). A reader without short closes thus refuses
+  the piece, and never takes these rows for all of them.
+
+##### 7.3.2.2 What an append costs {#what-an-append-costs}
 
 Every close pads its piece to a multiple of `PIECE_ALIGN`, in the unaligned layout too. An append of one small block
 therefore adds 4,096 bytes, most of them the close record's padding.
@@ -1723,7 +1759,7 @@ and its modification time, and the close in force stays the last.
 The padding lets closed pieces clone back to back, as [Aligned piece ends](#aligned-piece-ends) explains. Ten
 thousand short appends thus add at least 40 MiB to a piece.
 
-##### 7.3.2.2 The index after an append {#the-index-after-an-append}
+##### 7.3.2.3 The index after an append {#the-index-after-an-append}
 
 The final index of a later close lists only the blocks since the close before it. Its first block points back at that
 close's final index, so a reader of the tail still reaches every block of the piece.
@@ -1734,7 +1770,7 @@ Checkpoints written after an append chain back into the old final index.
 A reader that walks the index chain back from a checkpoint therefore meets final index blocks on the way. It takes the
 close right after the newest of them.
 
-##### 7.3.2.3 The close in force {#the-close-in-force}
+##### 7.3.2.4 The close in force {#the-close-in-force}
 
 The last close with a whole tail is the close **in force**: a reader takes the piece as closed by it. Bytes after its
 tail are an **[[unclosed tail]]**, like the end of an unclosed piece.
@@ -1754,7 +1790,7 @@ start.
 Only the last piece of a chain is written on. A close that names a next piece is never followed by an append head, so
 the links between pieces never move.
 
-##### 7.3.2.4 The close summary {#the-close-summary}
+##### 7.3.2.5 The close summary {#the-close-summary}
 
 A close may carry a **[[close summary]]**: one block (kind 14) whose body the caller gives and the format never reads. A
 journal, for example, keeps there the counts and names of what one input added.
@@ -2249,7 +2285,8 @@ chunks, an append to a large piece therefore costs about as much as an append to
 
 The writer's state at the close comes from what the close names:
 
-- the close record: each track's range, hash and counted records, and the session and seq of its block id;
+- the close record, and those a [short close](#short-closes) rests on: each track's range, hash, counted records and
+  block id;
 - the piece head, and the layout and producer put right after it, which the options are checked against;
 - for a piece holding chunks, the index chain and each track's last chunk, for the newest relation values.
 
@@ -2471,6 +2508,9 @@ Version 2 changed only the final index of version 1. Its entries are listed by k
 state their group's facts and count state puts. State puts are listed by state track. Every release up to ww_tape 0.27
 wrote version 1. Releases 0.23 to 0.27 wrote parts of this index under that byte, so a reader refuses them all.
 
+A [short close](#short-closes) is the one block of version 3 in a piece of version 2. Releases up to ww_tape 0.32 don't
+know it. They take it as the start of a piece of version 3, and refuse to read or resume that piece.
+
 A reader skips a block of a kind it doesn't know by its length, as it skips definitions of a variant it doesn't know.
 New kinds and new flags are added within a version the same way. Header bits 1 and 3 belong to the contract, and every
 other flag only marks ([Header flags](#header-flags)).
@@ -2648,6 +2688,9 @@ Each report is a `FileError` variant:
 A closed piece whose final index does not read stays a closed piece. `TapeReader::entries` fails on it, while
 `TapeReader::track_entries` still gives each track whose own list reads. The reader does not read such a piece from its
 checkpoints instead.
+
+`TapeReader::walk_piece` takes the piece by its blocks instead, up to the first bytes that are no block. What an
+earlier close covered then reads, also when a power failure took a page of the last append.
 
 ### 11.6 State near its use {#state-near-its-use}
 
@@ -3214,6 +3257,7 @@ The writer's policies (`WriterOptions`, `PieceChain`'s `ChainOptions`):
 
 | Policy | Default | Sets |
 |---|---|---|
+| `WriterOptions::close_sync` | `CloseSync::Synced` | whether a close waits for the disk, or leaves its bytes to the operating system |
 | `WriterOptions::sync` | `SyncPolicy::Interval`, 1 s (`DEFAULT_SYNC_INTERVAL`) | when the sink syncs: only at the end, after every N blocks, or once the last sync is an interval ago |
 | `WriterOptions::layout` | `Layout::UNALIGNED` | how blocks are placed, stated in the layout definition ([Blank space and gaps](#blank-space-and-gaps)) |
 | `IndexPolicy::bytes` | 4 MiB (`DEFAULT_CHECKPOINT_BYTES`) | the bytes of blocks after which the next checkpoint falls; 0: never |

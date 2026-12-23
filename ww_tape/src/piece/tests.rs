@@ -94,6 +94,7 @@ fn close_and_tail_round_trip() {
         ident: Some(ident(1)),
         next: Some(PieceId([0x55; 16])),
         unlisted_keys_unknown: false,
+        short: None,
     };
     let tracks = [TrackRange {
         track_id: TrackId::new(11),
@@ -383,6 +384,7 @@ fn close_padding_is_checked_against_the_length() {
         ident: None,
         next: None,
         unlisted_keys_unknown: false,
+        short: None,
     };
     let mut buf = vec![0u8; close_len(0, 0) + 64];
     let n = write_close(&mut buf, id(5), &close, (&[], &[]), 64).unwrap();
@@ -493,6 +495,7 @@ fn plain_close() -> Close {
         ident: Some(ident(9)),
         next: None,
         unlisted_keys_unknown: false,
+        short: None,
     }
 }
 

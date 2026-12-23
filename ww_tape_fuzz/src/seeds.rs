@@ -636,6 +636,7 @@ fn close_only(final_index: u64, piece_len: Option<u64>) -> Vec<u8> {
         ident: None,
         next: None,
         unlisted_keys_unknown: false,
+        short: None,
     };
     let mut b = vec![0u8; close_len(0, 0)];
     let n = write_close(&mut b, BlockId::new(SESSION, 0), &close, (&[], &[]), 0).expect("a close");
@@ -892,8 +893,27 @@ fn reclose_seeds() -> Vec<Seed> {
             input(&[0xff, 0xff, 0xc8, 0x00, 0x01]),
         ));
     }
+    // short closes: of many tracks, four appends whole, cut, and flipped in the last close or anywhere
+    for (name, input) in [
+        ("whole", &[0x8c, 1, 2, 0, 3][..]),
+        ("half", &[0x8c, 1, 2, 0, 3, 0x00, 0x08]),
+        ("flipped", &[0x8c, 1, 2, 0, 3, 0xff, 0xff, 0x00, 0x05, 0x10]),
+        (
+            "first-close-flipped",
+            &[0x8e, 1, 2, 0, 3, 0xff, 0xff, 0x00, 0x40, 0x01],
+        ),
+    ] {
+        out.push(seed(
+            "tape-reclose",
+            format!("short-closes-{name}"),
+            input.to_vec(),
+        ));
+    }
     out.extend(stream("tape-reclose", 0x5eed_0000_7ec1_0001));
-    let (whole, made) = crate::targets::reclosed(false, &[2, 0, 5]);
+    let (short, _) = crate::targets::reclosed(false, crate::targets::FirstTracks::Many, &[2, 1, 3]);
+    out.push(seed("tape-reader", "short-closes", short));
+    let (whole, made) =
+        crate::targets::reclosed(false, crate::targets::FirstTracks::One, &[2, 0, 5]);
     let kept = made[made.len() - 2].end;
     out.push(seed("tape-reader", "closed-four-times", whole.clone()));
     out.push(seed(

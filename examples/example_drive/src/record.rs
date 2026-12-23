@@ -348,6 +348,7 @@ pub(crate) fn options(drive: &Drive) -> ChainOptions {
     ChainOptions {
         writer: WriterOptions {
             sync: SyncPolicy::default(),
+            close_sync: ww_tape::CloseSync::default(),
             index: IndexPolicy {
                 bytes: drive.checkpoint_bytes,
                 interval: None,

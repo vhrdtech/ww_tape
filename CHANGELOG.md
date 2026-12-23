@@ -6,6 +6,19 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- A piece appended to after a close may end in a short close, refused up to 0.32 (FMT-29).
+- `piece::Close` has the new field `short`: write `None` for a close with a row for every track (FMT-29).
+- `CloseBlock::tracks` of a short close gives its changed rows; `PieceInfo::close` has all of them (FMT-29).
+- `WriterOptions` has the new field `close_sync`: write `CloseSync::Synced` for closes as before (WRITE-23).
+
+### Features
+
+- An append to a piece of many tracks adds only the track rows it changed, not one per track (FMT-29).
+- `CloseSync::LeftToOs` closes a piece without waiting for the disk; a power failure may take it (WRITE-23).
+- `TapeReader::walk_piece` reads a closed piece whose final index is damaged, up to the damage (READ-13).
+
 ### Fixes
 
 - A piece written on after its close no longer writes again the definitions it holds near behind (WRITE-22).

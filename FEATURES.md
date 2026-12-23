@@ -392,6 +392,19 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   (a released golden refused in a scratch repository).
 - Docs: [Versions and unknown blocks](docs/format.md#versions-and-unknown-blocks).
 
+### ✅ FMT-29 short-closes
+
+- A close after an append holds only the track rows changed since an earlier close, its base, which it names.
+- Close n rests on n less the largest power of 16 dividing it: all rows are read from at most 15 closes per digit.
+- An append to a piece of many tracks adds what it writes and one 4 KiB page, not a row per track.
+- Only a close that makes the piece shorter is short; one that a cut writes is full.
+- Its version byte is 3, so releases up to 0.32 refuse the piece. Pieces of those releases read and are written on.
+- A base that doesn't read is told (`PieceInfo::rows_lost`); the blocks still read.
+- Lives in: `ww_tape::piece::rows`, `ww_tape::piece` (`ShortClose`), `ww_tape::reader`, `ww_tape::writer`.
+- Tested: `short_closes.rs` (bytes per append, reads per open, a damaged base, a crash at any byte, a piece of
+  0.32.0), `piece::rows::tests`, golden file `v2-short-closes.hex`; fuzz targets `tape-reclose`, `tape-index-hostile`.
+- Docs: [Short closes](docs/format.md#short-closes).
+
 ## Tracks, clocks and definitions (`TRACK`)
 
 Clocks, track identity, definitions on track 0, state, what items are and how tracks are numbered, in the crate
@@ -740,6 +753,16 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Tested: `reopened.rs`, `integrity.rs`, golden files `v2-appended-*.hex`.
 - Docs: [Resuming a closed piece](docs/format.md#resuming-a-closed-piece).
 
+### ✅ WRITE-23 close-left-to-the-system
+
+- `WriterOptions::close_sync` says whether a close waits for the disk: twice (`CloseSync::Synced`, the default) or not
+  at all (`CloseSync::LeftToOs`).
+- The end of the process loses nothing; a power failure may lose what was written since the last sync, in any order.
+- A cut and an end that is written on from always sync; the sync policy and `TapeWriter::sync` work as before.
+- Lives in: `ww_tape::writer` (`CloseSync`).
+- Tested: `short_closes.rs` (`a_close_left_to_the_os_syncs_nothing`, `an_end_written_on_from_is_synced`).
+- Docs: [A close left to the system](docs/files.md#a-close-left-to-the-system).
+
 ## Writing from many threads (`MUX`)
 
 The writing thread and its handles, in the crate `ww_tape_mux`.
@@ -965,6 +988,14 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.
+
+### ✅ READ-13 walk-past-a-lost-index
+
+- `TapeReader::walk_piece` takes a closed piece by its blocks when its final index doesn't read.
+- The piece then ends at the first bytes that are no block, with the last close whole before them.
+- For a piece that lost a page of its last append at a power failure (WRITE-23), or to damage.
+- Lives in: `ww_tape::reader`.
+- Tested: `short_closes.rs` (`a_walked_piece_holds_what_lies_before_a_hole`).
 
 ### ✅ FS-1 files-sinks-locks · `v0.5`
 

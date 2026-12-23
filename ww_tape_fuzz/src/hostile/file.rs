@@ -4,8 +4,8 @@
 
 use super::chunk::{build, reseal};
 use super::index::{
-    TAIL_FIELDS, close_block, close_fields, hit_index, index_block, piece_head_block, reseal_index,
-    tail_block,
+    TAIL_FIELDS, close_block, close_fields, hit_index, index_block, is_short, piece_head_block,
+    reseal_index, tail_block,
 };
 use super::{
     Draw, Field, SESSION, definition, describe_block, get, hit, hit_some, put, records_block, seal,
@@ -198,7 +198,7 @@ fn hit_block(d: &mut Draw<'_>, block: &mut [u8], kind: BlockKind, piece_len: u64
             let tracks = get(block, 12, 4) as usize;
             let removed = get(block, 188, 4) as usize;
             let len = [piece_len];
-            let fields = close_fields(d, (tracks, removed), &len);
+            let fields = close_fields(d, is_short(block), (tracks, removed), &len);
             hit_some(d, block, &fields);
             seal(block);
         }

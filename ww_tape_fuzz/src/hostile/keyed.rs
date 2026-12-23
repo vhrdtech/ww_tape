@@ -62,6 +62,7 @@ pub fn prefixes() -> &'static [&'static [u8]] {
 pub(crate) fn options() -> ww_tape::WriterOptions {
     ww_tape::WriterOptions {
         sync: SyncPolicy::None,
+        close_sync: ww_tape::CloseSync::Synced,
         clock: ww_tape::ClockRef::NONE,
         index: IndexPolicy {
             bytes: exact_units::Bytes::new(1024),

@@ -35,6 +35,7 @@ const ROUNDS: u64 = 6;
 pub(crate) fn options(aligned: bool) -> WriterOptions {
     WriterOptions {
         sync: SyncPolicy::None,
+        close_sync: ww_tape::CloseSync::Synced,
         clock: ww_tape::ClockRef::NONE,
         index: IndexPolicy {
             bytes: exact_units::Bytes::new(1024),

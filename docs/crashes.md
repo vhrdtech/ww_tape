@@ -42,6 +42,8 @@ system to put its bytes on the disk at least once a second. The drive's recorder
 | [`SyncPolicy::EveryBlocks`] | after every n blocks | n blocks |
 | [`SyncPolicy::None`] | only at the close | everything the system has not written yet |
 
+A close can be left to the system too ([A close left to the system](files.md#a-close-left-to-the-system)).
+
 The bytes on the disk end in a [[torn block]], the [[block]] the writer was in the middle of. It ends early or fails
 its [[CRC-32C]]. Everything synced before it is whole, because the writer only appends and never rewrites a byte.
 [Files and syncing](files.md#how-often-to-sync) measures what each policy loses and what its syncs cost.

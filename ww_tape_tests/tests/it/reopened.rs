@@ -17,7 +17,7 @@ fn bundled() -> (Definitions, Slot) {
 }
 
 /// The default policies, without a sync.
-fn options() -> WriterOptions {
+pub(crate) fn options() -> WriterOptions {
     WriterOptions {
         sync: SyncPolicy::None,
         layout: Layout::UNALIGNED,
@@ -26,14 +26,14 @@ fn options() -> WriterOptions {
 }
 
 /// Resume the piece `bytes` under [options].
-fn reopen(bytes: &[u8]) -> TapeWriter<MemSink> {
+pub(crate) fn reopen(bytes: &[u8]) -> TapeWriter<MemSink> {
     let mut sink = MemSink::new();
     sink.write_all(bytes).unwrap();
     TapeWriter::resume_on(sink, options()).unwrap().0
 }
 
 /// A first piece under [options].
-fn begin() -> TapeWriter<MemSink> {
+pub(crate) fn begin() -> TapeWriter<MemSink> {
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     w.set_layout(options().layout).unwrap();
     w.begin_piece(&crate::resume::head(), &[]).unwrap();

@@ -143,6 +143,7 @@ fn apply<S: TapeSink>(w: &mut TapeWriter<S>, defs: &mut Definitions, op: Op) {
 pub(crate) fn options(alignment: u32) -> WriterOptions {
     WriterOptions {
         sync: SyncPolicy::None,
+        close_sync: ww_tape::CloseSync::Synced,
         clock: ww_tape::ClockRef::NONE,
         index: IndexPolicy {
             bytes: exact_units::Bytes::new(1024),

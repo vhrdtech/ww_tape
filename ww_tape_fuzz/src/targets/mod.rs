@@ -34,10 +34,10 @@ pub(crate) use keyed::torn_carry_inputs;
 pub use keyed::{keyed, keyed_hostile};
 pub use payloads::payloads;
 pub use reader::reader;
-pub(crate) use reclose::build as reclosed;
 pub(crate) use reclose::carrying;
 pub use reclose::reclose;
 pub(crate) use reclose::summarized;
+pub(crate) use reclose::{FirstTracks, build as reclosed};
 pub use resume::resume;
 pub(crate) use resume::{
     ChainTemplateMode, Defined, chain_template, chunk as chunk_of, options, removed_chain,

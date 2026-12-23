@@ -52,10 +52,11 @@ use crate::index::{
     TrackIdent,
 };
 use crate::open::{RecordRef, write_blocks_of};
+use crate::piece::rows::CloseRows;
 use crate::piece::{
     Close, CloseReason, ContentHash, Integrity, OwnerId, PIECE_ALIGN, PieceHead, PieceId,
-    PieceIdent, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len, close_padding,
-    hash_block, piece_head_len, write_close, write_piece_head,
+    PieceIdent, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len, close_len_of,
+    close_padding_of, hash_block, piece_head_len, write_close, write_piece_head,
 };
 use crate::reader::wide;
 use crate::sink::{PieceStore, TapeSink, sink_err};
@@ -91,7 +92,7 @@ pub use relay::{RELAY_GROUPS_MAX, RELAY_HELD_BYTES_MAX, RELAY_RECORD_OVERHEAD};
 pub use resume::{RESUME_LOOK_MAX, RESUME_PROBES_MAX, Resumed};
 pub use seal::{SealError, Sealed};
 
-/// When a [TapeWriter] syncs the data to the disk, besides at [TapeWriter::close].
+/// When a [TapeWriter] syncs the data to the disk, besides at [TapeWriter::close] ([CloseSync]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncPolicy {
     /// Only at the end: a crash may lose everything the OS hadn't written yet.
@@ -106,6 +107,22 @@ impl Default for SyncPolicy {
     fn default() -> Self {
         Self::Interval(DEFAULT_SYNC_INTERVAL)
     }
+}
+
+/// Whether [TapeWriter::close] waits for the disk.
+///
+/// A cut ([TapeWriter::cut_with]) and an end the writer goes on from always do: the pieces after them rest on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CloseSync {
+    /// The close syncs twice, before the close record and after the tail: a close and tail on the disk stand for
+    /// bytes that are there too, and a piece closed is kept whatever happens next.
+    #[default]
+    Synced,
+    /// The close leaves its bytes to the OS and returns at once. The end of the process loses nothing. A power cut
+    /// soon after may lose what was written since the last sync, in any order: a hole may lie before good blocks. A
+    /// reader then reads up to it, and a resume refuses the piece ([ResumeError::GoodBlockAfterCut],
+    /// [ResumeError::Damaged]) and leaves it as it is. For data that may go so, written on a new tape after it.
+    LeftToOs,
 }
 
 /// The header flags a caller's block of `kind` may carry when written as it is, not as puts: on a chunk the marks of
@@ -137,6 +154,8 @@ pub const DEFAULT_SYNC_INTERVAL: Duration = Duration::from_secs(1);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriterOptions {
     pub sync: SyncPolicy,
+    /// [TapeWriter::set_close_sync]: whether a close waits for the disk.
+    pub close_sync: CloseSync,
     pub index: IndexPolicy,
     /// [TapeWriter::set_layout]: how the file's blocks are placed, put at each piece head and copied; its alignment
     /// is 0 or [crate::ALIGNMENT].
@@ -156,6 +175,7 @@ impl Default for WriterOptions {
     fn default() -> Self {
         Self {
             sync: SyncPolicy::default(),
+            close_sync: CloseSync::default(),
             index: IndexPolicy::default(),
             layout: Layout::UNALIGNED,
             producer: String::new(),
@@ -170,6 +190,7 @@ impl Default for WriterOptions {
 pub struct TapeWriter<S: TapeSink> {
     sink: S,
     policy: SyncPolicy,
+    close_sync: CloseSync,
     unsynced: u32,
     clock: ClockRef,
     /// When the writer last synced, by [Self::clock]
@@ -262,6 +283,9 @@ pub struct TapeWriter<S: TapeSink> {
     pub(crate) head_rows_max: usize,
     /// The close record the writer writes on after, when the piece was closed before
     closed_at: Option<ClosedAt>,
+    /// Where every track stands at that close, for a short one after it ([crate::piece::rows]); None when a close its
+    /// rows go back to didn't read: the next close is a full one.
+    closed_rows: Option<CloseRows>,
     /// The append head of a resumed closed piece, accounted for but not yet written: it goes out before the first
     /// block, so a writer that closes again with nothing appended leaves the bytes as they were
     append_head: Option<[u8; crate::piece::APPEND_HEAD_LEN]>,
@@ -317,6 +341,20 @@ pub(crate) struct ClosedAt {
     pub(crate) offset: u64,
     pub(crate) tail: u64,
     pub(crate) hash: ContentHash,
+}
+
+/// The end of a piece another end is written over: where it starts, its length, and whether its close is a short one
+/// ([crate::piece::ShortClose]).
+pub(crate) struct Fits {
+    pub(crate) at: u64,
+    pub(crate) len: u64,
+    pub(crate) short: bool,
+}
+
+/// Where a piece ends whose close record at `at`, `short` or not, holds `rows` track rows and `removed` removed pieces.
+fn close_end(at: u64, short: bool, rows: usize, removed: usize) -> u64 {
+    at.saturating_add(wide(close_len_of(short, rows, removed)))
+        .saturating_add(wide(close_padding_of(short, at, rows, removed)))
 }
 
 /// Bytes a writer's puts hashed and copied since it started ([TapeWriter::put_work]): what deciding and writing them
@@ -583,6 +621,7 @@ impl<S: TapeSink> TapeWriter<S> {
             clock,
             sink,
             policy,
+            close_sync: CloseSync::default(),
             unsynced: 0,
             synced: 0,
             last_sync: now,
@@ -631,6 +670,7 @@ impl<S: TapeSink> TapeWriter<S> {
             tracks_max: crate::piece::TRACKS_PER_PIECE_MAX,
             head_rows_max: crate::piece::HEAD_TRACKS_MAX,
             closed_at: None,
+            closed_rows: None,
             append_head: None,
             removed: Vec::new(),
             removed_added: false,
@@ -652,6 +692,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.set_producer(&options.producer);
         self.set_index_policy(options.index)?;
         self.set_near_policy(options.near);
+        self.set_close_sync(options.close_sync);
         self.set_clock(options.clock.clone());
         self.level_next = options.integrity;
         Ok(())
@@ -709,6 +750,12 @@ impl<S: TapeSink> TapeWriter<S> {
     /// over to the next piece of a [cut](Self::cut_with).
     pub fn set_near_policy(&mut self, policy: NearPolicy) {
         self.near_policy = policy;
+    }
+
+    /// Whether the close waits for the disk; it carries over to the next piece of a [cut](Self::cut_with), whose own
+    /// end always waits.
+    pub fn set_close_sync(&mut self, close_sync: CloseSync) {
+        self.close_sync = close_sync;
     }
 
     /// Bytes of the newest state items the writer keeps for its next cut, against [NearPolicy::kept_bytes_max].
@@ -4369,6 +4416,7 @@ impl<S: TapeSink> TapeWriter<S> {
             index: self.indexer.policy(),
             layout: self.layout,
             producer: self.producer.clone(),
+            close_sync: self.close_sync,
             near: self.near_policy,
             clock: self.clock.clone(),
             integrity: self.level_next,
@@ -4437,7 +4485,7 @@ impl<S: TapeSink> TapeWriter<S> {
     ///
     /// The sink is synced twice, whatever the [SyncPolicy]: after the final index, before the close record, and after
     /// the tail. A disk may write pages out of order; the first sync keeps a close record and tail that reached it from
-    /// naming blocks that didn't.
+    /// naming blocks that didn't. A close under [CloseSync::LeftToOs] syncs neither time.
     fn end(mut self, how: End, summary: Option<&[u8]>) -> Result<Ended<S>, WriteError<S::Error>> {
         if matches!(how, End::Close(_)) && self.relay_groups.has_waiting() {
             self.close_waiting()?;
@@ -4478,13 +4526,13 @@ impl<S: TapeSink> TapeWriter<S> {
 
     /// Write the end of the piece as `how` says: the caller's `summary` block, the final index, the close record and
     /// the tail, synced after the final index and after the tail ([Self::end]); gives the piece closed, where its close
-    /// record starts and what it says. With `fits` (where the end starts and its length), an end of another length is
+    /// record starts and what it says. With `fits`, an end of another length is
     /// refused before any byte of it is written ([SealError::Moved]): a seal writes it over the end it replaces.
     fn write_end(
         &mut self,
         how: End,
         summary: Option<Vec<u8>>,
-        fits: Option<(u64, u64)>,
+        fits: Option<&Fits>,
     ) -> Result<(Closed, u64, Close), WriteError<S::Error>> {
         let summary = match summary {
             Some(mut block) => {
@@ -4513,9 +4561,24 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         let ranges = self.indexer.track_ranges();
         let removed = self.removed.len();
-        let padding = close_padding(at, ranges.len(), removed);
-        let close_len = close_len(ranges.len(), removed).saturating_add(padding);
-        if let Some((from, len)) = fits {
+        let continues = matches!(how, End::Cut | End::CutInPlace);
+        let short = self
+            .closed_rows
+            .as_ref()
+            .filter(|_| !continues && fits.is_none_or(|f| f.short))
+            .and_then(|c| c.short_to(&ranges))
+            .filter(|(_, rows)| {
+                fits.is_some()
+                    || close_end(at, true, rows.len(), removed)
+                        < close_end(at, false, ranges.len(), removed)
+            });
+        let (short, rows) = match &short {
+            Some((s, rows)) => (Some(*s), rows.as_slice()),
+            None => (None, ranges.as_slice()),
+        };
+        let padding = close_padding_of(short.is_some(), at, rows.len(), removed);
+        let close_len = close_len_of(short.is_some(), rows.len(), removed).saturating_add(padding);
+        if let Some(&Fits { at: from, len, .. }) = fits {
             let end = at
                 .saturating_add(wide(close_len))
                 .saturating_add(wide(TAIL_LEN));
@@ -4540,7 +4603,10 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         // the blocks and the final index reach the disk before a close record names them: a close and tail found
         // whole after a crash then never stand for bytes a disk never got
-        self.sync()?;
+        let synced = !matches!((how, self.close_sync), (End::Close(_), CloseSync::LeftToOs));
+        if synced {
+            self.sync()?;
+        }
         // below Integrity::Full the content hash is absent: zero, read as absent by the head's level
         let hash = match self.level {
             Integrity::Full => ContentHash(*self.hash.clone().finalize().as_bytes()),
@@ -4566,6 +4632,7 @@ impl<S: TapeSink> TapeWriter<S> {
             ident,
             next,
             unlisted_keys_unknown: self.unlisted.is_some(),
+            short,
         };
         let tracks = self.next_tracks(&ranges);
         let close_offset = self.offset();
@@ -4575,7 +4642,7 @@ impl<S: TapeSink> TapeWriter<S> {
             &mut buf,
             self.structural_id(),
             &close,
-            (&ranges, &self.removed),
+            (rows, &self.removed),
             padding,
         )
         .map_err(WriteError::Index)?;
@@ -4606,7 +4673,10 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut tb = [0u8; TAIL_LEN];
         tail.write(&mut tb, self.structural_id());
         self.write_own(&tb)?;
-        self.sync()?;
+        if synced {
+            self.sync()?;
+        }
+        self.rows_at_close(close_offset, &close, rows.iter().copied());
         let closed = Closed {
             hash,
             len: self.bytes,
@@ -4685,6 +4755,20 @@ impl<S: TapeSink> TapeWriter<S> {
         self.hash = crate::piece::chained(&close.hash);
         let final_read = close.final_unknown.is_none();
         (self.indexer).closed(at, close.final_index, close.checkpoint, final_read);
+    }
+
+    /// The close record `close` at `at` holds the rows `rows`: where the tracks stand for the close after it.
+    pub(crate) fn rows_at_close(
+        &mut self,
+        at: u64,
+        close: &Close,
+        rows: impl IntoIterator<Item = crate::piece::TrackRange>,
+    ) {
+        self.closed_rows = match self.closed_rows.take() {
+            None if close.short.is_none() => Some(CloseRows::full(at, rows)),
+            None => None,
+            Some(mut known) => known.take(at, close, rows).then_some(known),
+        };
     }
 
     /// Write on after the piece's last close record and tail, which end the bytes: the append head naming them

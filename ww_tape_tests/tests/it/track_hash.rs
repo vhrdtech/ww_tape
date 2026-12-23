@@ -51,6 +51,7 @@ fn options(shape: Shape) -> ChainOptions {
         tapes: shape.tapes,
         writer: WriterOptions {
             sync: SyncPolicy::None,
+            close_sync: ww_tape::CloseSync::default(),
             clock: ww_tape::ClockRef::NONE,
             index: IndexPolicy {
                 bytes: exact_units::Bytes::new(1024),

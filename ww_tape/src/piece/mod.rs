@@ -107,6 +107,14 @@
 //!            0 u64 sequence number    8 [16] piece id    24 [32] content hash of its close in force
 //!     ...  padding zeros, covered by the CRC
 //!
+//! short close (kind 8, version byte 3): a close after an append that holds the rows changed since an earlier close
+//!  32 ...  as a close, bytes 32..192; its rows start at 208
+//! 192 u64  base: the offset of the close record whose rows stand where this one holds none
+//! 200 u32  number: 1 for the first close after a full one, counting up; the base's number is this one less the
+//!          largest power of 16 that divides it (a full close is number 0)
+//! 204 u32  tracks with a row in this close or in those it rests on
+//! 208 ...  tracks × 136, removed pieces × 56 (all of them, as in a close), padding
+//!
 //! tail (kind 9), TAIL_LEN bytes, the last of the piece
 //!  32 u64  piece length, from the piece's start to the end of this block
 //!  40 u64  close offset    48 u32 close length    52 u8 reason    53 u8 flags (as the close's)    54 u16 reserved
@@ -167,10 +175,12 @@ use crate::chunk::{len_u64, to_boundary, u32_len};
 use crate::index::{IndexError, IndexKind, NONE, Rows, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
 
+#[cfg(feature = "alloc")]
+pub(crate) mod rows;
 mod wire;
 use wire::{
-    AppendLayout, CloseLayout, CloseRow, HeadLayout, HeadRow, RemovedRow, TailLayout, fixed,
-    fixed_mut,
+    AppendLayout, CloseLayout, CloseRow, HeadLayout, HeadRow, RemovedRow, ShortLayout, TailLayout,
+    fixed, fixed_mut,
 };
 
 /// Bytes of a tail block.
@@ -198,6 +208,13 @@ const REMOVED_ROW_LEN_AT: usize = HEADER_LEN + offset_of!(CloseLayout, removed_r
 const REMOVED_COUNT_AT: usize = HEADER_LEN + offset_of!(CloseLayout, removed);
 /// Bytes of the fixed part of a close body.
 const CLOSE_FIXED_LEN: usize = 160;
+/// The version byte of a short close ([ShortClose]): 3. Every other block, a full close too, is of [crate::VERSION].
+///
+/// A reader that knows no short close takes it as a block of a later format and refuses the piece, rather than reading
+/// its rows as all there are.
+pub const SHORT_CLOSE_VERSION: u8 = 3;
+/// Bytes a short close holds between a close's fixed part and its rows.
+const SHORT_LEN: usize = 16;
 /// Bytes of a close's track row this crate writes; a reader takes longer ones.
 const CLOSE_TRACK_LEN: usize = 136;
 /// Bytes of a close's removed-piece row this crate writes; a reader takes longer ones.
@@ -1115,6 +1132,25 @@ pub struct Close {
     /// The next piece's head sets [PieceHead::unlisted_keys_unknown] (flag bit 1): the piece's writer met bytes it
     /// couldn't read, or its own head set it.
     pub unlisted_keys_unknown: bool,
+    /// Some for a short close: the close its rows go back to. None for a full one, which holds the row of every track.
+    pub short: Option<ShortClose>,
+}
+
+/// What a short close rests on: it holds the rows of the tracks that changed since an earlier close of the piece, its
+/// base, whose rows stand for the others.
+///
+/// A piece written on after its close closes again each time. Short closes keep what each of those costs near what it
+/// added, however many tracks the piece holds. Closes are numbered from the last full one, 0; close `n` rests on `n`
+/// less the largest power of 16 that divides it, so the rows of close 5000 are read from at most 60 closes. A close
+/// that names a next piece is always full.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ShortClose {
+    /// The base's offset in the piece.
+    pub base: u64,
+    /// This close's number, 1 or more.
+    pub number: u32,
+    /// The tracks with a row in this close or in those it rests on.
+    pub tracks: u32,
 }
 
 /// A piece of the chain removed on purpose, as a close record names it ([Close], [check_chain]).
@@ -1129,20 +1165,35 @@ pub struct RemovedPiece {
     pub hash: ContentHash,
 }
 
-/// Bytes of a close record with `tracks` and `removed` removed-piece rows, without padding.
+/// Bytes of a full close record with `tracks` and `removed` removed-piece rows, without padding.
 pub const fn close_len(tracks: usize, removed: usize) -> usize {
     block_len_of(CLOSE_FIXED_LEN, tracks, CLOSE_TRACK_LEN)
         .saturating_add(removed.saturating_mul(REMOVED_ROW_LEN))
 }
 
+/// [close_len] of a close that is `short` or not.
+pub(crate) const fn close_len_of(short: bool, tracks: usize, removed: usize) -> usize {
+    close_len(tracks, removed).saturating_add(if short { SHORT_LEN } else { 0 })
+}
+
 /// Zero bytes a close record is padded with, below [PIECE_ALIGN].
 ///
-/// The close has `tracks` track rows and `removed` removed-piece rows and sits at `close_offset` in its piece; the
+/// The close is a full one, has `tracks` track rows and `removed` removed-piece rows and sits at `close_offset` in its piece; the
 /// padding ends the piece, after its tail, on a multiple of [PIECE_ALIGN].
 pub const fn close_padding(close_offset: u64, tracks: usize, removed: usize) -> usize {
+    close_padding_of(false, close_offset, tracks, removed)
+}
+
+/// [close_padding] of a close that is `short` or not.
+pub(crate) const fn close_padding_of(
+    short: bool,
+    close_offset: u64,
+    tracks: usize,
+    removed: usize,
+) -> usize {
     // only the low bits count: the end modulo 2^64 has them
     let end = close_offset
-        .wrapping_add(len_u64(close_len(tracks, removed)))
+        .wrapping_add(len_u64(close_len_of(short, tracks, removed)))
         .wrapping_add(len_u64(TAIL_LEN));
     to_boundary(end, PIECE_ALIGN.wrapping_sub(1))
 }
@@ -1159,8 +1210,9 @@ fn get_opt(v: U64) -> Option<u64> {
 /// Write a close record into `buf`; returns its length.
 ///
 /// The record names the pieces `removed` and has `padding` zero bytes after its rows; `buf` is at least [close_len]
-/// plus `padding` long. A padding of [PIECE_ALIGN] or more is refused, and so are removed pieces past
-/// [REMOVED_PIECES_MAX] or not in ascending order of distinct sequence numbers.
+/// plus `padding` long. A short close ([Close::short]) holds the rows `tracks` alone and takes 16 bytes more. A padding
+/// of [PIECE_ALIGN] or more is refused, and so are removed pieces past [REMOVED_PIECES_MAX] or not in ascending order of
+/// distinct sequence numbers.
 pub fn write_close(
     buf: &mut [u8],
     id: BlockId,
@@ -1182,10 +1234,19 @@ pub fn write_close(
             "removed pieces not in ascending order of distinct seqs",
         ));
     }
-    let len = close_len(tracks.len(), removed.len()).saturating_add(padding);
+    if !close.short.is_none_or(|s| s.fits(close, tracks.len())) {
+        return Err(IndexError::Invalid("a short close that rests on no close"));
+    }
+    let len =
+        close_len_of(close.short.is_some(), tracks.len(), removed.len()).saturating_add(padding);
     let (b, count) = block_buf(buf, len, tracks.len())?;
     put_header(b, BlockKind::Close, len, count, id)
         .ok_or(IndexError::Invalid("longer than a block"))?;
+    if close.short.is_some()
+        && let Some(version) = b.get_mut(4)
+    {
+        *version = SHORT_CLOSE_VERSION;
+    }
     fill_close(b, close, (tracks, removed), pad).ok_or(IndexError::Invalid("close layout"))?;
     seal(b);
     Ok(len)
@@ -1232,9 +1293,17 @@ fn fill_close(
         summary_len: U32::new(summary_len),
         removed: U32::new(u32::try_from(removed.len()).ok()?),
     };
-    let (rows, rest) = b
-        .get_mut(CLOSE_TRACKS_AT..)?
-        .split_at_mut_checked(tracks.len().checked_mul(CLOSE_TRACK_LEN)?)?;
+    let mut rest = b.get_mut(CLOSE_TRACKS_AT..)?;
+    if let Some(s) = close.short {
+        let (at, after) = rest.split_first_chunk_mut::<SHORT_LEN>()?;
+        *at = zerocopy::transmute!(ShortLayout {
+            base: U64::new(s.base),
+            number: U32::new(s.number),
+            tracks: U32::new(s.tracks),
+        });
+        rest = after;
+    }
+    let (rows, rest) = rest.split_at_mut_checked(tracks.len().checked_mul(CLOSE_TRACK_LEN)?)?;
     for (row, t) in rows
         .as_chunks_mut::<CLOSE_TRACK_LEN>()
         .0
@@ -1270,6 +1339,19 @@ fn fill_close(
         });
     }
     Some(())
+}
+
+impl ShortClose {
+    /// Whether a short close that says so and `close` can hold `rows` rows: it has a number, a close before it that
+    /// is its base or lies after it, no next piece, and no more rows than tracks.
+    fn fits(&self, close: &Close, rows: usize) -> bool {
+        let tracks = u32_len(self.tracks);
+        self.number > 0
+            && close.prev.is_some_and(|prev| self.base <= prev)
+            && close.next.is_none()
+            && rows <= tracks
+            && tracks <= TRACKS_PER_PIECE_MAX
+    }
 }
 
 /// A close record read in place.
@@ -1311,10 +1393,23 @@ impl<'b> CloseBlock<'b> {
         let removed_len = removed_n
             .checked_mul(removed_row)
             .ok_or(IndexError::BadHead)?;
+        let short = (block.version == SHORT_CLOSE_VERSION)
+            .then(|| {
+                let s = b.get(CLOSE_TRACKS_AT..)?.first_chunk::<SHORT_LEN>()?;
+                let s: ShortLayout = zerocopy::transmute!(*s);
+                Some(ShortClose {
+                    base: s.base.get(),
+                    number: s.number.get(),
+                    tracks: s.tracks.get(),
+                })
+            })
+            .map(|s| s.ok_or(IndexError::BadHead))
+            .transpose()?;
+        let more = if short.is_some() { SHORT_LEN } else { 0 };
         let (all, row) = body(
             block,
             BlockKind::Close,
-            CLOSE_FIXED_LEN,
+            CLOSE_FIXED_LEN.saturating_add(more),
             (Some(c.row_len.get()), CLOSE_TRACK_LEN),
             padding
                 .checked_add(removed_len)
@@ -1322,11 +1417,21 @@ impl<'b> CloseBlock<'b> {
         )?;
         let rows_end = all.len();
         let removed = b
-            .get(CLOSE_TRACKS_AT.saturating_add(rows_end)..)
+            .get(
+                CLOSE_TRACKS_AT
+                    .saturating_add(more)
+                    .saturating_add(rows_end)..,
+            )
             .and_then(|r| r.get(..removed_len))
             .ok_or(IndexError::BadHead)?;
-        let close = read_close(c).ok_or(IndexError::BadHead)?;
+        let close = Close {
+            short,
+            ..read_close(c).ok_or(IndexError::BadHead)?
+        };
         let rows = Rows::new(all, row);
+        if !short.is_none_or(|s| s.fits(&close, rows.iter().count())) {
+            return Err(IndexError::Invalid("a short close that rests on no close"));
+        }
         known_row_flags(rows, |r: &CloseRow| r.flags.get(), ROW_INCOMPLETE)?;
         let c = CloseBlock {
             close,
@@ -1358,6 +1463,8 @@ impl<'b> CloseBlock<'b> {
         })
     }
 
+    /// The rows the record holds: of every track, or of a short close ([Close::short]) of those that changed since
+    /// its base.
     pub fn tracks(&self) -> impl Iterator<Item = TrackRange> + '_ {
         self.rows.iter().map_while(|row| {
             Some(TrackRange {
@@ -1401,6 +1508,7 @@ fn read_close(c: &CloseLayout) -> Option<Close> {
         }),
         next,
         unlisted_keys_unknown: flags & FLAG_UNLISTED_KEYS_UNKNOWN != 0,
+        short: None,
     })
 }
 

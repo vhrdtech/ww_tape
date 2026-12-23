@@ -6,7 +6,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use super::{
     APPEND_HEAD_LEN, CLOSE_FIXED_LEN, CLOSE_TRACK_LEN, HEAD_FIXED_LEN, HEAD_TRACK_LEN,
-    REMOVED_ROW_LEN, TAIL_LEN,
+    REMOVED_ROW_LEN, SHORT_LEN, TAIL_LEN,
 };
 use crate::{CRC_LEN, HEADER_LEN};
 
@@ -61,6 +61,15 @@ pub(super) struct CloseLayout {
     pub(super) summary_at: U64,
     pub(super) summary_len: U32,
     pub(super) removed: U32,
+}
+
+/// What a short close holds after a close's fixed part, bytes 192..208.
+#[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C)]
+pub(super) struct ShortLayout {
+    pub(super) base: U64,
+    pub(super) number: U32,
+    pub(super) tracks: U32,
 }
 
 /// A close record's track row.
@@ -129,6 +138,10 @@ const _: () = {
     assert!(
         size_of::<CloseLayout>() == CLOSE_FIXED_LEN,
         "a close's fixed part is 160 bytes"
+    );
+    assert!(
+        size_of::<ShortLayout>() == SHORT_LEN,
+        "what a short close holds more is 16 bytes"
     );
     assert!(
         size_of::<CloseRow>() == CLOSE_TRACK_LEN,

@@ -357,6 +357,7 @@ pub(crate) fn writes_of(bytes: &[u8], slot: Slot) -> Vec<u64> {
 pub(crate) fn options(copy_spacing: u64) -> WriterOptions {
     WriterOptions {
         sync: SyncPolicy::None,
+        close_sync: ww_tape::CloseSync::default(),
         clock: ww_tape::ClockRef::NONE,
         index: IndexPolicy {
             bytes: exact_units::Bytes::new(1024),

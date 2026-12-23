@@ -62,6 +62,7 @@ fn options() -> WriterOptions {
 fn default_options() -> WriterOptions {
     WriterOptions {
         sync: SyncPolicy::None,
+        close_sync: ww_tape::CloseSync::default(),
         clock: ww_tape::ClockRef::NONE,
         index: IndexPolicy::default(),
         layout: Layout::UNALIGNED,

@@ -18,8 +18,8 @@ use ww_tape::index::{
 };
 use ww_tape::piece::{
     Close, CloseReason, ContentHash, OwnerId, PieceHead, PieceId, PieceIdent, REMOVED_PIECES_MAX,
-    RemovedPiece, TAIL_LEN, Tail, TrackHash, TrackRange, TrackStart, close_len, piece_head_len,
-    write_close, write_piece_head,
+    RemovedPiece, SHORT_CLOSE_VERSION, ShortClose, TAIL_LEN, Tail, TrackHash, TrackRange,
+    TrackStart, close_len, piece_head_len, write_close, write_piece_head,
 };
 use ww_tape::{BlockId, BlockKind, KeyId, MAX_BLOCK_LEN, STATE_KEY_LEN_MAX, SessionTag};
 
@@ -531,7 +531,7 @@ pub(crate) fn close_block(
             incomplete: d.bool(),
         })
         .collect();
-    let close = Close {
+    let mut close = Close {
         reason: CloseReason::Closed,
         hash,
         checkpoint: offsets[0],
@@ -543,6 +543,7 @@ pub(crate) fn close_block(
         ident: d.bool().then(|| ident(d)),
         next: None,
         unlisted_keys_unknown: false,
+        short: None,
     };
     let mut seq = 0u64;
     let removed: Vec<RemovedPiece> = (0..d.below(4))
@@ -556,20 +557,42 @@ pub(crate) fn close_block(
         })
         .collect();
     // 2 tracks, 3 removed rows and the most padding make a close of 1020 bytes: a builder's block stays within 1 KiB
-    let padding = [0, 1, 384][d.below(3)];
-    let mut buf = vec![0u8; close_len(tracks.len(), removed.len()) + padding];
+    let mut padding: usize = [0, 1, 384][d.below(3)];
+    if d.bool() {
+        // a short close: what it rests on lies at or before the close it names
+        let prev = u64::from(d.u16());
+        close.prev = Some(prev);
+        close.short = Some(ShortClose {
+            base: prev.saturating_sub(u64::from(d.u8())),
+            number: 1 + u32::from(d.u8()),
+            tracks: tracks.len() as u32 + u32::from(d.u8()),
+        });
+        padding = padding.saturating_sub(SHORT_LEN);
+    }
+    let short = if close.short.is_some() { SHORT_LEN } else { 0 };
+    let mut buf = vec![0u8; close_len(tracks.len(), removed.len()) + short + padding];
     debug_assert!(buf.len() <= 1024, "a close of {} bytes", buf.len());
     let n = write_close(&mut buf, id, &close, (&tracks, &removed), padding).expect("a valid close");
     buf.truncate(n);
     buf
 }
 
-/// The fields of a close record with `tracks` and `removed` removed pieces.
+/// Bytes a short close holds before its rows: its base, number and count of tracks.
+const SHORT_LEN: usize = 16;
+
+/// Whether the close record `block` is a short one, by its version byte.
+pub(crate) fn is_short(block: &[u8]) -> bool {
+    block.get(4) == Some(&SHORT_CLOSE_VERSION)
+}
+
+/// The fields of a close record, `short` or not, with `tracks` and `removed` removed pieces.
 pub(crate) fn close_fields<'c>(
     d: &mut Draw<'_>,
+    short: bool,
     (tracks, removed): (usize, usize),
     len: &'c [u64],
 ) -> Vec<Field<'c>> {
+    let rows_at = 192 + if short { SHORT_LEN } else { 0 };
     let caps: &'static [u64] = &[u64::MAX, MAX_BLOCK_LEN as u64];
     let mut f = vec![
         Field::new(32, 1, &[1, 2, 3, 4]),
@@ -593,10 +616,17 @@ pub(crate) fn close_fields<'c>(
             ],
         ),
     ];
+    if short {
+        f.extend([
+            Field::new(192, 8, caps),
+            Field::new(200, 4, &[0, 16, u32::MAX as u64]),
+            Field::new(204, 4, &[0, u32::MAX as u64]),
+        ]);
+    }
     // a removed piece's seq: out of order, or one named twice
-    let row = 192 + tracks * 136 + d.below(removed + 1) * 56;
+    let row = rows_at + tracks * 136 + d.below(removed + 1) * 56;
     f.push(Field::new(row, 8, &[0, 1, u64::MAX]));
-    let at = 192 + d.below(tracks + 1) * 136;
+    let at = rows_at + d.below(tracks + 1) * 136;
     f.extend([
         Field::new(at + 12, 4, &[]),
         Field::new(at + 16, 8, len),
@@ -721,7 +751,8 @@ pub fn index(data: &[u8]) -> Vec<u8> {
             let tracks = get(&b, 12, 4) as usize;
             let removed = get(&b, 188, 4) as usize;
             let len = [b.len() as u64];
-            let fields = close_fields(&mut d, (tracks, removed), &len);
+            let short = is_short(&b);
+            let fields = close_fields(&mut d, short, (tracks, removed), &len);
             hit_some(&mut d, &mut b, &fields);
             seal(&mut b);
             b

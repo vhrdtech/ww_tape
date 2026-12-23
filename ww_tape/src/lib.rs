@@ -335,16 +335,18 @@ pub use clock::{Clock, ClockRef};
 pub mod writer;
 #[cfg(feature = "alloc")]
 pub use writer::{
-    CARRIED_BLOCK_LEN, CarryLimit, Closed, CutError, DEFER_WINDOW, GROUP_BYTES_MAX, GroupItem,
-    GroupPut, GroupRefusal, HEAD_ENTRIES, InputError, NearPolicy, Placed, PutWork,
+    CARRIED_BLOCK_LEN, CarryLimit, CloseSync, Closed, CutError, DEFER_WINDOW, GROUP_BYTES_MAX,
+    GroupItem, GroupPut, GroupRefusal, HEAD_ENTRIES, InputError, NearPolicy, Placed, PutWork,
     RELAY_GROUPS_MAX, RELAY_HELD_BYTES_MAX, RELAY_RECORD_OVERHEAD, RemovedRefusal, ResumeError,
     Resumed, SealError, Sealed, SyncPolicy, TapeWriter, UnitChunk, WriteError, WriterOptions,
 };
 
 /// `WWTP`
 pub const MAGIC: [u8; 4] = *b"WWTP";
-/// The format version: 2. Version 1, written up to ww_tape 0.27, lays out the final index otherwise; a reader refuses
-/// a piece of any other version, older or newer ([reader::ReadError::Version]).
+/// The format version: 2. A reader refuses a piece of any other, older or newer ([reader::ReadError::Version]).
+///
+/// Version 1, written up to ww_tape 0.27, lays out the final index otherwise. One block has a version of its own, the
+/// short close ([piece::SHORT_CLOSE_VERSION]).
 pub const VERSION: u8 = 2;
 /// The wire version of this crate's saved types: [Describe] and the types it names.
 ///
@@ -1522,7 +1524,7 @@ impl<'b> Block<'b> {
     /// records of an unknown codec) has its CRC checked whole.
     fn is_unchecked(&self) -> bool {
         self.flags & FLAG_PAYLOAD_UNCHECKED != 0
-            && (self.version != VERSION || matches!(self.kind, BlockKind::Other(_)))
+            && (!self.version_known() || matches!(self.kind, BlockKind::Other(_)))
     }
 
     /// The records parse to the end and are as many as the header says.
@@ -1737,10 +1739,16 @@ impl<'b> Block<'b> {
         }
     }
 
+    /// Whether the block is of a version this reader reads: [VERSION], or [piece::SHORT_CLOSE_VERSION] for a close.
+    pub(crate) fn version_known(&self) -> bool {
+        self.version == VERSION
+            || (self.version == piece::SHORT_CLOSE_VERSION && self.kind == BlockKind::Close)
+    }
+
     /// Whether this reader knows the block's body: its version and kind, and for a coded body the codec. A block it
     /// doesn't know has no [records](Self::records) for it and is skipped.
     pub fn body_known(&self) -> bool {
-        self.version == VERSION
+        self.version_known()
             && !matches!(self.kind, BlockKind::Other(_) | BlockKind::Parity)
             && (!self.is_coded() || self.coded().is_some_and(|c| c.codec.is_known()))
     }

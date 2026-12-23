@@ -36,6 +36,7 @@ use crate::index::{
     HEAD_LEN_PREFIX, INDEX_LEN_MAX, IndexBlock, IndexEntry, IndexError, IndexKind, ListKey,
     TrackList,
 };
+use crate::piece::rows::{CloseRows, Gathered};
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
     Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedPiece, TAIL_LEN, Tail,
@@ -366,7 +367,14 @@ pub struct PieceInfo {
     pub end: u64,
     /// The piece's head as read, or its place left for the first read that needs it ([TapeReader::head]).
     head: HeadState,
+    /// The piece's close in force and the row of each of its tracks, those of a short close ([Close::short]) gathered
+    /// from the closes it rests on.
     pub close: Option<(Close, Vec<TrackRange>)>,
+    /// The close is a short one and a close it rests on doesn't read: [Self::close] lacks rows. The blocks of the piece
+    /// still read, and a writer going on after the close writes a full one.
+    pub rows_lost: bool,
+    /// The rows of a short close with the closes they go back to
+    short_rows: Option<CloseRows>,
     /// The pieces of the chain the close names as removed on purpose, ascending by sequence number; empty without a
     /// close.
     pub removed: Vec<RemovedPiece>,
@@ -539,6 +547,8 @@ impl PieceInfo {
             end,
             head,
             close,
+            rows_lost,
+            short_rows,
             removed,
             close_error,
             close_offset,
@@ -562,6 +572,8 @@ impl PieceInfo {
             end: *end,
             head: head.clone(),
             close: close.clone(),
+            rows_lost: *rows_lost,
+            short_rows: short_rows.clone(),
             removed: removed.clone(),
             close_error: *close_error,
             close_offset: *close_offset,
@@ -616,6 +628,8 @@ impl PieceInfo {
             end: start,
             head: HeadState::Read(HeadRead::default()),
             close: None,
+            rows_lost: false,
+            short_rows: None,
             removed: Vec::new(),
             close_error: None,
             close_offset: None,
@@ -634,6 +648,11 @@ impl PieceInfo {
             close_end: None,
             final_heads: Kept::default(),
         }
+    }
+
+    /// The rows of a short close with the closes they go back to; None for a full one, or when they are lost.
+    pub(crate) fn short_rows(&self) -> Option<&CloseRows> {
+        self.short_rows.as_ref()
     }
 
     /// Take the good close record `block` at `offset` in the piece, met by a scan: the piece's close from here on.
@@ -870,6 +889,17 @@ impl<S: ByteSource> TapeReader<S> {
     ///
     /// When [OpenOptions::layout] is not [valid](Layout::is_valid).
     pub fn open_with(src: S, options: OpenOptions) -> R<Self, S> {
+        let mut r = Self::find_pieces(src, options)?;
+        let mut pieces = core::mem::take(&mut r.pieces);
+        for p in &mut pieces {
+            r.gather_rows(p)?;
+        }
+        r.pieces = pieces;
+        Ok(r)
+    }
+
+    /// [Self::open_with], the rows of a short close as its record holds them.
+    fn find_pieces(src: S, options: OpenOptions) -> R<Self, S> {
         let len = src.size().map_err(ReadError::Source)?;
         let front = src.start().map_err(ReadError::Source)?.min(len);
         let check_payloads = options.check_payloads.checks(&src);
@@ -937,6 +967,67 @@ impl<S: ByteSource> TapeReader<S> {
         rev.reverse();
         r.pieces = rev;
         Ok(r)
+    }
+
+    /// Take piece `i` by its blocks from its start, as a piece no tail ends: for a closed piece whose final index
+    /// doesn't read ([Self::entries]), as a power failure leaves one that lost a page of its last append
+    /// ([CloseSync::LeftToOs](crate::CloseSync::LeftToOs)).
+    ///
+    /// The piece then ends at the first bytes that are no block of it ([PieceInfo::cut]), its close is the last one
+    /// whole before them, and its entries are those of the blocks up to there. A piece not found by its tail, or of
+    /// another version, stays as it is.
+    pub fn walk_piece(&mut self, i: usize) -> R<(), S> {
+        let p = self.pieces.get(i).ok_or(ReadError::NoPiece(i))?;
+        if p.found != Found::Tail || p.version.is_some() {
+            return Ok(());
+        }
+        let start = p.start;
+        let found = self.scan(
+            start,
+            p.end,
+            PieceInfo::new(start, Found::Scan { scanned: 0 }),
+        )?;
+        let Some(mut walked) = found.into_iter().next() else {
+            return Ok(());
+        };
+        self.gather_rows(&mut walked)?;
+        if let Some(p) = self.pieces.get_mut(i) {
+            *p = walked;
+        }
+        Ok(())
+    }
+
+    /// Gather the rows of `p`'s short close from the closes it rests on ([crate::piece::rows]): each is read once, at
+    /// most 15 for each hexadecimal digit of its number.
+    fn gather_rows(&self, p: &mut PieceInfo) -> R<(), S> {
+        let (Some((close, rows)), Some(at)) = (&mut p.close, p.close_offset) else {
+            return Ok(());
+        };
+        let Some(short) = close.short else {
+            return Ok(());
+        };
+        let mut found = Gathered::from(at, short, rows);
+        // each close lies before the one resting on it
+        while let Some(off) = found.next() {
+            let Some(abs) = p.start.checked_add(off) else {
+                break;
+            };
+            let Ok((b, _)) = self.good_block(abs, p.end)? else {
+                break;
+            };
+            let Ok(c) = CloseBlock::read(&b.block()) else {
+                break;
+            };
+            if c.close().ident != close.ident || !found.take(&c.close(), c.tracks()) {
+                break;
+            }
+        }
+        p.short_rows = found.whole();
+        match &p.short_rows {
+            Some(whole) => *rows = whole.rows().collect(),
+            None => p.rows_lost = true,
+        }
+        Ok(())
     }
 
     /// Length of the byte source.
@@ -1637,7 +1728,7 @@ impl<S: ByteSource> TapeReader<S> {
             // a block of another version that goes on with the data starts a piece of that version: its blocks
             // would read as ones this reader skips; stale data of another version is judged by its session first
             if let Some((b, _)) = &taken
-                && b.block().version != crate::VERSION
+                && !b.block().version_known()
             {
                 if replaces {
                     piece.replaced.pop();

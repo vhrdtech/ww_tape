@@ -95,6 +95,7 @@ mod resume;
 mod sample_codecs;
 mod series;
 mod series_flags;
+mod short_closes;
 mod state_lists;
 mod stretches;
 mod tails;

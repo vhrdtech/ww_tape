@@ -23,7 +23,7 @@
 
 use alloc::vec::Vec;
 
-use super::{End, TapeWriter, WriteError};
+use super::{End, Fits, TapeWriter, WriteError};
 use crate::index::{IndexBlock, IndexError, IndexKind, IndexPolicy};
 use crate::piece::{
     APPEND_HEAD_LEN, CloseBlock, ContentHash, Integrity, PieceHeadBlock, PieceId, PieceIdent,
@@ -120,9 +120,7 @@ impl<B: ByteSource> Src<'_, B> {
         // no writer of this format writes a block of another version; a kind this build doesn't know marked
         // FLAG_PAYLOAD_UNCHECKED reads unchecked, and its CRCs can't be filled without knowing where they go
         let unchecked = block.flags & crate::FLAG_PAYLOAD_UNCHECKED != 0;
-        if block.version != crate::VERSION
-            || (matches!(block.kind, BlockKind::Other(_)) && unchecked)
-        {
+        if !block.version_known() || (matches!(block.kind, BlockKind::Other(_)) && unchecked) {
             return Err(damaged());
         }
         Ok(block.kind)
@@ -344,8 +342,12 @@ impl<S: TapeSink> TapeWriter<S> {
             None => End::Close(close.reason),
         };
         self.removed.clone_from(&removed);
-        let fits = (at, end.saturating_sub(at));
-        let (closed, close_at, close) = self.write_end(how, summary, Some(fits))?;
+        let fits = Fits {
+            at,
+            len: end.saturating_sub(at),
+            short: close.short.is_some(),
+        };
+        let (closed, close_at, close) = self.write_end(how, summary, Some(&fits))?;
         let sealed = Sealed {
             hash: closed.hash,
             len: end,

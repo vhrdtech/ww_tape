@@ -8,7 +8,8 @@
 //! With flips anywhere in the piece (mode bit 1), only the reader's and the resume's own checks hold: no panic, closes
 //! listed oldest first, each naming the one before.
 //!
-//! Input: a mode byte (bit 0 aligned, bit 1 flips anywhere, bits 2 to 3 the appends after the first close: 1 to 4),
+//! Input: a mode byte (bit 0 aligned, bit 1 flips anywhere, bits 2 to 3 the appends after the first close: 1 to 4,
+//! bit 7 a first session on [MORE_TRACKS] more tracks, so the closes after it are short ones),
 //! a byte per append (bits 0 to 2 its record blocks; none closes with a close summary alone), a cut (u16 little endian, modulo the last append's length + 1),
 //! then flips of three bytes each (an offset, u16 little endian, modulo the bytes they may touch, and the bits).
 use ww_tape::piece::{Close, OwnerId, PieceHead, PieceId, PieceIdent};
@@ -88,11 +89,41 @@ fn reopen(
     TapeWriter::resume_on(sink, options(aligned))
 }
 
-/// The piece the input says, closed after each append: its bytes and its closes, oldest first.
-pub(crate) fn build(aligned: bool, appends: &[u8]) -> (Vec<u8>, Vec<Made>) {
-    let first = defs(None);
+/// How many tracks the first session of a piece writes on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FirstTracks {
+    /// One
+    One,
+    /// [MORE_TRACKS] more
+    Many,
+}
+
+/// Tracks of a first session whose rows fill more than one 4 KiB page of its close.
+const MORE_TRACKS: u32 = 40;
+
+/// Write a records block on each of [MORE_TRACKS] tracks on `w`, on the clock of `defs`.
+fn more_tracks(
+    w: &mut TapeWriter<MemSink>,
+    (defs, clock, _): &mut (Definitions, ClockNum, TrackNum),
+) {
+    for n in 0..MORE_TRACKS {
+        let t = defs
+            .define_track(track(10 + n, *clock))
+            .expect("the track holds");
+        w.write_block(defs, &records(w.next_id(), *clock, t, 0))
+            .expect("a records block writes");
+    }
+}
+
+/// The piece the input says, closed after each append: its bytes and its closes, oldest first. Its first
+/// session writes on the tracks `tracks` says.
+pub(crate) fn build(aligned: bool, tracks: FirstTracks, appends: &[u8]) -> (Vec<u8>, Vec<Made>) {
+    let mut first = defs(None);
     let mut w = begin(aligned, 2);
     append(&mut w, &first, 0, 3);
+    if tracks == FirstTracks::Many {
+        more_tracks(&mut w, &mut first);
+    }
     let (mut bytes, first) = close(w);
     let mut made = vec![first];
     let mut tick = 3;
@@ -188,7 +219,7 @@ fn torn_record(bytes: &[u8], cut: usize) -> usize {
 
 /// A piece closed twice, the second close naming a close summary: a seed of the readers.
 pub(crate) fn summarized() -> Vec<u8> {
-    let (bytes, _) = build(false, &[2]);
+    let (bytes, _) = build(false, FirstTracks::One, &[2]);
     let (mut w, resumed) = reopen(&bytes, false).expect("a closed piece reopens");
     append(&mut w, &defs(Some(&resumed)), 10, 1);
     let tape = w.sink().tape();
@@ -219,13 +250,18 @@ pub fn reclose(data: &[u8]) {
     let (mode, rest) = data.split_first().map_or((0, data), |(m, r)| (*m, r));
     let aligned = mode & 1 != 0;
     let anywhere = mode & 2 != 0;
+    let tracks = if mode & 0x80 == 0 {
+        FirstTracks::One
+    } else {
+        FirstTracks::Many
+    };
     let count = usize::from((mode >> 2) & 3) + 1;
     // an append the input leaves out writes no record block
     let appends: Vec<u8> = (0..count)
         .map(|k| rest.get(k).copied().unwrap_or(0))
         .collect();
     let rest = rest.get(count..).unwrap_or_default();
-    let (bytes, made) = build(aligned, &appends);
+    let (bytes, made) = build(aligned, tracks, &appends);
     let (torn, kept) = tear(&bytes, &made, rest, anywhere);
     // the first byte the flips changed, past the end when none did
     let first_flip = torn

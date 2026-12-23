@@ -147,6 +147,27 @@ The two syncs hold whatever the sync policy. A disk may write pages out of order
 behind blocks that never reached the disk. The sync in step 2 rules that out: a close found whole names only bytes that
 were on the disk before it. A file without a whole close and tail at its end was never closed.
 
+### A close left to the system
+
+Two syncs take 10 to 30 ms on a common disk. A program that runs for one log line would spend most of its time on
+them. [`CloseSync::LeftToOs`] in [`WriterOptions::close_sync`] leaves both out:
+
+| [`CloseSync`] | The close | A power failure right after it loses |
+|---|---|---|
+| [`CloseSync::Synced`], the default | waits for the disk twice | nothing |
+| [`CloseSync::LeftToOs`] | returns once the system has the bytes | what the system had not written yet |
+
+The end of the process loses nothing either way: the system holds the bytes. After a power failure, pages written
+since the last sync may be missing in any order, so a hole may lie before good blocks.
+
+- A reader reads the piece up to the hole. Under a whole tail the [[final index]] may have the hole:
+  [`TapeReader::walk_piece`] then takes the piece by its blocks.
+- A [[resume]] that would cut good blocks behind the hole refuses, and leaves every byte as it was. The application
+  then starts a new tape beside it.
+
+So use it for data whose newest seconds may go, such as the log of a short command. A cut always syncs, because the
+next piece rests on the one before. [`TapeWriter::sync`] still syncs at once, for a line that must not go.
+
 ### Appending to a closed file
 
 [`writer::append`] opens a closed file again and adds a new piece after the last one, in a new [[session]]. The pieces

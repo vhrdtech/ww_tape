@@ -81,6 +81,7 @@ use alloc::vec::Vec;
 
 use super::{InputError, ResumeError, TapeWriter, WriteError, WriterOptions};
 use crate::index::{IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural};
+use crate::piece::rows::CloseRows;
 use crate::piece::{
     AppendHead, Close, CloseBlock, CloseReason, PieceHeadBlock, TAIL_LEN, Tail, TrackRange,
     TrackStart, Walked, hash_block, walk_piece,
@@ -1202,11 +1203,9 @@ impl<S: TapeSink> TapeWriter<S> {
                 if let Some((tail, c)) = closes.get(&s.at) {
                     // a close kept read whole: its removed pieces go on in the next close
                     let b = Block::read(&buf).map_err(WriteError::Block)?;
-                    let removed = CloseBlock::read(&b)
-                        .map_err(WriteError::Index)?
-                        .removed()
-                        .collect();
-                    w.closed_by(s.at, *tail, c, removed);
+                    let held = CloseBlock::read(&b).map_err(WriteError::Index)?;
+                    w.closed_by(s.at, *tail, c, held.removed().collect());
+                    w.rows_at_close(s.at, c, held.tracks());
                 }
                 w.replay_good(s.at, &buf)?;
                 w.twice.saw(&buf);
@@ -1296,6 +1295,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.set_level(head.integrity);
         self.indexer.start(tracks);
         self.indexer.seed_close(&b.rows);
+        self.closed_rows = Some(b.known.clone());
         self.indexer.puts_before(b.puts.clone());
         self.head = Some((*head, tracks.clone()));
         // the close says whether its writer met bytes it couldn't read, which the writer here doesn't read again
@@ -1484,6 +1484,8 @@ pub(crate) struct Base {
     tail_at: u64,
     close: Close,
     rows: Vec<TrackRange>,
+    /// Those rows with the closes they go back to, for the next close
+    known: CloseRows,
     head: (crate::piece::PieceHead, Vec<TrackStart>),
     /// The close record's id: the session, and the seq of the last counted block before it.
     id: crate::BlockId,
@@ -1530,8 +1532,9 @@ fn read_layout<S: TapeSink>(
     let end = p.end;
     let head = reader.head(0).map_err(WriteError::Read)?;
     let closed = match (p.closed_end(), &p.close, p.close_offset, &head.head) {
+        // a close whose rows go back to one that doesn't read is no base: the piece is read from its start
         (Some(closed_end), Some((close, rows)), Some(close_at), Some(head))
-            if close.next.is_none() =>
+            if close.next.is_none() && !p.rows_lost =>
         {
             Some((closed_end, *close, rows.clone(), close_at, head.clone()))
         }
@@ -1594,6 +1597,10 @@ fn read_layout<S: TapeSink>(
                 counted: listed
                     .as_ref()
                     .map_or(!rows.is_empty(), |l| l.iter().any(|e| !e.repeat)),
+                known: p
+                    .short_rows()
+                    .cloned()
+                    .unwrap_or_else(|| CloseRows::full(close_at, rows.iter().copied())),
                 rows,
                 head,
                 id,

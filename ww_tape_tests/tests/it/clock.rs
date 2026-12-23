@@ -126,7 +126,7 @@ fn default_options_are_equal() {
 }
 
 /// A [MemSink] that counts its syncs.
-struct Syncs(MemSink, Arc<AtomicU64>);
+pub(crate) struct Syncs(pub(crate) MemSink, pub(crate) Arc<AtomicU64>);
 
 impl ww_tape::TapeSink for Syncs {
     type Error = ww_tape::MemError;
