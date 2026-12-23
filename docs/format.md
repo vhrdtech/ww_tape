@@ -727,6 +727,17 @@ Definitions sit in records blocks of their own, with no record of another track.
 `DEFINITION_BLOCK_LEN` (64 KiB), unless one record is longer. A definition or a state item is at most
 `STATE_ITEM_MAX` (67,108,722) bytes: one that long fills a block of `MAX_BLOCK_LEN` alone.
 
+A bundle, a schema or a typed item's value may take all of that, as ShrinkWrap's lengths have up to 32 bits:
+
+| ww_tape | Longest part of a definition it writes | Reads longer ones |
+|---|---|---|
+| with `std` | what `STATE_ITEM_MAX` leaves | yes |
+| without `std`, as in firmware | 65,535 bytes | yes |
+| 0.30.1 and 0.31.0 | 65,535 bytes | yes |
+
+The bytes of a shorter definition are the same in all of them. A longer one is refused when it is defined, with its
+length in the error (`DescribeError::TooLong`).
+
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
 `Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line

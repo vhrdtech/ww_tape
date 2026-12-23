@@ -427,8 +427,10 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   hold is refused.
 - A state item is put again only where the same item does not lie close behind.
 - The index lists state records, so a reader looks state up anywhere, damage included.
+- A definition holds up to `STATE_ITEM_MAX` bytes, 65,535 a part without `std`; a longer one is refused when defined.
 - Lives in: `ww_tape::describe`, `ww_tape::open` (`Definitions`), `ww_tape::state`, `ww_tape::reader::state`.
-- Tested: `definitions.rs`, `puts.rs`; fuzz target `tape-state-hostile`; bench `tracks`.
+- Tested: `definitions.rs`, `puts.rs`, `long_bundles.rs`; fuzz targets `tape-state-hostile`, `tape-records-hostile`;
+  bench `tracks`.
 - Docs: [Definitions](docs/definitions.md#what-a-definition-says),
   [State tracks](docs/tape.md#state-tracks-and-near-use).
 

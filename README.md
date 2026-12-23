@@ -31,7 +31,8 @@ SD card in a data logger.
 
 With the `alloc` feature, `ww_tape` is `no_std` and builds for `wasm32-unknown-unknown`. It then has the positional
 reader, the writers and the piece chain on a sink of the caller's. The `std` feature (the default) adds memory sinks, the
-system clock, reading blocks from a stream and owned definitions.
+system clock, reading blocks from a stream and owned definitions. With it, a part of a definition, such as an API bundle,
+may also be longer than 65,535 bytes.
 
 `ww_tape_fs` writes files and holds everything that names a path. Both crates depend on
 [shrink_wrap](https://github.com/romixlab/shrink_wrap), [exact_units](https://github.com/romixlab/exact_units) and

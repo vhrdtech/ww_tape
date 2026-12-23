@@ -1115,9 +1115,6 @@ impl<S: TapeSink> TapeWriter<S> {
         let d = Describe::Item(item.clone());
         crate::open::check_wire_line(&d)?;
         let bytes = crate::open::encode(&d)?;
-        if bytes.len() > STATE_ITEM_MAX {
-            return Err(DescribeError::TooLong { len: bytes.len() }.into());
-        }
         let rule = self.definitions_rule();
         let mut cands = Vec::new();
         let bundle: Vec<u8> = item.ty.bundle.iter().filter_map(Result::ok).collect();

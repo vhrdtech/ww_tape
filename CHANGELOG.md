@@ -8,12 +8,14 @@ benchmarks, golden files and book pages.
 
 ### Features
 
+- API bundles, schemas and typed items over 65,535 bytes can be written; 0.30.1 reads them too (TRACK-3).
 - A resume that cannot cut a torn end goes on past it where the layout has gaps (`Resumed::padded_to`, WRITE-2).
 
 ### Fixes
 
 - A prefix walk reads on past a torn block that names more bytes than the file has left (FMT-7).
 - An unclosed piece with a damaged older index block tells the gaps, copies and torn groups before it (FMT-4).
+- A definition no block holds is refused when it is defined, with its size, before it is encoded (TRACK-3).
 
 ## [0.31.0] - 2026-12-23
 
