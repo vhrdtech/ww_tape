@@ -2,11 +2,12 @@
 //! decoded length and the describe records of a layout.
 
 use super::{Draw, HEADER_FIELDS, HEADER_LEN, LEN_FIELD, SESSION, definition, hit, seal};
+use shrink_wrap::prelude::RefVec;
 use ww_tape::body::DECODED_BODY_MAX;
 use ww_tape::lz4::{lz4_encode, lz4_max_len};
 use ww_tape::{
-    BlockKind, Describe, GAP_MAX_MAX, GAP_PROBES_MAX, Layout, MAX_BLOCK_CLOCKS, MAX_BLOCK_LEN,
-    Producer, SD_GAP_MAX,
+    BlockKind, Describe, FullVersion, GAP_MAX_MAX, GAP_PROBES_MAX, Layout, MAX_BLOCK_CLOCKS,
+    MAX_BLOCK_LEN, Producer, SD_GAP_MAX, Schema, TypeRef, TypedItem, Version, WireVersion,
 };
 
 /// One varint of the body, as written or with a hostile value.
@@ -49,7 +50,40 @@ fn slot_bits(n: u64) -> u32 {
     }
 }
 
-/// A definition track-0 item: a producer, or a layout with hostile gap rules.
+/// A bundle, a schema or a typed item, which hold byte strings of up to [ww_tape::STATE_ITEM_MAX] bytes. Half the time
+/// the item's last bytes, where its lengths lie, take hostile values: lengths of up to 32 bits over a few bytes.
+fn byte_string_item(d: &mut Draw<'_>) -> Vec<u8> {
+    let hash = [0x5a; 32];
+    let text = vec![d.u8(); d.below(256)];
+    let hash = RefVec::Slice { slice: &hash };
+    let bytes = RefVec::Slice { slice: &text };
+    let mut item = definition(&match d.below(3) {
+        0 => Describe::Bundle { hash, bytes },
+        1 => Describe::Schema(Schema {
+            hash,
+            media_type: "hostile",
+            bytes,
+        }),
+        _ => Describe::Item(TypedItem {
+            ty: TypeRef {
+                bundle: hash,
+                krate: FullVersion::new("hostile", Version::new(0, 1, 0)),
+                path: "Hostile",
+                wire: Some(WireVersion::new(1, 0)),
+            },
+            value: bytes,
+        }),
+    });
+    if d.bool() {
+        let hit = d.range(1, 8);
+        for b in item.iter_mut().rev().take(hit) {
+            *b = d.u8();
+        }
+    }
+    item
+}
+
+/// A definition track-0 item: a producer, a layout with hostile gap rules, or a [byte_string_item].
 fn describe_item(d: &mut Draw<'_>) -> Vec<u8> {
     let caps: &[u64] = &[
         u64::from(GAP_MAX_MAX),
@@ -58,7 +92,11 @@ fn describe_item(d: &mut Draw<'_>) -> Vec<u8> {
         512,
         4096,
     ];
-    let d = if d.bool() {
+    let kind = d.below(3);
+    if kind == 2 {
+        return byte_string_item(d);
+    }
+    let d = if kind == 1 {
         Describe::Producer(Producer::new("hostile"))
     } else {
         let mut v = || exact_units::Bytes::new(d.value(32, caps, &[]) as u32);

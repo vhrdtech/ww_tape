@@ -63,7 +63,8 @@ pub enum DescribeError {
     /// An [Epoch](crate::ClockOrigin::Epoch) clock without its epoch link: a map from it to the previous epoch's
     /// clock ([ClockMap::is_epoch_link](crate::ClockMap::is_epoch_link)).
     EpochUnmapped { clock: ClockNum },
-    /// A record longer than a block can be, or a definition or state item longer than [STATE_ITEM_MAX].
+    /// A record longer than a block can be, or a definition or state item longer than [STATE_ITEM_MAX]
+    /// (without `std`: a definition with a part longer than 65,535 bytes).
     TooLong { len: usize },
     /// A producer or layout definition: those are the writer's own ([crate::WriterOptions]).
     WriterOwned,
@@ -220,10 +221,19 @@ impl core::fmt::Display for DescribeError {
                 f,
                 "track {track}: record on clock {clock}, the track counts clock {track_clock}"
             ),
-            Self::TooLong { len } => write!(
-                f,
-                "item of {len} bytes is longer than a block, or than a state item may be ({STATE_ITEM_MAX})"
-            ),
+            Self::TooLong { len } => {
+                write!(
+                    f,
+                    "item of {len} bytes is longer than a block, or than a state item may be ({STATE_ITEM_MAX})"
+                )?;
+                if cfg!(feature = "std") {
+                    return Ok(());
+                }
+                write!(
+                    f,
+                    ", or a part of it than a build without std takes (65535)"
+                )
+            }
             Self::WriterOwned => write!(
                 f,
                 "the producer and the layout are the writer's own (WriterOptions), not definitions to hold"
@@ -437,20 +447,44 @@ pub(crate) fn relation_columns_read(c: &crate::Chunk<'_>) -> Result<(), Describe
 }
 
 /// `d` encoded, into a buffer grown until it fits.
+///
+/// Longer than [STATE_ITEM_MAX] it is refused with its size ([DescribeError::TooLong]), before a buffer is made where
+/// its byte strings alone are longer. Without `std` a part longer than 65,535 bytes is refused the same way.
 pub fn encode(d: &Describe<'_>) -> Result<Vec<u8>, DescribeError> {
-    let mut buf = vec![0u8; 1024];
+    let least = byte_strings_len(d);
+    if least > STATE_ITEM_MAX {
+        return Err(DescribeError::TooLong { len: least });
+    }
+    // room for the other fields of most definitions
+    let mut buf = vec![0u8; least.saturating_add(1024)];
     loop {
         match d.to_ww_bytes(&mut buf).map(<[u8]>::len) {
+            Ok(len) if len > STATE_ITEM_MAX => return Err(DescribeError::TooLong { len }),
             Ok(len) => {
                 buf.truncate(len);
                 return Ok(buf);
             }
-            Err(_) if buf.len() < MAX_BLOCK_LEN => {
+            // without shrink_wrap's len32 (no std)
+            Err(shrink_wrap::Error::LenTooLong) if least > usize::from(u16::MAX) => {
+                return Err(DescribeError::TooLong { len: least });
+            }
+            // twice a block holds the longest item and the lengths that wait at the buffer's end
+            Err(_) if buf.len() < MAX_BLOCK_LEN.saturating_mul(2) => {
                 let n = buf.len().saturating_mul(2);
                 buf.resize(n, 0);
             }
             Err(e) => return Err(DescribeError::Encode(e)),
         }
+    }
+}
+
+/// The bytes of `d`'s byte strings: what its encoding takes at least. 0 for a definition whose fields are short.
+fn byte_strings_len(d: &Describe<'_>) -> usize {
+    match d {
+        Describe::Bundle { hash, bytes } => hash.len().saturating_add(bytes.len()),
+        Describe::Schema(s) => s.bytes.len(),
+        Describe::Item(i) => i.value.len(),
+        _ => 0,
     }
 }
 

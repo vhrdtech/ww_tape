@@ -52,6 +52,7 @@ mod keyed_carry;
 mod keyed_carry_torn;
 mod keyed_groups;
 mod lock;
+mod long_bundles;
 mod mapped;
 mod media;
 mod mem_pieces;

@@ -6,6 +6,14 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- API bundles, schemas and typed items over 65,535 bytes can be written; 0.30.1 reads them too (TRACK-3).
+
+### Fixes
+
+- A definition no block holds is refused when it is defined, with its size, before it is encoded (TRACK-3).
+
 ## [0.31.1] - 2026-12-23
 
 ### Features
