@@ -1058,6 +1058,28 @@ fn seal_seeds() -> Vec<Seed> {
     out
 }
 
+/// Inputs of `tape-records-hostile`: a block of one bundle, schema or typed item as written, then with lengths longer
+/// than 16 bits over its 200 bytes. The zeros past an input's end leave the rest as written.
+fn byte_string_seeds() -> Vec<Seed> {
+    let mut out = vec![];
+    for (kind, name) in [(0, "bundle"), (1, "schema"), (2, "item")] {
+        // definitions, one clock, one record, a byte string item of `kind`, 200 bytes of text
+        let whole = vec![1, 0, 0, 1, 0, 2, 0, b'a', 200, 0, kind, 0];
+        for (lengths, hit) in [
+            ("", &[][..]),
+            ("-long-lengths", &[1, 3, 0, 0xff, 0xff, 0xff]),
+        ] {
+            let bytes = [&whole[..], hit].concat();
+            out.push(seed(
+                "tape-records-hostile",
+                format!("bytes-{name}{lengths}"),
+                bytes,
+            ));
+        }
+    }
+    out
+}
+
 /// Every seed file of every target.
 pub fn all() -> Vec<Seed> {
     let mut out = vec![];
@@ -1084,6 +1106,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(reclose_seeds());
     out.extend(stores_seeds());
     out.extend(seal_seeds());
+    out.extend(byte_string_seeds());
     out.extend(chain_seeds());
     out.extend(torn_carry_seeds());
     out.extend(carried_tape_seeds());

@@ -1,7 +1,8 @@
 //! The hostile builders: the same input gives the same bytes, and the CRCs are good often enough for the decoders'
 //! deeper paths to run.
 
-use ww_tape::{Block, block_len};
+use shrink_wrap::DeserializeShrinkWrap;
+use ww_tape::{Block, Describe, block_len};
 use ww_tape_fuzz::hostile;
 
 /// A hostile builder: input to block or file.
@@ -203,4 +204,29 @@ fn bytes_chains_reach_every_outcome() {
         seen.iter().all(|n| *n > 0),
         "read, absent, damaged, mismatch: {seen:?}"
     );
+}
+
+/// The seeds of byte string definitions build blocks whose definition reads whole as written, and is refused with
+/// lengths past its bytes.
+#[test]
+fn byte_string_definitions_reach_the_decoder() {
+    let seeds = ww_tape_fuzz::seeds::all();
+    let mut read = 0;
+    for s in seeds.iter().filter(|s| s.name.starts_with("bytes-")) {
+        let bytes = hostile::records(&s.bytes);
+        let block = Block::read(&bytes).unwrap();
+        let items: Vec<_> = block.records().map(|r| r.unwrap().item).collect();
+        assert_eq!(items.len(), 1, "{}", s.name);
+        let len = match Describe::from_ww_bytes(items[0]) {
+            Ok(Describe::Bundle { bytes, .. }) => Some(bytes.len()),
+            Ok(Describe::Schema(s)) => Some(s.bytes.len()),
+            Ok(Describe::Item(i)) => Some(i.value.len()),
+            Ok(d) => panic!("{}: read as {d:?}", s.name),
+            Err(_) => None,
+        };
+        let want = (!s.name.ends_with("-long-lengths")).then_some(200);
+        assert_eq!(len, want, "{}", s.name);
+        read += 1;
+    }
+    assert_eq!(read, 6);
 }

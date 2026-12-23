@@ -25,6 +25,21 @@ fn blocks(mut f: &[u8]) -> Vec<&[u8]> {
     out
 }
 
+/// Read the definition `item`: a byte string it hands out lies in the item.
+fn describe(item: &[u8]) {
+    let bytes = match Describe::from_ww_bytes(item) {
+        Ok(Describe::Bundle { bytes, .. }) => bytes.len(),
+        Ok(Describe::Schema(s)) => s.bytes.len(),
+        Ok(Describe::Item(i)) => i.value.len(),
+        _ => return,
+    };
+    assert!(
+        bytes < item.len(),
+        "{bytes} bytes out of an item of {}",
+        item.len()
+    );
+}
+
 /// Every record of a block read or salvaged, its coded body decoded, its describe records decoded.
 fn records_of(b: &[u8]) {
     let Ok(block) = Block::salvage(b) else {
@@ -37,14 +52,14 @@ fn records_of(b: &[u8]) {
     );
     for r in block.records().flatten() {
         if r.at.is_none() {
-            let _ = Describe::from_ww_bytes(r.item);
+            describe(r.item);
         }
     }
     let mut plain = Vec::new();
     if let Ok(decoded) = block.decode(&mut plain) {
         for r in decoded.records().flatten() {
             if r.at.is_none() {
-                let _ = Describe::from_ww_bytes(r.item);
+                describe(r.item);
             }
         }
     }
