@@ -26,6 +26,13 @@
 //! append head that names a whole close and tail, naming no next piece, are the piece going on: the resume keeps that
 //! close and goes on after them.
 //!
+//! A sink that refuses to cut bytes in use ([TapeSink::refuses_cut], a file a reader maps on Windows) gets the piece
+//! going on past the torn end, in the same session, when the layout the piece names has gaps: the bytes stay, FFh bytes
+//! fill up to the next multiple of [Layout::resume_align](crate::Layout::resume_align), and a reader takes both for a
+//! gap. The sink's error comes back instead, the bytes as they were, where a reader would not find the blocks after
+//! them: past [Layout::gap_max](crate::Layout::gap_max), before a layout record is kept, right after a tail (an append
+//! head follows its tail), and where the bytes hold chunks of a torn unit, which would be written twice.
+//!
 //! Else the piece is kept up to the end of its last good block, counted or not: the puts after the last counted block
 //! stay. What ends a piece (the final index, a close without its tail) is dropped: the piece is open again, and so are
 //! puts at the end that belong with a block after them ([FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT)): that call is given
@@ -64,6 +71,8 @@
 //!
 //! Every length and offset read back goes through [FromFile] and a cap ([crate::MAX_BLOCK_LEN]) or the piece's end;
 //! the walk moves on at least one byte a step, so it ends within the piece's length.
+
+mod pad;
 
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
@@ -160,6 +169,11 @@ pub struct Resumed {
     /// Bytes dropped after them: the end of a piece (final index, close, tail), and whatever the reader didn't take
     /// (a cut block, damage, stale data).
     pub dropped_bytes: u64,
+    /// Where the writer goes on when the sink refused to cut the bytes dropped ([TapeSink::refuses_cut]): they stay in
+    /// the piece as a gap, padded up to this place, a multiple of [Layout::resume_align](crate::Layout::resume_align).
+    /// The blocks of puts of [Self::dropped_run] then stay too, listed as any put read before a gap, those of a group
+    /// not. None when the bytes were cut, or there were none.
+    pub padded_to: Option<u64>,
     /// Where the reader stopped taking blocks before the end of the bytes ([crate::PieceInfo::cut]).
     pub cut: Option<u64>,
     /// The kept blocks the index lists, in file order, offsets from the piece's start: what the final index will
@@ -198,6 +212,7 @@ impl Resumed {
         Self {
             kept_bytes: bytes,
             dropped_bytes: 0,
+            padded_to: None,
             cut: None,
             entries: Vec::new(),
             ended: None,
@@ -301,11 +316,47 @@ struct Layout {
     entries: BTreeMap<u64, Vec<IndexEntry>>,
     gaps: BTreeMap<u64, u64>,
     end: u64,
+    /// The resume places of a layout with gaps ([Layout::resume_align](crate::Layout::resume_align)), else 0
+    align: u64,
+    /// Its longest gap ([Layout::gap_max](crate::Layout::gap_max))
+    gap_max: u64,
 }
 
 impl Layout {
-    /// The step at `at` (before [Self::end]), its header read from `src`.
+    /// The step at `at` (before [Self::end]): a torn block, and bytes no block explains, end where a resume that
+    /// could not cut them went on ([pad::went_on_in]).
     fn step<S: TapeSink>(&self, src: &S, at: u64) -> Result<Step, WriteError<S::Error>> {
+        let step = self.step_stated(src, at)?;
+        if self.align == 0 || self.gaps.contains_key(&at) || self.entries.contains_key(&at) {
+            return Ok(step);
+        }
+        // a gap starts at the step or before it, so its end lies within the longest one from here
+        let end = step
+            .end()
+            .min(at.saturating_add(self.gap_max).saturating_add(1));
+        let Some(to) = pad::went_on_in(src, at, end, self.end, self.align)? else {
+            return Ok(step);
+        };
+        if block_of(src, &step)?.is_some_and(|b| Block::read(&b).is_ok()) {
+            return Ok(step);
+        }
+        Ok(Step {
+            len: to.saturating_sub(at),
+            ..step
+        })
+    }
+
+    /// Whether a writer went on right after a pad at `step`, or at its end when no block explains it.
+    fn went_on<S: TapeSink>(&self, src: &S, step: &Step) -> Result<bool, WriteError<S::Error>> {
+        let at = match step.what {
+            What::Junk => step.end(),
+            What::Block { .. } => step.at,
+        };
+        Ok(self.align > 0 && at < self.end && pad::went_on_at(src, at, self.end, self.align)?)
+    }
+
+    /// The step at `at` as the index, the gaps or the header read from `src` state it.
+    fn step_stated<S: TapeSink>(&self, src: &S, at: u64) -> Result<Step, WriteError<S::Error>> {
         let left = self.end.saturating_sub(at);
         if let Some(&len) = self.gaps.get(&at) {
             return Ok(Step {
@@ -385,6 +436,8 @@ struct KeptEnd {
     /// The blocks marked [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT) after it: a run the block it belongs with never
     /// followed
     run: Option<core::ops::Range<u64>>,
+    /// Whether [Self::run] holds a counted block: a torn unit of chunks
+    run_counted: bool,
 }
 
 impl KeptEnd {
@@ -394,11 +447,36 @@ impl KeptEnd {
         {
             let start = self.run.as_ref().map_or(s.at, |r| r.start);
             self.run = Some(start..s.end());
+            self.run_counted |= s.counted();
             return;
         }
         self.last = s.end();
         self.counted = s.counted();
         self.run = None;
+        self.run_counted = false;
+    }
+
+    /// Where the piece in `sink` of `size` bytes goes on when the bytes after the kept ones stay ([pad::place_after]),
+    /// `layout` the newest the kept blocks name. None when no reader would find it, or [Self::run] holds a counted
+    /// block, which is given again.
+    fn place_past<S: TapeSink>(
+        &self,
+        sink: &S,
+        size: u64,
+        layout: Option<crate::Layout>,
+        options: &WriterOptions,
+    ) -> Result<Option<u64>, WriteError<S::Error>> {
+        if self.run_counted {
+            return Ok(None);
+        }
+        // the puts of the run stay, the layout and the producer may be among them
+        let mut stay = Named::default();
+        stay.take_run(sink, self.run.clone().unwrap_or(self.last..self.last))?;
+        stay.check(options)?;
+        match stay.layout.or(layout) {
+            Some(l) => pad::place_after(sink, self.last, size, &l),
+            None => Ok(None),
+        }
     }
 }
 
@@ -416,7 +494,7 @@ fn good_block_after<S: TapeSink>(
     // the places looked at: a header starting before `end` is read whole, up to `size`
     let end = size.min(from.saturating_add(RESUME_LOOK_MAX));
     let mut probes = 0;
-    let mut window = vec![0u8; JUNK_READ_MAX];
+    let mut window = window_of(size.saturating_sub(from));
     let mut at = from;
     while at < end {
         // at most JUNK_READ_MAX, as min says
@@ -626,9 +704,14 @@ fn rotted_length<S: TapeSink>(
     Ok(Block::read(&bytes).is_ok())
 }
 
+/// A buffer to read `len` bytes through, [JUNK_READ_MAX] of them at once at most.
+fn window_of(len: u64) -> Vec<u8> {
+    vec![0u8; usize::try_from(len).map_or(JUNK_READ_MAX, |n| n.min(JUNK_READ_MAX))]
+}
+
 /// Where the blank (zero) bytes that run to `size` start in `src`, not before `from`.
 fn blank_from<S: TapeSink>(src: &S, from: u64, size: u64) -> Result<u64, WriteError<S::Error>> {
-    let mut window = vec![0u8; JUNK_READ_MAX];
+    let mut window = window_of(size.saturating_sub(from));
     let mut end = size;
     while end > from {
         // at most JUNK_READ_MAX, as min says
@@ -699,7 +782,16 @@ fn ends_piece<S: TapeSink>(src: &S, s: &Step, in_end: bool) -> Result<bool, Writ
     }
 }
 
-/// The newest layout and producer the kept good blocks name.
+/// What a resume found of a piece before it rebuilds the writer: the blocks the index lists, the close in force it
+/// goes on from, and the closes kept by offset.
+struct Found<'a> {
+    entries: &'a BTreeMap<u64, Vec<IndexEntry>>,
+    base: Option<&'a Base>,
+    closes: &'a BTreeMap<u64, (u64, Close)>,
+}
+
+/// What a resume's replay reads besides the writer's state: the newest layout and producer the kept good blocks name,
+/// and the piece's carry.
 #[derive(Default)]
 struct Named {
     layout: Option<crate::Layout>,
@@ -708,9 +800,47 @@ struct Named {
     read: BTreeMap<Slot, (ItemHash, u64)>,
     /// The numbers the track and clock definitions read give
     numbers: crate::Numbers,
+    /// A block or bytes lie past the piece head
+    past_head: bool,
+    carry: CarryRun,
 }
 
 impl Named {
+    /// Refuse `options` that give another layout or producer than those named.
+    fn check<E>(&self, options: &WriterOptions) -> Result<(), WriteError<E>> {
+        if let Some(described) = self.layout
+            && described != options.layout
+        {
+            return Err(WriteError::Input(InputError::Layout {
+                described,
+                given: options.layout,
+            }));
+        }
+        if let Some(described) = &self.producer
+            && *described != options.producer
+        {
+            return Err(WriteError::Input(InputError::Producer {
+                described: described.clone(),
+                given: options.producer.clone(),
+            }));
+        }
+        Ok(())
+    }
+
+    /// Take those of the blocks in `run` of `src`, one after the other.
+    fn take_run<S: TapeSink>(
+        &mut self,
+        src: &S,
+        run: core::ops::Range<u64>,
+    ) -> Result<(), WriteError<S::Error>> {
+        let mut at = run.start;
+        while let Some(step) = header_step(src, at, run.end)? {
+            self.take(src, &step)?;
+            at = step.end();
+        }
+        Ok(())
+    }
+
     /// Take the layout and producer records of the good record block of `step` in `src`, and the numbers of its track
     /// and clock definitions.
     fn take<S: TapeSink>(&mut self, src: &S, step: &Step) -> Result<(), WriteError<S::Error>> {
@@ -807,6 +937,9 @@ impl ResumeWalk {
             } else if ends_piece(sink, &step, !self.ending.is_empty())? {
                 self.ending.push(step);
                 continue;
+            } else if !self.ending.is_empty() && layout.went_on(sink, &step)? {
+                // a resume that could not cut an end a crash tore wrote on past it
+                self.ending.drain(..).for_each(|e| self.kept.take(&e));
             } else if let Some(first) = self.ending.first() {
                 // an end that isn't whole with a block after it: a block after the end of the piece
                 self.ended_at = Some(first.end());
@@ -831,6 +964,10 @@ impl<S: TapeSink> TapeWriter<S> {
     /// did; the caller then gives it the blocks from [Self::next_id] on, with the puts between them. Definitions in a
     /// damaged block are lost to the writer unless a later block holds them. The producer seq of
     /// [Self::adopt_block] starts again: the first block adopted shows no gap.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "a writer's options are its own, as PieceChain::create_on takes them"
+    )]
     pub fn resume_on(
         mut sink: S,
         options: WriterOptions,
@@ -838,7 +975,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let size = sink
             .size()
             .map_err(sink_err("reading the length to resume"))?;
-        let (layout, cut, base) = read_layout(&sink)?;
+        let (layout, cut, base) = read_layout(&sink, &options)?;
         let mut walk = ResumeWalk::default();
         let mut at = 0;
         // a closed piece is walked from after its close in force, which is whole: the blocks before it stay unread
@@ -898,14 +1035,92 @@ impl<S: TapeSink> TapeWriter<S> {
             }));
         }
         let kept_bytes = kept.last;
-        if let Some(offset) = torn_end(&sink, kept_bytes, size)? {
+        if let Some(offset) = pad::torn_end_padded(&sink, kept_bytes, size, &options.layout)? {
             return Err(WriteError::Resume(ResumeError::Damaged { offset }));
         }
+        let found = Found {
+            entries: &layout.entries,
+            base: base.as_ref(),
+            closes: &closes,
+        };
+        let (mut w, mut named) = Self::rebuilt(sink, &options, &found, kept_bytes)?;
+        let mut padded_to = None;
+        if size > kept_bytes
+            && let Err(error) = w.sink.truncate(kept_bytes)
+        {
+            // a layout with gaps lets the piece go on past bytes the sink can't cut
+            let to = if S::refuses_cut(&error) && !write_on {
+                kept.place_past(&w.sink, size, named.layout, &options)?
+            } else {
+                None
+            };
+            let Some(to) = to else {
+                return Err(sink_err("truncating the piece to resume")(error));
+            };
+            let mut sink = w.sink;
+            pad::fill(&mut sink, size, to)?;
+            // the writer as a resume of the piece with the gap in it finds it
+            (w, named) = Self::rebuilt(sink, &options, &found, to)?;
+            padded_to = Some(to);
+        }
+        let entries = w.indexer.entries().to_vec();
+        let after_close = closes.last_key_value().map(|(_, (_, c))| *c);
+        // the copies of definitions written twice at once that the bytes stop before, as the writer would have
+        // written them next
+        w.write_copies()?;
+        w.take_head_puts(named.past_head, base.is_some().then_some(&named.read))?;
+        // the definitions of the tracks the head carries follow the layout and the producer: lost with them, the next
+        // call given definitions puts them
+        w.carried_due =
+            !named.past_head && w.head.as_ref().is_some_and(|(_, rows)| !rows.is_empty());
+        // keys whose carry was lost with it are known only through the pieces before ([TapeWriter::keep_after])
+        if w.carried_due {
+            let rows: Vec<TrackStart> = w.head.iter().flat_map(|(_, r)| r).copied().collect();
+            for r in rows.iter().filter(|r| r.keys_carried) {
+                w.kept
+                    .keys_known(r.track_number, (r.track_id, r.owner), false);
+            }
+        }
+        if write_on {
+            w.write_on()?;
+        } else if kept.counted {
+            w.after_block()?;
+        } else if w.head.is_some() {
+            w.ensure_head()?;
+        }
+        // a piece of its head alone took the layout and the producer again: all it holds is its carry
+        w.carried = named.carry.end_of(named.past_head, w.closed_bytes());
+        w.head_run = named.carry.open;
+        let resumed = Resumed {
+            kept_bytes,
+            dropped_bytes: size.saturating_sub(kept_bytes),
+            padded_to,
+            cut,
+            entries,
+            ended,
+            dropped_run: kept.run.clone(),
+            layout: named.layout,
+            after_close,
+            numbers: named.numbers,
+            numbers_unread: 0,
+        };
+        Ok((w, resumed))
+    }
+
+    /// A writer on `sink` as one that wrote the bytes up to `kept_bytes` of the piece `found` has it, its options
+    /// checked against the layout and the producer they name; nothing is cut or written.
+    fn rebuilt(
+        sink: S,
+        options: &WriterOptions,
+        found: &Found<'_>,
+        kept_bytes: u64,
+    ) -> Result<(Self, Named), WriteError<S::Error>> {
+        let (base, closes) = (found.base, found.closes);
         let mut w = Self::create_on(sink, options.sync);
-        w.apply(&options)?;
+        w.apply(options)?;
         // the content hash of the bytes kept and the steps of its walk, as a reader's verify takes them: good
         // blocks, and bytes no block explains
-        if let Some(b) = &base {
+        if let Some(b) = base {
             w.take_base(b);
             // the blocks before the close aren't replayed: the keys in force at it are read through the index
             // once a call needs them ([TapeWriter::load_keys])
@@ -921,7 +1136,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 .collect();
             w.keys_base = Some((b.close_at, idents, super::kept::Kept::default()));
         }
-        let start = base.as_ref().map_or(0, |b| b.close_at);
+        let start = base.map_or(0, |b| b.close_at);
         let mut hash = blake3::Hasher::new();
         let mut walked: Vec<Walk> = Vec::new();
         let mut pos = start;
@@ -1010,7 +1225,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 .and_then(|rest| rest.iter().find(|n| n.good))
                 .map_or(kept_bytes, |n| n.at);
             let mut done = s.at;
-            for (&x, entries) in layout.entries.range(s.at..s.end()) {
+            for (&x, entries) in found.entries.range(s.at..s.end()) {
                 let Some(e) = entries.first().filter(|_| x >= done) else {
                     continue;
                 };
@@ -1039,68 +1254,11 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         // a group the replay leaves open is no group a reader takes whole
         w.groups_replayed();
-        if let Some(described) = named.layout
-            && described != options.layout
-        {
-            return Err(WriteError::Input(InputError::Layout {
-                described,
-                given: options.layout,
-            }));
-        }
-        if let Some(described) = named.producer
-            && described != options.producer
-        {
-            return Err(WriteError::Input(InputError::Producer {
-                described,
-                given: options.producer,
-            }));
-        }
-        if size > kept_bytes {
-            w.sink
-                .truncate(kept_bytes)
-                .map_err(sink_err("truncating the piece to resume"))?;
-        }
+        named.check(options)?;
         w.hash = hash;
-        let entries = w.indexer.entries().to_vec();
-        let after_close = closes.last_key_value().map(|(_, (_, c))| *c);
-        // the copies of definitions written twice at once that the bytes stop before, as the writer would have
-        // written them next
-        w.write_copies()?;
-        w.take_head_puts(past_head, base.is_some().then_some(&named.read))?;
-        // the definitions of the tracks the head carries follow the layout and the producer: lost with them, the next
-        // call given definitions puts them
-        w.carried_due = !past_head && w.head.as_ref().is_some_and(|(_, rows)| !rows.is_empty());
-        // keys whose carry was lost with it are known only through the pieces before ([TapeWriter::keep_after])
-        if w.carried_due {
-            let rows: Vec<TrackStart> = w.head.iter().flat_map(|(_, r)| r).copied().collect();
-            for r in rows.iter().filter(|r| r.keys_carried) {
-                w.kept
-                    .keys_known(r.track_number, (r.track_id, r.owner), false);
-            }
-        }
-        if write_on {
-            w.write_on()?;
-        } else if kept.counted {
-            w.after_block()?;
-        } else if w.head.is_some() {
-            w.ensure_head()?;
-        }
-        // a piece of its head alone took the layout and the producer again: all it holds is its carry
-        w.carried = carry.end_of(past_head, w.closed_bytes());
-        w.head_run = carry.open;
-        let resumed = Resumed {
-            kept_bytes,
-            dropped_bytes: size.saturating_sub(kept_bytes),
-            cut,
-            entries,
-            ended,
-            dropped_run: kept.run.clone(),
-            layout: named.layout,
-            after_close,
-            numbers: named.numbers,
-            numbers_unread: 0,
-        };
-        Ok((w, resumed))
+        named.past_head = past_head;
+        named.carry = carry;
+        Ok((w, named))
     }
 
     /// Take the layout and the producer the piece holds: put when a block lies `past_head` (they follow the head
@@ -1347,7 +1505,10 @@ type Read = (Layout, Option<u64>, Option<Base>);
 /// scan was cut, and its state at its close in force when that close and its tail are whole and name no next piece.
 /// An index chain that doesn't read leaves a closed piece's entries unknown rather than refusing: damage before the
 /// close in force never stops a writer going on after it.
-fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
+fn read_layout<S: TapeSink>(
+    sink: &S,
+    options: &WriterOptions,
+) -> Result<Read, WriteError<S::Error>> {
     let reader = TapeReader::open(SinkSource(sink)).map_err(WriteError::Read)?;
     let Some(p) = reader.pieces().first() else {
         return Ok((
@@ -1355,6 +1516,8 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
                 entries: BTreeMap::new(),
                 gaps: BTreeMap::new(),
                 end: 0,
+                align: 0,
+                gap_max: 0,
             },
             None,
             None,
@@ -1442,7 +1605,46 @@ fn read_layout<S: TapeSink>(sink: &S) -> Result<Read, WriteError<S::Error>> {
         }
         None => None,
     };
-    Ok((Layout { entries, gaps, end }, p.cut, base))
+    // the options' layout is the piece's: another one is refused before a byte changes
+    let align = match options.layout.gap_max.get() {
+        0 => 0,
+        _ => u64::from(options.layout.resume_align.get()),
+    };
+    let layout = Layout {
+        entries,
+        gaps,
+        end,
+        align,
+        gap_max: u64::from(options.layout.gap_max.get()),
+    };
+    Ok((layout, p.cut, base))
+}
+
+/// The block at `at` in `src` as its header says, when it ends by `end`.
+fn header_step<S: TapeSink>(
+    src: &S,
+    at: u64,
+    end: u64,
+) -> Result<Option<Step>, WriteError<S::Error>> {
+    if end.saturating_sub(at) < wide(HEADER_LEN) {
+        return Ok(None);
+    }
+    let mut header = [0u8; HEADER_LEN];
+    src.read_at(at, &mut header)
+        .map_err(sink_err("reading back a block header"))?;
+    let Ok(len) = block_len(&header) else {
+        return Ok(None);
+    };
+    let step = Step {
+        at,
+        len: wide(len),
+        what: What::Block {
+            kind: BlockKind::from_u8(header[5]),
+            flags: 0,
+            entry_repeat: false,
+        },
+    };
+    Ok((step.end() <= end).then_some(step))
 }
 
 /// The layout and producer the puts right after the piece head in `src` name: where a writer puts them, so a resume
@@ -1451,25 +1653,9 @@ fn named_after_head<S: TapeSink>(src: &S, end: u64) -> Result<Named, WriteError<
     let mut named = Named::default();
     let mut at = 0u64;
     for k in 0..=HEAD_PUTS_MAX {
-        if end.saturating_sub(at) < wide(HEADER_LEN) {
+        let Some(step) = header_step(src, at, end)? else {
             break;
-        }
-        let mut header = [0u8; HEADER_LEN];
-        src.read_at(at, &mut header)
-            .map_err(sink_err("reading back a block header"))?;
-        let Ok(len) = block_len(&header) else { break };
-        let step = Step {
-            at,
-            len: wide(len),
-            what: What::Block {
-                kind: BlockKind::from_u8(header[5]),
-                flags: 0,
-                entry_repeat: false,
-            },
         };
-        if step.end() > end {
-            break;
-        }
         // the first block is the piece head, the puts follow it
         if k > 0 {
             named.take(src, &step)?;
@@ -1566,6 +1752,7 @@ fn too_long<E>(len: u64) -> WriteError<E> {
 /// ([FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT)), ended by any other block or by damage. The first call after the carry
 /// puts the definitions it needs and the first copies due in the same run: the live writer counts them as carry too
 /// ([TapeWriter::carried_bytes]).
+#[derive(Default)]
 struct CarryRun {
     /// Every block walked so far is in the carry
     open: bool,

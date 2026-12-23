@@ -16,8 +16,8 @@
 //!
 //! **Sealed bytes.** Only bytes no writer of the format takes back are read through the mapping: those of a closed
 //! piece, or of an unclosed one up to the end of the last block its index or scan lists ([MappedTape::sealed]). A
-//! resume after a crash cuts only the torn end after them, so a page handed out is never cut from under the mapping.
-//! Bytes past them (a block being written) are read, if at all, by positional reads.
+//! resume after a crash cuts, or leaves as a gap, only the torn end after them, so a page handed out is never cut from
+//! under the mapping. Bytes past them (a block being written) are read, if at all, by positional reads.
 //!
 //! **Growth.** A file being written grows: [MappedTape::refresh] looks at it again and sees the chunks appended since.
 //! On Unix the mapping reserves room past the file's end, so it grows without a new mapping until the file outgrows
@@ -43,9 +43,10 @@
 //!
 //! Windows refuses to make a file shorter while any section of it exists, in any process (`ERROR_USER_MAPPED_FILE`),
 //! however far past the mapped bytes the cut lies. Appends and a seal work under a mapping on both systems: a seal
-//! writes every block in place, at the same length, into the same file. A resume that must cut a torn end is refused
-//! there with [FsError::Mapped] until every tape mapping the file and every hold of it is gone. A cut by another
-//! program fails the same way, where Unix would end the reader with `SIGBUS`.
+//! writes every block in place, at the same length, into the same file. A resume there writes on past a torn end where
+//! the piece's layout has gaps ([ww_tape::Resumed::padded_to]). Else it is refused with [FsError::Mapped] until every
+//! tape mapping the file and every hold of it is gone. A cut by another program fails the same way, where Unix would
+//! end the reader with `SIGBUS`.
 
 use core::any::Any;
 use core::fmt;

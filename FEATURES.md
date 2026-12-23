@@ -288,7 +288,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
   `Verification::final_unknown` says so. A resume keeps such a block; a writer going on after its close lists the
   whole piece in its own final index. A seal copies one in the piece and writes its own end over a final index a
   close names.
-- Lives in: `ww_tape::writer` (`seal.rs`, `resume.rs`), `ww_tape::summary` (`SummaryHead::read`), `ww_tape::Block`,
+- Lives in: `ww_tape::writer` (`seal.rs`, `resume`), `ww_tape::summary` (`SummaryHead::read`), `ww_tape::Block`,
   `ww_tape::index` (`IndexKind`), `ww_tape::piece` (`Close::final_unknown`), `ww_tape::reader` (`unknown_final.rs`).
 - Tested: `writer/seal_tests.rs`, `reserved.rs`, `integrity.rs`, `ww_tape_summary` `tests.rs`, `head_tests.rs`,
   `index/tests.rs`; fuzz targets `tape-index-hostile`, `tape-bytes`.
@@ -603,12 +603,13 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - A writer reopens an unclosed piece (`TapeWriter::resume_on`) and keeps every block up to the last whole one.
 - The resumed piece ends with the same bytes as a write that never stopped.
 - A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece.
+- Where the sink refuses the cut, a piece whose layout has gaps goes on past the torn end, padded to a resume place.
 - Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
   memory.
 - Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
-- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; fuzz target
-  `tape-resume`.
-- Docs: [When the power fails](docs/crashes.md).
+- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; `gap_resume.rs` crashes
+  at every byte on a sink that refuses the cut; fuzz target `tape-resume`.
+- Docs: [When the power fails](docs/crashes.md), [Beyond a torn block](docs/resume_cases.md).
 
 ### ✅ WRITE-3 writes-return-placement
 
@@ -886,7 +887,8 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - A refresh sees chunks appended since, and refuses a file cut, replaced or rewritten (a seal).
 - On Unix through `mmap`, on Windows through a view of a section of the sealed bytes; a seal in place works under a
   mapping on both.
-- On Windows a resume's cut of a torn end waits until no reader maps the file (`FsError::Mapped`).
+- On Windows a resume can't cut a mapped file. It goes on past the torn end where the layout has gaps (WRITE-2).
+  Otherwise it waits until no reader maps the file (`FsError::Mapped`).
 - Lives in: `ww_tape_fs::mapped`.
 - Tested: `mapped.rs`, `ww_tape_fs/tests/heap/mapped.rs`.
 - Docs: [Reading items where they lie](docs/reading.md#reading-items-where-they-lie),

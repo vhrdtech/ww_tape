@@ -65,6 +65,20 @@ A crash after the [[close]] needs no new data. A closed [[piece]] goes on after 
 written after it adds no byte. A crash in the middle of the close opens the piece again, and the next close writes the
 end anew. The [format reference](format.md#resuming-after-a-crash) tells a [[torn end]] from damage byte by byte.
 
+## A file that cannot be cut
+
+A viewer may have the recording mapped into memory when the recorder starts again. Windows refuses to shorten such a
+file, so the [[resume]] cannot cut off the [[torn end]]. A [[layout]] that allows [[gaps|gap]] lets it go on all the
+same. The resume leaves the torn end in place, pads it with 0xFF up to the next resume place and writes on there. A
+[[reader]] passes over both, as it does over a bad stretch on [raw media](raw_gaps.md#blank-space-and-gaps).
+
+Give a file such a layout when a viewer on Windows may map it while it is recorded. Set `gap_max` to 32 MiB and
+`resume_align` to 4096 on [`Layout::ALIGNED`], for example. A file's default layouts allow no gap, and a torn end longer
+than `gap_max` fits in none. There the resume fails with [`FsError::Mapped`] until the viewer lets go of the file.
+
+[`Resumed::padded_to`] says whether a resume cut the file or went on past the torn end. The [format
+reference](format.md#a-torn-end-that-cannot-be-cut) lists the cases that still fail.
+
 ## Resuming a chain
 
 The drive's run is long, so the recorder writes it as a [[chain]] of [[pieces]] in a directory: `00000000.wwt`,

@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- A resume that cannot cut a torn end goes on past it where the layout has gaps (`Resumed::padded_to`, WRITE-2).
+
 ### Fixes
 
 - A prefix walk reads on past a torn block that names more bytes than the file has left (FMT-7).

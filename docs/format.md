@@ -2118,7 +2118,8 @@ It also drops blocks marked `FLAG_WITH_NEXT` at the end of what it keeps. The ca
 and writes them again.
 
 `Resumed` says what the resume kept: `kept_bytes`, `dropped_bytes`, `cut`, where the reader stopped taking blocks,
-and `dropped_run`, the marked blocks dropped from `kept_bytes` on.
+and `dropped_run`, the marked blocks dropped from `kept_bytes` on. `padded_to` says where the writer goes on past
+[a torn end that cannot be cut](#a-torn-end-that-cannot-be-cut).
 
 ### 9.2 What counts as a torn end {#what-counts-as-a-torn-end}
 
@@ -2159,6 +2160,33 @@ refuses and keeps every byte, also when the tail's last byte is zero.
 
 The bytes alone cannot tell the last row from a crash during the close. The resume then drops that close.
 
+#### 9.2.1 A torn end that cannot be cut {#a-torn-end-that-cannot-be-cut}
+
+Windows refuses to make a file shorter while a reader maps it. A sink says so with `TapeSink::refuses_cut`; `FileSink`
+does for `FsError::Mapped`. The resume then goes on past the torn end when the piece's layout has
+[gaps](#blank-space-and-gaps):
+
+1. The torn end stays in the file.
+2. The resume appends 0xFF bytes up to the next multiple of `resume_align`.
+3. The writer goes on there, in the same session.
+
+A reader takes the torn end and the padding for one gap. `Resumed::padded_to` says where the writer goes on. Marked
+puts before the torn block stay listed, unlike after a cut; a torn group is dropped in both cases.
+
+A later resume judges the bytes before such padding as it would have judged the end of the file they were. The padding
+is 0xFF because zeros at the end of a file are what a cut-off write leaves.
+
+The sink's error comes back, and every byte stays as it was, where a reader would not find the blocks written next:
+
+- the layout's `gap_max` is 0, or the gap would be longer than it;
+- no layout definition was kept;
+- the torn end already holds 4 block starts at resume places (`GAP_CHECKS_MAX`), as after repeated crashes;
+- the piece starts at an offset of the file that is no multiple of `resume_align`;
+- the torn end comes right after a tail, where only an append head may follow.
+
+It also comes back when the bytes hold the first chunks of a torn unit. The producer gives those again, so they would
+stand in the file twice.
+
 ### 9.3 When a resume refuses {#when-a-resume-refuses}
 
 A resume never cuts off a good block or damage. Where cutting could lose more than a torn end, it refuses and leaves
@@ -2179,8 +2207,8 @@ The look past the reader's stop reads at most `RESUME_LOOK_MAX` (128 MiB), twice
 
 The resume checks the options before it cuts or writes anything. The newest layout and producer the piece names must
 be the ones the options give, and each error names both. The chunk alignment matters because a reader trusts the
-layout when it looks for the end of the data. The layout's gap settings need no check, because the writer never leaves
-a gap.
+layout when it looks for the end of the data. The gap settings matter because a resume that cannot cut a torn end
+leaves it as a gap ([A torn end that cannot be cut](#a-torn-end-that-cannot-be-cut)).
 
 A piece whose layout or producer record didn't survive is checked against nothing: the options say what it is.
 
@@ -2453,7 +2481,9 @@ new mapping, and the holds of the old one keep it mapped.
 
 On Windows a mapping covers the sealed bytes exactly, since a read-only section can't reach past the file's end. Each
 refresh that finds more sealed bytes maps the file again. Windows refuses to make a file shorter while any section of
-it exists. A resume that must cut a torn end is refused there with `FsError::Mapped` until every mapping is gone.
+it exists. A resume there goes on past a torn end when the layout has gaps
+([A torn end that cannot be cut](#a-torn-end-that-cannot-be-cut)). Otherwise it fails with `FsError::Mapped` until every
+mapping is gone.
 
 A chunk opened checks every column through the mapping but the payloads column of an events chunk read in place. An
 item read checks the segments its payload lies in. Each segment is checked once per tape, and its answer is kept by the
