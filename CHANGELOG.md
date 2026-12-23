@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-23
+
 ### Features
 
 - API bundles, schemas and typed items over 65,535 bytes can be written; 0.30.1 reads them too (TRACK-3).
