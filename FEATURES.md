@@ -840,6 +840,17 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - Docs: [Removing pieces while the chain is written](docs/old_pieces.md#removing-pieces-while-the-chain-is-written).
 - Refs: eventfull's project in piece files trims its oldest pieces through it.
 
+### ✅ MUX-7 callers-write
+
+- `WriterOn::Caller` runs a mux without a thread of its own, for a browser page: the threads that call it write.
+- A call that waits writes until its answer is there; a send into a full queue writes until its unit fits.
+- `write_queued` writes the rest for a budget of time, once per frame, with one unit of overrun at most.
+- It is the default on `wasm32-unknown-unknown`; everywhere else the writing thread stays the default.
+- `ww_tape` and `ww_tape_mux` read the page's clock there, and a session's tag the page's random source.
+- Lives in: `ww_tape_mux` (`caller.rs`, `thread.rs`, `wait.rs`), `ww_tape` (`clock.rs`, `session.rs`).
+- Tested: `mux_caller.rs` (the bytes of a writing thread, a full queue, the budget, latency, a drop).
+- Docs: [A browser page has no threads](docs/mux_queue.md#a-browser-page-has-no-threads).
+
 ## Reader (`READ`)
 
 Reading by position, checks and hashes, hostile bytes and live chains, in the crates `ww_tape` and `ww_tape_fs`.

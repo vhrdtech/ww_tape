@@ -6,6 +6,15 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `WriterOn::Caller` writes a mux's chain on the calling threads, so tapes are written in a browser page (MUX-7).
+- `write_queued` writes what such muxes were sent, within a budget of time per frame (MUX-7).
+
+### Changed
+
+- `MuxOptions` has the new field `writer`: `WriterOn::default()` keeps the writing thread (MUX-7).
+
 ## [0.33.0] - 2026-12-23
 
 ### Breaking

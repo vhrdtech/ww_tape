@@ -56,6 +56,8 @@ crc = { version = "3.4", default-features = false }
 lewton = { version = "0.10", default-features = false, features = ["ogg"] }
 # ww_tape_fs on unix: pthread_atfork, so a forked child holds no file sink's lock
 libc = { version = "0.2", default-features = false }
+# ww_tape in a browser page: the page's random source for a session's tag; in the graph through web-time already
+js-sys = { version = "0.3", default-features = false }
 libm = { version = "0.2", default-features = false, features = ["arch"] }
 # exact: ww_tape lz4 payload columns must compress to the same bytes (ww_tape_codecs/src/lz4.rs)
 lz4_flex = { version = "=0.14.0", default-features = false, features = ["safe-decode", "checked-decode"] }
@@ -71,6 +73,8 @@ smol = { version = "2", default-features = false }
 # ww_tape_tests and example_drive's tests: the mux's and the followers' futures run on tokio's schedulers, without
 # its I/O or time drivers
 tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread"] }
+# ww_tape and ww_tape_mux in a browser page: std has no clock there
+web-time = { version = "1.1", default-features = false }
 # ww_tape_fs on Windows: the mapped read's section and view, and a file's id (FILE_ID_INFO); already in the lock
 # through clap, where memmap2 would add a crate for the mapping alone
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Memory"] }

@@ -5,8 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::task::{Context, Poll, Waker};
-use std::time::Instant;
 
+use crate::clock::Instant;
 use crate::wait::wake_all;
 
 /// `m` locked; a lock poisoned by a panic on another thread panics here too.

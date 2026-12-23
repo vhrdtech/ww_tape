@@ -18,9 +18,9 @@ use ww_tape_mux::{MuxError, MuxOptions, Pressure, RelayMode, Sent, TapeMux, Unit
 use crate::definitions::{base, hold, state};
 use crate::pieces::{chunk, chunk_id, records};
 
-const OWNER: OwnerId = OwnerId([0x3c; 32]);
+pub(crate) const OWNER: OwnerId = OwnerId([0x3c; 32]);
 /// The state track the tests put on.
-const STATE: u32 = 10;
+pub(crate) const STATE: u32 = 10;
 
 /// The tests' definitions: [base]'s clock and events tracks 1 to 9, and state track [STATE].
 fn batch() -> Vec<Describe<'static>> {
@@ -30,14 +30,14 @@ fn batch() -> Vec<Describe<'static>> {
 }
 
 /// [batch] held as an application holds it.
-fn defs() -> Definitions {
+pub(crate) fn defs() -> Definitions {
     let mut d = Definitions::new();
     hold(&mut d, &batch()).unwrap();
     d
 }
 
 /// Define [batch] on `mux`: each track and clock gets the number [defs] gives it.
-fn define<T>(mux: &TapeMux<T>)
+pub(crate) fn define<T>(mux: &TapeMux<T>)
 where
     T: PieceStore + Send + 'static,
     T::Sink: Send,
@@ -54,7 +54,7 @@ where
 }
 
 /// A chain cut every `chunks` chunk blocks (0: never), with no sync and no checkpoint by time.
-fn options(chunks: u64) -> ChainOptions {
+pub(crate) fn options(chunks: u64) -> ChainOptions {
     ChainOptions {
         cut: CutPolicy {
             chunks: Count::new(chunks),
@@ -118,7 +118,7 @@ pub(crate) fn whole(pieces: &[Vec<u8>]) {
 }
 
 /// Track `t`'s chunk `k` ([chunk]), as a [ww_tape_mux::ChunkSender] takes it.
-fn send_chunk<T: PieceStore>(
+pub(crate) fn send_chunk<T: PieceStore>(
     s: &ww_tape_mux::ChunkSender<T>,
     t: u64,
     k: u64,

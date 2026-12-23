@@ -67,6 +67,9 @@
 //! [ProgressWatch::wait_past_async] and the rest. The writing thread wakes the task; no runtime is needed, and the
 //! crate depends on none. The writing thread stays an OS thread under either: its writes and syncs block.
 //!
+//! Where there are no threads, as in a browser page, the callers write ([WriterOn::Caller]): a call that waits writes
+//! until its answer is there, and [write_queued] writes the rest within a budget of time, once per frame.
+//!
 //! A sender waits for room by [Waker](core::task::Waker); a blocking call parks its thread on the same future. So
 //! threads and tasks wait in one line, served in the order they came.
 //!
@@ -95,6 +98,8 @@
 //! | [HELD_ITEM_BYTES_MAX] | 4 MiB | the bytes of the typed items held for later pieces |
 
 mod bytes;
+mod caller;
+mod clock;
 mod define;
 mod defined;
 mod error;
@@ -127,6 +132,7 @@ use ww_tape::{
 };
 
 pub use bytes::BytesHandle;
+pub use caller::write_queued;
 pub use error::{CallError, EncodeError, GroupUnitPut, ItemError, MuxError, Unit};
 pub use events::{
     CHUNK_BYTES_DEFAULT, CHUNK_ITEMS_DEFAULT, Event, EventsHandle, EventsOptions, ITEM_BYTES_MAX,
@@ -160,6 +166,30 @@ pub struct MuxOptions {
     /// How often the writing thread does its chores while no unit comes: [ww_tape::TapeWriter::tick], and a cut
     /// by age ([ww_tape::CutPolicy::interval]) of a piece that holds a chunk.
     pub tick: Duration,
+    /// Who writes: a thread of the mux, or the threads that call it.
+    pub writer: WriterOn,
+}
+
+/// Which thread places the units of a [TapeMux].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum WriterOn {
+    /// A thread of the mux's own. The default everywhere but in a browser page.
+    Thread,
+    /// The threads that call the mux, for a browser page, which has only one: a call that waits writes until its
+    /// answer is there, and the application calls [write_queued] once per frame for the rest. The default there.
+    ///
+    /// An async twin of a call waits for one of those two to write.
+    Caller,
+}
+
+impl Default for WriterOn {
+    fn default() -> Self {
+        if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+            Self::Caller
+        } else {
+            Self::Thread
+        }
+    }
 }
 
 impl Default for MuxOptions {
@@ -167,6 +197,7 @@ impl Default for MuxOptions {
         Self {
             queue_bytes: QUEUE_BYTES_DEFAULT,
             tick: TICK_DEFAULT,
+            writer: WriterOn::default(),
         }
     }
 }
@@ -199,10 +230,18 @@ pub struct MuxStats {
     pub failed: bool,
 }
 
-/// Writes one chain from a thread of its own, for producers on any thread; see the [crate docs](crate).
+/// Writes one chain from a thread of its own ([WriterOn] names the other way), for producers on any thread; see the [crate docs](crate).
 pub struct TapeMux<T: PieceStore> {
     shared: Arc<Shared<T>>,
-    thread: Option<JoinHandle<()>>,
+    /// None once it ended.
+    runner: Option<Runner>,
+}
+
+/// What runs a mux's writer.
+enum Runner {
+    Thread(JoinHandle<()>),
+    /// Held here so the calling threads keep giving it turns.
+    Caller(Arc<dyn caller::Turn>),
 }
 
 impl<T> TapeMux<T>
@@ -243,14 +282,19 @@ where
     ) -> Result<Self, MuxError<T::Error>> {
         let hash = chain.integrity() == Some(ww_tape::Integrity::Full);
         let shared = Arc::new(Shared::new(options.queue_bytes.get(), hash));
-        let theirs = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("ww_tape_mux".to_owned())
-            .spawn(move || thread::run(chain, defs, rebuild, theirs, options.tick))
-            .map_err(MuxError::Spawn)?;
+        let writer = thread::Writer::new(chain, defs, rebuild, shared.clone(), options.tick);
+        let runner = match options.writer {
+            WriterOn::Thread => Runner::Thread(
+                std::thread::Builder::new()
+                    .name("ww_tape_mux".to_owned())
+                    .spawn(move || thread::run(writer))
+                    .map_err(MuxError::Spawn)?,
+            ),
+            WriterOn::Caller => Runner::Caller(caller::add(writer)),
+        };
         Ok(Self {
             shared,
-            thread: Some(thread),
+            runner: Some(runner),
         })
     }
 
@@ -713,11 +757,15 @@ where
     }
 
     fn join(&mut self) {
-        if let Some(t) = self.thread.take()
-            && let Err(panic) = t.join()
-        {
-            // the writing thread's panic is a bug: it goes on in the caller, so it isn't lost
-            std::panic::resume_unwind(panic);
+        match self.runner.take() {
+            Some(Runner::Thread(t)) => {
+                if let Err(panic) = t.join() {
+                    // the writing thread's panic is a bug: it goes on in the caller, so it isn't lost
+                    std::panic::resume_unwind(panic);
+                }
+            }
+            Some(Runner::Caller(w)) => caller::run_to_end(w.as_ref()),
+            None => {}
         }
     }
 }
@@ -725,13 +773,17 @@ where
 impl<T: PieceStore> Drop for TapeMux<T> {
     /// Place what was sent, sync, and leave the piece unclosed, as after a crash.
     fn drop(&mut self) {
-        if let Some(t) = self.thread.take() {
-            // refused when the queue ended already: the thread is ending
-            if self.shared.queue.push_control(Work::Stop, true).is_err() {
-                self.shared.queue.close();
-            }
+        let Some(runner) = self.runner.take() else {
+            return;
+        };
+        // refused when the queue ended already: the writer is ending
+        if self.shared.queue.push_control(Work::Stop, true).is_err() {
+            self.shared.queue.close();
+        }
+        match runner {
             // a panic of the writing thread while dropping is not raised again: a drop doesn't panic
-            drop(t.join());
+            Runner::Thread(t) => drop(t.join()),
+            Runner::Caller(w) => caller::run_to_end(w.as_ref()),
         }
     }
 }

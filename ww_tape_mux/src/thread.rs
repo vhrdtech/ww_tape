@@ -1,7 +1,8 @@
-//! The writing thread: takes units from the queue in order, places them on the chain, and does the chores.
+//! The writer: takes units from the queue in order, places them on the chain, and does the chores. A thread of its own
+//! runs it ([run]), or the threads that wait for it ([crate::caller]).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ww_tape::chunk::ChunkHead;
 use ww_tape::index::{IndexEntry, IndexError};
@@ -11,6 +12,7 @@ use ww_tape::{
     WriteError,
 };
 
+use crate::clock::Instant;
 use crate::define;
 use crate::defined::HeldDefs;
 use crate::error::{GroupUnitPut, MuxError};
@@ -23,14 +25,14 @@ use crate::shared::{
 };
 use crate::summaries::{Added, ChunkSummary, Trees};
 
-/// How the thread ended.
-enum Exit<T: PieceStore> {
+/// How the writer ends.
+pub(crate) enum Exit<T: PieceStore> {
     Close(CloseReason, ClosedTx<T>),
     /// Dropped, or the queue ended after a failure: the piece stays unclosed.
     Stop,
 }
 
-/// Closes the queue when the thread ends, by return or by panic, so no sender waits for it.
+/// Closes the queue when the writer ends, by return or by panic, so no sender waits for it.
 struct CloseOnExit<'a, T: PieceStore>(&'a Shared<T>);
 
 impl<T: PieceStore> Drop for CloseOnExit<'_, T> {
@@ -49,9 +51,8 @@ pub(crate) fn stops<T: PieceStore>(chain: &mut PieceChain<T>, e: &WriteError<T::
     ) || chain.writer().is_err()
 }
 
-/// What the writing thread works on besides the chain and its definitions.
-struct State<'a, T: PieceStore> {
-    shared: &'a Shared<T>,
+/// What the writer keeps between units besides the chain and its definitions.
+struct Kept<T: PieceStore> {
     trees: Trees,
     /// Open chunks completed for their latency that found the queue closed: placed before the close
     late: Vec<(Work<T>, u64)>,
@@ -66,74 +67,150 @@ struct State<'a, T: PieceStore> {
     wrote: Vec<TrackNum>,
 }
 
-/// The thread: place every unit until a close or a stop, ticking every `tick`.
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the thread owns its handle on the shared state until it exits"
-)]
-pub(crate) fn run<T: PieceStore>(
-    mut chain: PieceChain<T>,
-    mut defs: Definitions,
-    rebuild: Option<Vec<IndexEntry>>,
+/// What a step works on besides the chain and its definitions.
+struct State<'a, T: PieceStore> {
+    shared: &'a Shared<T>,
+    kept: &'a mut Kept<T>,
+}
+
+/// What one step of the writer did.
+pub(crate) enum Step<T: PieceStore> {
+    /// It placed a unit, or completed an open chunk into the queue.
+    Worked,
+    /// No unit came.
+    Idle,
+    /// The unit it took ends the writer: [Writer::finish] is next.
+    Ends(Exit<T>),
+}
+
+/// The writer of one chain, a unit per step.
+pub(crate) struct Writer<T: PieceStore> {
+    chain: PieceChain<T>,
+    defs: Definitions,
     shared: Arc<Shared<T>>,
+    kept: Kept<T>,
     tick: Duration,
-) {
-    let _close = CloseOnExit(&shared);
-    let mut st = State {
-        shared: &shared,
-        trees: Trees::new(chain.seq()),
-        late: Vec::new(),
-        rebuild,
-        items: Held::new(chain.seq()),
-        defined: HeldDefs::new(chain.seq()),
-        wrote: Vec::new(),
-    };
-    let mut next_tick = Instant::now().checked_add(tick);
-    let exit = loop {
-        let deadline = match (next_tick, open::next_due(&shared)) {
+    next_tick: Option<Instant>,
+}
+
+impl<T: PieceStore> Writer<T> {
+    pub(crate) fn new(
+        chain: PieceChain<T>,
+        defs: Definitions,
+        rebuild: Option<Vec<IndexEntry>>,
+        shared: Arc<Shared<T>>,
+        tick: Duration,
+    ) -> Self {
+        let kept = Kept {
+            trees: Trees::new(chain.seq()),
+            late: Vec::new(),
+            rebuild,
+            items: Held::new(chain.seq()),
+            defined: HeldDefs::new(chain.seq()),
+            wrote: Vec::new(),
+        };
+        Self {
+            chain,
+            defs,
+            shared,
+            kept,
+            tick,
+            next_tick: Instant::now().checked_add(tick),
+        }
+    }
+
+    /// When the writer has something to do though no unit comes: its tick, or the latency of an open chunk.
+    pub(crate) fn deadline(&self) -> Instant {
+        match (self.next_tick, open::next_due(&self.shared)) {
             (Some(t), Some(d)) => t.min(d),
             (t, d) => t.or(d).unwrap_or_else(far),
-        };
+        }
+    }
+
+    /// Place the oldest unit, waiting for one until `deadline`; then complete the open chunks whose latency is up, and
+    /// do the chores when their tick came.
+    pub(crate) fn step(&mut self, deadline: Instant) -> Step<T> {
+        let Self {
+            chain,
+            defs,
+            shared,
+            kept,
+            tick,
+            next_tick,
+        } = self;
+        let mut st = State { shared, kept };
+        let mut did = Step::Idle;
         match shared.queue.pop(deadline) {
             Popped::Unit(work, bytes) => {
-                let exit = place(&mut chain, &mut defs, &mut st, work, bytes);
-                carry_items(&mut chain, &defs, &mut st);
+                did = Step::Worked;
+                let exit = place(chain, defs, &mut st, work, bytes);
+                carry_items(chain, defs, &mut st);
                 shared.queue.release(bytes);
-                shared.watch.publish(&mut chain, None);
+                shared.watch.publish(chain, None);
                 if let Some(exit) = exit {
-                    break exit;
+                    return Step::Ends(exit);
                 }
             }
             Popped::Timeout => {}
-            Popped::Ended => break Exit::Stop,
+            Popped::Ended => return Step::Ends(Exit::Stop),
         }
         let now = Instant::now();
         // a quiet handle's open chunk goes behind what its handle sent before
-        let late = &mut st.late;
-        open::complete_due(&shared, now, false, &mut |work, bytes| {
+        let late = &mut st.kept.late;
+        open::complete_due(shared, now, false, &mut |work, bytes| {
+            did = Step::Worked;
             if let Err(work) = shared.queue.push_control(work, false) {
                 late.push((work, bytes));
             }
         });
         if next_tick.is_some_and(|t| now >= t) {
-            chores(&mut chain, &defs, &mut st);
-            carry_items(&mut chain, &defs, &mut st);
-            shared.watch.publish(&mut chain, None);
-            next_tick = now.checked_add(tick);
+            chores(chain, defs, &mut st);
+            carry_items(chain, defs, &mut st);
+            shared.watch.publish(chain, None);
+            *next_tick = now.checked_add(*tick);
         }
-    };
-    match exit {
-        Exit::Close(reason, reply) => {
-            let r = close(chain, &mut defs, &mut st, reason);
-            reply.send(r);
-        }
-        Exit::Stop => {
-            if shared.failure.get().is_none()
-                && let Ok(w) = chain.writer()
-                && let Err(e) = w.sync()
-            {
-                shared.fail(e);
+        did
+    }
+
+    /// End as `exit` says: the chain closed, or synced and left unclosed. The queue is closed after, also by a panic.
+    pub(crate) fn finish(self, exit: Exit<T>) {
+        let Self {
+            mut chain,
+            mut defs,
+            shared,
+            mut kept,
+            ..
+        } = self;
+        let _close = CloseOnExit(&shared);
+        let mut st = State {
+            shared: &shared,
+            kept: &mut kept,
+        };
+        match exit {
+            Exit::Close(reason, reply) => {
+                let r = close(chain, &mut defs, &mut st, reason);
+                reply.send(r);
             }
+            Exit::Stop => {
+                if shared.failure.get().is_none()
+                    && let Ok(w) = chain.writer()
+                    && let Err(e) = w.sync()
+                {
+                    shared.fail(e);
+                }
+            }
+        }
+    }
+}
+
+/// The thread: place every unit until a close or a stop, doing the chores every tick.
+pub(crate) fn run<T: PieceStore>(mut writer: Writer<T>) {
+    let shared = writer.shared.clone();
+    let _close = CloseOnExit(&shared);
+    loop {
+        let deadline = writer.deadline();
+        if let Step::Ends(exit) = writer.step(deadline) {
+            return writer.finish(exit);
         }
     }
 }
@@ -148,7 +225,7 @@ fn far() -> Instant {
 fn chores<T: PieceStore>(chain: &mut PieceChain<T>, defs: &Definitions, st: &mut State<'_, T>) {
     let shared = st.shared;
     // nothing is written before the trees of a resumed piece are rebuilt
-    if shared.failure.get().is_some() || st.rebuild.is_some() {
+    if shared.failure.get().is_some() || st.kept.rebuild.is_some() {
         return;
     }
     let r = (|| {
@@ -172,14 +249,14 @@ fn chores<T: PieceStore>(chain: &mut PieceChain<T>, defs: &Definitions, st: &mut
 /// Rebuild the summary trees of a resumed piece, once, before the first write: a failure stops the chain, a refusal
 /// is counted.
 fn rebuilt<T: PieceStore>(chain: &mut PieceChain<T>, defs: &Definitions, st: &mut State<'_, T>) {
-    let Some(entries) = st.rebuild.take() else {
+    let Some(entries) = st.kept.rebuild.take() else {
         return;
     };
     let shared = st.shared;
     if shared.failure.get().is_some() {
         return;
     }
-    match st.trees.rebuild(chain, defs, &entries) {
+    match st.kept.trees.rebuild(chain, defs, &entries) {
         Ok(refused) => Counters::add(&shared.counters.refused, refused),
         Err(e) if stops(chain, &e) => {
             shared.fail(e);
@@ -201,11 +278,12 @@ fn carry_items<T: PieceStore>(
         return;
     }
     let r = chain.as_carry(|chain| {
-        st.defined
+        st.kept
+            .defined
             .carry(chain, defs)
-            .and_then(|n| Ok(n.saturating_add(st.items.carry(chain, defs, &st.wrote)?)))
+            .and_then(|n| Ok(n.saturating_add(st.kept.items.carry(chain, defs, &st.kept.wrote)?)))
     });
-    st.wrote.clear();
+    st.kept.wrote.clear();
     match r {
         Ok(refused) => Counters::add(&shared.counters.refused, refused),
         Err(e) if stops(chain, &e) => {
@@ -281,7 +359,7 @@ fn end_trees<T: PieceStore>(
     defs: &Definitions,
     st: &mut State<'_, T>,
 ) -> Result<(), WriteError<T::Error>> {
-    let refused = st.trees.end(chain, defs)?;
+    let refused = st.kept.trees.end(chain, defs)?;
     let n = u64::try_from(refused.len()).unwrap_or(u64::MAX);
     Counters::add(&st.shared.counters.refused, n);
     Ok(())
@@ -356,11 +434,11 @@ fn place_chunk<T: PieceStore>(
     // a summary block is placed after the unit, never inside it
     match summary {
         Some(s) => {
-            if let Added::Refused = st.trees.add(chain, defs, head, *s)? {
+            if let Added::Refused = st.kept.trees.add(chain, defs, head, *s)? {
                 Counters::add(&st.shared.counters.refused, 1);
             }
         }
-        None => st.trees.plain(head.track_number),
+        None => st.kept.trees.plain(head.track_number),
     }
     Ok(placed)
 }
@@ -423,8 +501,9 @@ fn place<T: PieceStore>(
                 placed(chain, shared, &from, r.map(|_| ()), bytes);
                 if ok {
                     shared.watch.publish(chain, Some(&head));
-                    st.wrote.push(head.track_number);
-                    st.wrote
+                    st.kept.wrote.push(head.track_number);
+                    st.kept
+                        .wrote
                         .extend(overviews.iter().map(|o| o.head.track_number));
                 }
                 // a failure that stopped the chain lost the chunk; any other refusal is the sender's
@@ -452,8 +531,8 @@ fn place<T: PieceStore>(
                 Counters::add(&shared.counters.lost, 1);
             } else {
                 let r = place_block(chain, defs, how, &mut block);
-                if r.is_ok() && st.items.wants_tracks() {
-                    st.wrote = items::block_tracks(&block);
+                if r.is_ok() && st.kept.items.wants_tracks() {
+                    st.kept.wrote = items::block_tracks(&block);
                 }
                 placed(chain, shared, &from, r, bytes);
             }
@@ -471,7 +550,7 @@ fn place<T: PieceStore>(
             } else {
                 let r = put_unit(chain, defs, (track, ticks), &item, keyed);
                 if r.is_ok() {
-                    st.wrote.push(track);
+                    st.kept.wrote.push(track);
                 }
                 placed(chain, shared, &from, r, bytes);
             }
@@ -491,9 +570,10 @@ fn place<T: PieceStore>(
         Work::PutItem { item, carry, reply } => {
             let r = match shared.failure.get() {
                 Some(f) => Err(MuxError::Failed(f.clone())),
-                None => match st.items.admit(&item, carry) {
+                None => match st.kept.items.admit(&item, carry) {
                     Err(e) => Err(MuxError::Call(e)),
                     Ok(()) => st
+                        .kept
                         .items
                         .put(chain, defs, item, carry)
                         .map_err(|e| refused(chain, shared, e)),
@@ -504,14 +584,14 @@ fn place<T: PieceStore>(
         Work::PutDefinitions { tracks, reply } => {
             reply.send(put_definitions(chain, defs, st, &tracks));
         }
-        Work::ReleaseItem { hash, reply } => reply.send(st.items.release(hash)),
+        Work::ReleaseItem { hash, reply } => reply.send(st.kept.items.release(hash)),
         Work::DefineTrack { item, reply } => reply.send(define::hold_track(defs, &item)),
         Work::DefineClock { items, reply } => reply.send(define::hold_clock(defs, &items)),
         Work::DefineAll { items, reply } => reply.send(define::hold_all(defs, &items)),
         Work::Facts { track, reply } => reply.send(defs.track(track)),
         Work::Plain { track, reply } => {
             // the handle writes no summaries: the tree rebuilt of its kept chunks is none the run built
-            st.trees.drop_rebuilt(track);
+            st.kept.trees.drop_rebuilt(track);
             reply.send(());
         }
         Work::TrackDef { track, reply } => reply.send(
@@ -590,7 +670,8 @@ fn put_definitions<T: PieceStore>(
     if let Some(f) = shared.failure.get() {
         return Err(MuxError::Failed(f.clone()));
     }
-    st.defined
+    st.kept
+        .defined
         .put(chain, defs, tracks)
         .map_err(|e| refused(chain, shared, e))
 }
@@ -702,7 +783,7 @@ fn close<T: PieceStore>(
     reason: CloseReason,
 ) -> Result<Vec<ChainPiece<T::Key>>, MuxError<T::Error>> {
     let shared = st.shared;
-    let mut last = std::mem::take(&mut st.late);
+    let mut last = std::mem::take(&mut st.kept.late);
     open::complete_due(shared, Instant::now(), true, &mut |work, bytes| {
         last.push((work, bytes));
     });

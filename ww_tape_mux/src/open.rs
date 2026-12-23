@@ -3,11 +3,12 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError, Weak};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{ColumnSpec, PieceStore};
 
+use crate::clock::Instant;
 use crate::error::EncodeError;
 use crate::queue::lock;
 use crate::shared::{Counters, Follower, Shared, Slot, Work};

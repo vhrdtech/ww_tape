@@ -7,6 +7,13 @@
 
 use alloc::sync::Arc;
 use core::time::Duration;
+#[cfg(all(
+    feature = "std",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use std::time::Instant;
+#[cfg(all(feature = "std", all(target_arch = "wasm32", target_os = "unknown")))]
+use web_time::Instant;
 
 /// A source of time, counted from an origin the clock picks, that never goes back.
 pub trait Clock: Send + Sync {
@@ -32,8 +39,8 @@ impl SystemClock {
 impl Clock for SystemClock {
     fn now(&self) -> Duration {
         /// The origin every [SystemClock] counts from: its first reading.
-        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-        ORIGIN.get_or_init(std::time::Instant::now).elapsed()
+        static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+        ORIGIN.get_or_init(Instant::now).elapsed()
     }
 }
 

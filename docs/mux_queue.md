@@ -81,6 +81,26 @@ lost. The test below ends an events handle and the mux from a task:
 A typed handle's drop sends its open chunk and blocks while it does. Async code therefore ends a handle with
 `finish_async`.
 
+## A browser page has no threads
+
+A browser page runs WebAssembly on one thread, so the mux cannot have a thread of its own there. The threads that
+call the mux write in its place. This is [`WriterOn::Caller`], the default in a page, and [`MuxOptions`] can choose it
+anywhere else, as a test does.
+
+Two things write then:
+
+- A call that waits, such as a flush, a sync or the close, writes units until its answer is there. A send into a full
+  queue does the same until its unit fits.
+- [`write_queued`] writes what was sent and not waited for. The page calls it once per frame with the time the frame
+  can spare.
+
+`write_queued` looks at its budget after each unit, so it overruns by one unit at most. It returns whether more units
+wait. It also completes the chunks whose latency is up and does the chores of the mux's tick. The tape gets the same
+bytes as from a writing thread.
+
+A task that awaits an async call in a page is woken by those writes too. A page that awaits a close therefore keeps
+calling `write_queued` until the close is done.
+
 ## Readers while the mux writes
 
 A reader need not wait for the close. Where it runs decides how it follows the chain:

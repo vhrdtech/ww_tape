@@ -4,7 +4,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Instant;
 
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
@@ -13,6 +12,7 @@ use ww_tape::{
 };
 
 use crate::MuxStats;
+use crate::clock::Instant;
 use crate::error::{GroupUnitPut, MuxError, Unit};
 use crate::items::ItemCarry;
 use crate::open::Complete;

@@ -59,6 +59,7 @@ mod mem_pieces;
 mod mux;
 mod mux_async;
 mod mux_bits;
+mod mux_caller;
 mod mux_definitions;
 mod mux_grid_overviews;
 mod mux_grid_summaries;

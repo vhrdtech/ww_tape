@@ -48,13 +48,14 @@ test-all: check
     just fuzz-smoke
 
 # cargo check what tests don't build: the positional reader, the writer and the chain for the browser, without std
-# (READ-1); the block, chunk, summary node and codec readers without alloc, warnings as errors
+# (READ-1); the mux for a page, which has no threads (MUX-7); the block, chunk, summary node and codec readers without alloc, warnings as errors
 check:
     cargo check -p ww_tape --no-default-features --features=alloc --target wasm32-unknown-unknown
     RUSTFLAGS="-D warnings" cargo check -p ww_tape --no-default-features --target wasm32-unknown-unknown
     RUSTFLAGS="-D warnings" cargo check -p ww_tape_summary --no-default-features --features=alloc --target wasm32-unknown-unknown
     RUSTFLAGS="-D warnings" cargo check -p ww_tape_summary --no-default-features --target wasm32-unknown-unknown
     cargo check -p ww_tape_codecs --no-default-features --target wasm32-unknown-unknown
+    RUSTFLAGS="-D warnings" cargo check -p ww_tape_mux --target wasm32-unknown-unknown
 
 # nextest (unit and golden tests, the seed replay of every fuzz target, the hostile streams) under cargo-llvm-cov, which
 # needs the llvm-tools component. Doctests are not measured: cargo-llvm-cov runs them only on a nightly rustdoc.

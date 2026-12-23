@@ -1,12 +1,14 @@
 //! Waiting on the mux's futures from a plain thread: each blocking call runs its async twin to the end, parked
-//! between polls. One way of waiting serves both, so a sync and an async waiter take their turns in one order.
+//! between polls. Where a mux has no thread, the waiting thread writes instead of parking ([crate::caller]). One way of waiting serves both, so a sync and an async waiter take their turns in one order.
 
 use std::future::Future;
 use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::Thread;
-use std::time::Instant;
+
+use crate::caller::{Turned, turn_any};
+use crate::clock::Instant;
 
 /// Unparks the thread that waits.
 struct Unpark(Thread);
@@ -38,7 +40,27 @@ fn with_waker<R>(f: impl FnOnce(&Waker) -> R) -> R {
     }
 }
 
-/// `f`'s output, the thread parked while it is pending.
+/// Place a unit of a mux without a thread; with none to place, park until its next deadline or until woken.
+fn write_or_park() {
+    match turn_any() {
+        Turned::Worked => {}
+        Turned::Idle(until) => park_until(until),
+        Turned::Ended => std::thread::park(),
+    }
+}
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+fn park_until(at: Instant) {
+    std::thread::park_timeout(at.saturating_duration_since(Instant::now()));
+}
+
+/// A page's only thread cannot park: it looks again at once.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn park_until(_at: Instant) {
+    std::hint::spin_loop();
+}
+
+/// `f`'s output, the thread parked or writing while it is pending.
 pub(crate) fn block_on<F: Future>(f: F) -> F::Output {
     let mut f = pin!(f);
     with_waker(|w| {
@@ -47,7 +69,7 @@ pub(crate) fn block_on<F: Future>(f: F) -> F::Output {
             if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
                 return v;
             }
-            std::thread::park();
+            write_or_park();
         }
     })
 }
@@ -65,7 +87,11 @@ pub(crate) fn block_on_until<F: Future>(f: F, deadline: Instant) -> Option<F::Ou
             if left.is_zero() {
                 return None;
             }
-            std::thread::park_timeout(left);
+            match turn_any() {
+                Turned::Worked => {}
+                Turned::Idle(until) => park_until(until.min(deadline)),
+                Turned::Ended => park_until(deadline),
+            }
         }
     })
 }

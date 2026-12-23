@@ -56,15 +56,24 @@ impl SessionTag {
         Self::from_seed(&id.0)
     }
 
-    /// A random tag, from the OS random source (the keys of std's `RandomState`), the time and the process id.
+    /// A random tag, from the OS random source (the keys of std's `RandomState`), the time and the process id; in a browser
+    /// page from the page's random source and the time.
     #[cfg(feature = "std")]
     pub fn random() -> Self {
         use std::hash::{BuildHasher, Hasher};
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        use std::time::{SystemTime, UNIX_EPOCH};
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        use web_time::{SystemTime, UNIX_EPOCH};
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         h.write_u128(now);
+        // a page has no process id, and std no random source there
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        h.write_u64(js_sys::Math::random().to_bits());
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         h.write_u32(std::process::id());
         Self::from_seed(&h.finish().to_le_bytes())
     }

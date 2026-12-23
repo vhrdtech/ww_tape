@@ -5,11 +5,12 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{ItemNum, PieceStore, TrackNum};
 
+use crate::clock::Instant;
 use crate::queue::lock;
 use crate::wait::{block_on, block_on_until, register, wake_all};
 
