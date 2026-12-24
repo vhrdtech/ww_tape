@@ -522,6 +522,56 @@ fn a_part_below_the_next_item_is_refused() {
     }
 }
 
+/// A value written after its tape was closed, or left by a crash, and opened again reads before the next close: the
+/// close before it counts no part of it. Nor does a later close that reads as none hide it.
+#[test]
+fn a_value_written_on_reads_before_the_next_close() {
+    for tapes in [PieceTapes::One, PieceTapes::Each] {
+        let defs = defs();
+        let options = || options(tapes, Integrity::Full, 1 << 20);
+        let (mem, mut c) = chain(options());
+        let mut ids = Vec::new();
+        // how the writer before each open ended: closed, or stopped without a close
+        for (n, closed) in [true, false, false, true, true].into_iter().enumerate() {
+            let next = c.next_item(&defs, BYTES).unwrap().get();
+            let bytes = value(n as u8, 1500 + n);
+            let seal = put(&mut c, &defs, &mut writer(&defs, next), n as i64, &bytes);
+            ids.push((seal.id, bytes));
+            let check = |files: &[Vec<u8>], what: &str| {
+                for (id, bytes) in &ids {
+                    let read = read_from(files, *id).unwrap_or_else(|e| {
+                        panic!("{tapes:?}, {what}, open {n}: value {id:?}: {e:?}")
+                    });
+                    assert_eq!(read.0, *bytes, "{tapes:?}, {what}, open {n}: {id:?}");
+                }
+            };
+            check(&pieces(&mem), "still open");
+            if closed {
+                c.close().unwrap();
+                let mut files = pieces(&mem);
+                check(&files, "closed");
+                refuse_last_close(files.last_mut().unwrap());
+                check(&files, "its close refused");
+            } else {
+                drop(c);
+            }
+            (c, _) = PieceChain::resume_on(mem.clone(), OWNER, 0, options()).unwrap();
+        }
+    }
+}
+
+/// Make the last close of the piece `bytes` one this reader refuses: rows of another length, its CRC good.
+fn refuse_last_close(bytes: &mut [u8]) {
+    let close_at = {
+        let r = TapeReader::open(&*bytes).unwrap();
+        let p = r.pieces().last().unwrap();
+        usize::try_from(p.start + p.close_offset.unwrap()).unwrap()
+    };
+    // the close's row length at +34
+    bytes[close_at + 34..close_at + 36].copy_from_slice(&128u16.to_le_bytes());
+    crate::reader::reseal_block(bytes, close_at);
+}
+
 /// A flip of any byte of any part is damage, named, or leaves the value whole: never an absence, even where it
 /// turns a part's flags (first part or seal) the first pass reads without their CRC.
 #[test]

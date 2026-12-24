@@ -15,6 +15,10 @@ benchmarks, golden files and book pages.
 
 - `MuxOptions` has the new field `writer`: `WriterOn::default()` keeps the writing thread (MUX-7).
 
+### Fixes
+
+- A value written after a close reads before the next close: `read_value` called it absent (TRACK-10).
+
 ## [0.33.0] - 2026-12-23
 
 ### Breaking

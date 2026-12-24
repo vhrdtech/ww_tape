@@ -258,8 +258,8 @@ fn finish<E, K>(
     })
 }
 
-/// Whether piece `i` of `reader` holds no part numbered `value` or later: its close says the track's items end at or
-/// before it, or the next piece's head says they go on from at or before it.
+/// Whether piece `i` of `reader` holds no part numbered `value` or later: it ends at its close, which says the track's
+/// items end at or before it, or the next piece's head says they go on from at or before it.
 fn ends_before<S: ByteSource>(
     reader: &TapeReader<S>,
     i: usize,
@@ -269,6 +269,8 @@ fn ends_before<S: ByteSource>(
     let infos = reader.pieces();
     let closed = infos
         .get(i)
+        // a close written on after counts no part that follows it
+        .filter(|p| p.is_closed())
         .and_then(|p| p.close.as_ref())
         .is_some_and(|(_, rows)| {
             rows.iter()

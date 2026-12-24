@@ -542,6 +542,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   through its queue.
 - Either holds one part's bytes at a time.
 - `read_value` finds the parts by number in each piece's index, never by byte offset, across cuts and piece files.
+- A value written after a close reads at once, before the next close.
 - A torn value, or one with parts in a removed or lost piece, reads as absent with nothing handed out.
 - A damaged part is named by its chunk. Under `Integrity::None` only the value's hash catches a changed byte.
 - Lives in: `ww_tape::bytes_track`, `ww_tape_mux::bytes`.
