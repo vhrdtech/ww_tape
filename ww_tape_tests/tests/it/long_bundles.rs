@@ -1,6 +1,6 @@
 //! API bundles of any length up to [STATE_ITEM_MAX] on every path a definition takes (TRACK-3), and the tapes of
-//! release 0.30.1, whose writer took at most 65,535 bytes: the same input gives the same bytes, and both kinds of tape
-//! read the same way.
+//! release 0.30.1, whose writer took at most 65,535 bytes: the same input gives the same definitions but for what a later
+//! wire line adds, and both kinds of tape read the same way.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,9 +22,6 @@ const OWNER: OwnerId = OwnerId([0x6c; 32]);
 const KEPT: [usize; 2] = [300, 5000];
 /// Lengths no 16-bit number holds.
 const LONG: [usize; 2] = [80_000, 200_000];
-
-/// BLAKE3 of the tape 0.30.1 wrote of [the_longest_16_bit_bundle_is_written_as_0_30_1_did]'s input.
-const LONGEST_16_BIT: &str = "131340a07a0e770dc8e4c5191284d5aac88ba2998d3565ad880cf7540648db74";
 
 /// A bundle of `len` bytes and the hash it is named by.
 pub(crate) struct Bundle {
@@ -218,22 +215,41 @@ fn lengths(bundles: &BTreeMap<Vec<u8>, Vec<u8>>) -> Vec<usize> {
     bundles.values().map(Vec::len).collect()
 }
 
+/// The definitions of each piece of `tape` by slot, but the producer and the clocks: those state the wire line and the
+/// owner, which `w2.1` added.
+fn definitions_but_wire(tape: &[u8]) -> Vec<BTreeMap<Slot, Vec<u8>>> {
+    let r = TapeReader::open(tape).unwrap();
+    (0..r.pieces().len())
+        .map(|i| {
+            let at = r.definitions_at(i, u64::MAX).unwrap();
+            at.items
+                .iter()
+                .filter(|(slot, _)| !matches!(slot, Slot::Producer | Slot::Clock { .. }))
+                .map(|(slot, s)| (*slot, s.item.clone()))
+                .collect()
+        })
+        .collect()
+}
+
 #[test]
 fn tapes_of_0_30_1_read_the_same_bundles_and_are_written_the_same() {
     for (name, now) in kept() {
         let then = std::fs::read(kept_dir().join(&name)).unwrap();
-        assert!(now == then, "{name}: other bytes than 0.30.1 wrote");
+        assert!(
+            definitions_but_wire(&now) == definitions_but_wire(&then),
+            "{name}: other definitions than 0.30.1 wrote"
+        );
         for got in bundles_read(&then) {
             assert!(got == by_hash(&KEPT), "{name}: {:?}", lengths(&got));
         }
     }
 }
 
-/// The longest bundles 0.30.1 took, by the hash of the tape it wrote.
+/// The longest bundles 0.30.1 took read back from every piece.
 #[test]
-fn the_longest_16_bit_bundle_is_written_as_0_30_1_did() {
-    let tape = closed(PieceTapes::One, &[65_400, 65_535]).remove(0);
-    assert_eq!(blake3::hash(&tape).to_hex().as_str(), LONGEST_16_BIT);
+fn the_longest_16_bit_bundles_read() {
+    let lens = [65_400, 65_535];
+    holds(&closed(PieceTapes::One, &lens).remove(0), &lens);
 }
 
 /// Every tape shape holds long bundles in each piece: the ones a cut carried and the ones put before their data.

@@ -39,6 +39,7 @@ pub(crate) fn defs() -> (Definitions, TrackNum, TrackId) {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "grid starts",
+            owner: [0; 32],
         })
         .unwrap();
     let key = track_key(0x9a, &[Segment::Name("samples")]);

@@ -110,6 +110,7 @@ fn clock() -> ClockSpec<'static> {
         resolution: Magnitude::pow10(-9).into(),
         origin: ClockOrigin::Boot,
         label: "host",
+        owner: [0; 32],
     }
 }
 

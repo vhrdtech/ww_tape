@@ -147,6 +147,7 @@ impl Images {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "camera ns",
+            owner: [0; 32],
         }
     }
 

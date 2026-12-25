@@ -59,6 +59,7 @@ fn defined(n: usize) -> (Definitions, Vec<TrackNum>) {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         })
         .unwrap();
     let tracks = (0..n as u32)

@@ -404,7 +404,10 @@ fn bit_summary_golden() {
     }
     ww_tape_golden::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
-        ww_tape::VERSION,
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
         "bit-summary",
         &hex,
     );

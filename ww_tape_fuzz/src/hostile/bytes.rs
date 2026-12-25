@@ -41,6 +41,7 @@ fn definitions() -> (Definitions, TrackNum) {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         })
         .expect("the clock holds");
     let track = defs

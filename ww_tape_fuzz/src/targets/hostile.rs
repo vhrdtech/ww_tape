@@ -7,9 +7,9 @@ use shrink_wrap::DeserializeShrinkWrap;
 use ww_tape::samples::Scalar;
 use ww_tape::times::EventTimes;
 use ww_tape::{
-    Block, ChunkHead, Describe, Element, ElementDesc, ItemHash, Layout, Medium, MemSink,
-    OpenOptions, Ratio64, SampleShape, Samples, SeriesGrid, SeriesTimeline, Slot, TapeReader,
-    TapeSink, TapeWriter, TrackKind, block_len,
+    Block, ChunkHead, ClockOrigin, Definitions, Describe, Element, ElementDesc, ItemHash, Layout,
+    Medium, MemSink, OpenOptions, Ratio64, SampleShape, Samples, SeriesGrid, SeriesTimeline, Slot,
+    TapeReader, TapeSink, TapeWriter, TrackKind, block_len,
 };
 
 /// The blocks back to back at the start of `f`, up to the first that doesn't parse.
@@ -40,6 +40,47 @@ fn describe(item: &[u8]) {
     );
 }
 
+/// Hold the definitions of the decoded block `b`: where they are taken, a clock that counts places in an order gives no
+/// rate, holds the fixed one, and is in no map.
+fn order_clocks(b: &Block<'_>) {
+    let mut defs = Definitions::new();
+    if defs.take_block(b).is_err() {
+        return;
+    }
+    let held = || {
+        defs.definitions()
+            .map(|(_, item)| Describe::from_ww_bytes(item).expect("a held definition decodes"))
+    };
+    let order: Vec<_> = held()
+        .filter_map(|d| match d {
+            Describe::Clock(c) if c.origin.is_order() => Some(c),
+            _ => None,
+        })
+        .collect();
+    for c in &order {
+        assert_eq!(
+            (c.rate, c.resolution, c.time_rate(), c.time_resolution()),
+            (
+                ClockOrigin::ORDER_RATE,
+                ClockOrigin::ORDER_RESOLUTION,
+                None,
+                None
+            ),
+            "an order clock has no rate"
+        );
+    }
+    for d in held() {
+        if let Describe::Map(m) = d {
+            assert!(
+                order.iter().all(|c| c.number != m.from && c.number != m.to),
+                "a map from {} to {} names an order clock",
+                m.from,
+                m.to
+            );
+        }
+    }
+}
+
 /// Every record of a block read or salvaged, its coded body decoded, its describe records decoded.
 fn records_of(b: &[u8]) {
     let Ok(block) = Block::salvage(b) else {
@@ -62,6 +103,7 @@ fn records_of(b: &[u8]) {
                 describe(r.item);
             }
         }
+        order_clocks(&decoded);
     }
 }
 

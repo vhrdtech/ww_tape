@@ -352,7 +352,7 @@ fn a_chain_resume_counts_the_definitions_it_could_not_read() {
     let Describe::Clock(two) = clock(2) else {
         unreachable!("clock() gives a clock")
     };
-    assert_eq!(resumed.numbers.clock(two.key), None);
+    assert_eq!(resumed.numbers.clock(two.key, two.owner), None);
     let Describe::Track(five) = track(5, 2) else {
         unreachable!("track() gives a track")
     };

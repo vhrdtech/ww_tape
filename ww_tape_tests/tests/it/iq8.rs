@@ -90,6 +90,7 @@ fn an_8_bit_iq_track_is_stored_as_the_radio_sends_it() {
                 resolution: Magnitude::pow10(-9).into(),
                 origin: ClockOrigin::Boot,
                 label: "radio ns",
+                owner: [0; 32],
             }),
             Describe::Track(track.clone()),
         ],

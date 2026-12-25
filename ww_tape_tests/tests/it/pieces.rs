@@ -840,7 +840,10 @@ fn index_golden() {
     std::fs::remove_dir_all(&dir).unwrap();
     ww_tape_golden::check(
         &crate::reclose::golden_dir(),
-        ww_tape::VERSION,
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
         "index",
         &hex,
     );
@@ -930,7 +933,10 @@ fn incomplete_golden() {
     std::fs::remove_dir_all(&dir).unwrap();
     ww_tape_golden::check(
         &crate::reclose::golden_dir(),
-        ww_tape::VERSION,
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
         "incomplete",
         &hex,
     );

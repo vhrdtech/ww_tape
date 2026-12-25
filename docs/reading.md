@@ -64,7 +64,7 @@ one list's page rows (4), then (5) one page of entries and only the blocks it na
 pointers list every earlier block, and the reader scans the blocks after it.</figcaption>
 </figure>
 
-For the drive's chain, opening reads about 12 KB in 12 reads, and [`TapeReader::pieces`] lists four pieces. Each
+For the drive's chain, opening reads about 11 KB in 12 reads, and [`TapeReader::pieces`] lists four pieces. Each
 [`PieceInfo`] holds the piece's start and end and its close with a row per track. A close names its piece, so the
 piece's head waits until a read needs it ([`TapeReader::head`]). The row of `phase_a` says which ticks the track's
 [[chunks]] cover in that piece. The program picks the piece whose row reaches 52:00, without another read:
@@ -162,7 +162,7 @@ record is the [[state copy]] which the [[writer]] adds after the record the cut 
 chunk from 52:00, the mode is `fault: overcurrent`, from 52:00, and lies about 2 KB behind.
 
 The number of `mode` is only the file's name for the track, so the reader first finds it by its key among the
-definitions in force. With that, both lookups together read about 5.2 KB in 8 reads. Neither reads the final
+definitions in force. With that, both lookups together read about 5.3 KB in 8 reads. Neither reads the final
 index's head: the reader kept it from the query before. Each record lies within [[near]],
 32 MiB, so a reader of the last piece alone finds both.
 

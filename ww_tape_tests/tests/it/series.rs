@@ -139,6 +139,7 @@ fn definitions() -> Vec<Describe<'static>> {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "dev",
+            owner: [0; 32],
         }),
         Describe::Track(TrackDef {
             number: TrackNum::new(TRACK),
@@ -658,7 +659,10 @@ fn series_file_is_deterministic_and_golden() {
     }
     ww_tape_golden::check(
         &crate::reclose::golden_dir(),
-        ww_tape::VERSION,
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
         "series",
         &hex,
     );

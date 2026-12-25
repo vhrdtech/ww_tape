@@ -6,8 +6,9 @@ use shrink_wrap::prelude::RefVec;
 use ww_tape::body::DECODED_BODY_MAX;
 use ww_tape::lz4::{lz4_encode, lz4_max_len};
 use ww_tape::{
-    BlockKind, Describe, FullVersion, GAP_MAX_MAX, GAP_PROBES_MAX, Layout, MAX_BLOCK_CLOCKS,
-    MAX_BLOCK_LEN, Producer, SD_GAP_MAX, Schema, TypeRef, TypedItem, Version, WireVersion,
+    BlockKind, ClockKey, ClockMap, ClockNum, ClockOrigin, ClockSpec, Describe, FullVersion,
+    GAP_MAX_MAX, GAP_PROBES_MAX, Layout, MAX_BLOCK_CLOCKS, MAX_BLOCK_LEN, Magnitude, MapSegment,
+    Producer, SD_GAP_MAX, Schema, TypeRef, TypedItem, Version, WireVersion,
 };
 
 /// One varint of the body, as written or with a hostile value.
@@ -83,7 +84,40 @@ fn byte_string_item(d: &mut Draw<'_>) -> Vec<u8> {
     item
 }
 
-/// A definition track-0 item: a producer, a layout with hostile gap rules, or a [byte_string_item].
+/// A clock that counts time or places in an order, its rate and resolution the fixed ones or drawn, or a map between
+/// two of the clocks 1 to 3: what relates to an order clock is refused.
+fn clock_item(d: &mut Draw<'_>) -> Vec<u8> {
+    let number = |d: &mut Draw<'_>| ClockNum::new(1 + d.below(3) as u32);
+    if d.below(3) == 0 {
+        let segments = [MapSegment::offset(0, i64::from(d.u16()))];
+        return definition(&Describe::Map(ClockMap {
+            from: number(d),
+            to: number(d),
+            segments: RefVec::Slice { slice: &segments },
+        }));
+    }
+    let number = number(d);
+    let order = ClockSpec::order(ClockKey::new(u64::from(number.get())), "hostile");
+    let mut spec = match d.below(4) {
+        0 => ClockSpec {
+            origin: ClockOrigin::Free,
+            ..order
+        },
+        1 => ClockSpec {
+            origin: ClockOrigin::Epoch,
+            ..order
+        },
+        _ => order,
+    };
+    match d.below(4) {
+        0 => spec.rate = Magnitude::pow10(9).into(),
+        1 => spec.resolution = Magnitude::pow10(3).into(),
+        _ => {}
+    }
+    definition(&Describe::Clock(spec.numbered(number)))
+}
+
+/// A definition track-0 item: a producer, a layout with hostile gap rules, a [byte_string_item] or a [clock_item].
 fn describe_item(d: &mut Draw<'_>) -> Vec<u8> {
     let caps: &[u64] = &[
         u64::from(GAP_MAX_MAX),
@@ -92,9 +126,12 @@ fn describe_item(d: &mut Draw<'_>) -> Vec<u8> {
         512,
         4096,
     ];
-    let kind = d.below(3);
+    let kind = d.below(4);
     if kind == 2 {
         return byte_string_item(d);
+    }
+    if kind == 3 {
+        return clock_item(d);
     }
     let d = if kind == 1 {
         Describe::Producer(Producer::new("hostile"))

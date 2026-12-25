@@ -1000,6 +1000,7 @@ fn define_series(defs: &mut ww_tape::Definitions) -> TrackNum {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "dev",
+            owner: [0; 32],
         })
         .unwrap();
     defs.define_track(series_track(clock)).unwrap()
@@ -1192,7 +1193,10 @@ fn summary_golden() {
     }
     ww_tape_golden::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
-        ww_tape::VERSION,
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
         "summary",
         &hex,
     );

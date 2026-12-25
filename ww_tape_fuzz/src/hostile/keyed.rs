@@ -100,6 +100,7 @@ pub(crate) fn definitions(resumed: Option<&ww_tape::Resumed>) -> (Definitions, K
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         })
         .expect("the clock holds");
     let keyed = defs

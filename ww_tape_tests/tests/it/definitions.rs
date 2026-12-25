@@ -37,6 +37,7 @@ pub(crate) fn clock(number: u32) -> Describe<'static> {
         resolution: Magnitude::pow10(-9).into(),
         origin: ClockOrigin::Boot,
         label: "host",
+        owner: [0; 32],
     })
 }
 
@@ -168,7 +169,7 @@ pub(crate) fn numbers_of(batch: &[Describe<'_>]) -> Numbers {
     for d in batch {
         match d {
             Describe::Track(t) => n.take_track(t.number, t.id(), t.owner),
-            Describe::Clock(c) => n.take_clock(c.number, c.key),
+            Describe::Clock(c) => n.take_clock(c.number, c.key, c.owner),
             _ => {}
         }
     }

@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use ww_tape_golden::{Refusal, file_name, update, version_of};
+use ww_tape_golden::{Parts, Refusal, Written, check, update, version_of};
 
 /// A scratch repository named `name`: a fresh directory in the target's scratch space, `git init`.
 fn repo(name: &str) -> PathBuf {
@@ -60,8 +60,21 @@ fn release(dir: &Path, files: &[(&str, &str)], tag: &str) {
 
 #[test]
 fn names_carry_the_version() {
-    assert_eq!(file_name(2, "index"), "v2-index.hex");
-    assert_eq!(file_name(2, ""), "v2.hex");
+    for (file, wire, name) in [
+        ("v2.hex", None, ""),
+        ("v2-index.hex", None, "index"),
+        ("v2-grid-1.hex", None, "grid-1"),
+        ("v2-w2.1.hex", Some((2, 1)), ""),
+        ("v2-w2.10-grid-1.hex", Some((2, 10)), "grid-1"),
+    ] {
+        let parts = Parts {
+            version: 2,
+            wire,
+            name,
+        };
+        assert_eq!(parts.file_name(), file);
+        assert_eq!(Parts::of(file), Some(parts));
+    }
     assert_eq!(version_of("v2-index.hex"), Some(2));
     assert_eq!(version_of("v12.hex"), Some(12));
     assert_eq!(version_of("v-index.hex"), None);
@@ -105,6 +118,32 @@ fn a_released_golden_is_refused_another_bytes() {
         std::fs::read_to_string(dir.join("v2-a.hex")).unwrap(),
         "05\n"
     );
+}
+
+/// A golden is compared with the newest of its name up to the build's wire line: not with an older one beside it, not
+/// with one of a later line.
+#[test]
+fn a_wire_revision_has_goldens_of_its_own() {
+    let dir = repo("wire");
+    for (file, text) in [
+        ("v2-a.hex", "00\n"),
+        ("v2-w2.1-a.hex", "01\n"),
+        ("v2-w2.10-a.hex", "0a\n"),
+        ("v2-same.hex", "05\n"),
+    ] {
+        std::fs::write(dir.join(file), text).unwrap();
+    }
+    let at = |revision| Written {
+        version: 2,
+        wire: (2, revision),
+    };
+    check(&dir, at(0), "a", "00\n");
+    check(&dir, at(1), "a", "01\n");
+    check(&dir, at(2), "a", "01\n");
+    check(&dir, at(10), "a", "0a\n");
+    check(&dir, at(1), "same", "05\n");
+    let old = std::panic::catch_unwind(|| check(&dir, at(1), "a", "00\n"));
+    assert!(old.is_err(), "the bytes of an older wire line pass");
 }
 
 /// Without a release tag the update can't tell a released golden: it refuses.

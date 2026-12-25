@@ -144,6 +144,7 @@ impl Thermal {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "plate ns",
+            owner: [0; 32],
         }
     }
 

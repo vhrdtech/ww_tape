@@ -324,6 +324,21 @@ impl DefinitionsAt {
         self.lost.is_empty() && self.uncovered.is_empty() && !self.spent
     }
 
+    /// The number of the clock of key `key` and owner `owner` ([ClockDef::owner](crate::ClockDef::owner)) among the
+    /// definitions.
+    pub fn clock_number(&self, key: crate::ClockKey, owner: [u8; 32]) -> Option<crate::ClockNum> {
+        self.items.iter().find_map(|(slot, s)| {
+            let Slot::Clock { number } = slot else {
+                return None;
+            };
+            matches!(
+                crate::Describe::from_ww_bytes(&s.item),
+                Ok(crate::Describe::Clock(c)) if c.key == key && c.owner == owner
+            )
+            .then_some(*number)
+        })
+    }
+
     /// The number of the track of id `id` ([TrackDef::id](crate::TrackDef::id)) and owner `owner` among the
     /// definitions: how a reader finds a track it knows by its key.
     pub fn track_number(&self, id: TrackId, owner: [u8; 32]) -> Option<crate::TrackNum> {

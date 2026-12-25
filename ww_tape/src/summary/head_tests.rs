@@ -172,6 +172,7 @@ fn series_definitions() -> Vec<crate::Describe<'static>> {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "dev",
+            owner: [0; 32],
         }),
         Describe::Track(TrackDef {
             number: TrackNum::new(1),

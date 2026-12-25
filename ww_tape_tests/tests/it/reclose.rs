@@ -1023,7 +1023,15 @@ pub(crate) fn golden(bytes: &[u8], name: &str) {
         push_hex(&mut hex, b.unwrap().bytes());
         hex.push('\n');
     }
-    ww_tape_golden::check(&golden_dir(), ww_tape::VERSION, name, &hex);
+    ww_tape_golden::check(
+        &golden_dir(),
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
+        name,
+        &hex,
+    );
 }
 
 /// ww_tape's golden files.

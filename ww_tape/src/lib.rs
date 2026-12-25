@@ -7,7 +7,8 @@
 //! tracks by a [TrackDef]: a small number used in records, a stable key, the clock, dimensions that are part of its
 //! identity, the track's resource path in the producer's API (`ww_trait` ids, array indices included) and the item
 //! type, so a reader knows from the API bundle what the items are. How clocks relate (the wall clock to a device's) is
-//! said by [ClockMap]s. Nothing here knows any producer: a link tap, a device log or a simulator all write the same
+//! said by [ClockMap]s. A clock of [ClockOrigin::Order] counts places in an order, such as a table's rows, and no time.
+//! Nothing here knows any producer: a link tap, a device log or a simulator all write the same
 //! blocks.
 //!
 //! A **block** is a header, a body and a CRC-32C (`CRC_32_ISCSI`):
@@ -352,7 +353,7 @@ pub const VERSION: u8 = 2;
 ///
 /// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
 /// refuses a tape of a newer major line.
-pub const WIRE: WireVersion = WireVersion::new(2, 0);
+pub const WIRE: WireVersion = WireVersion::new(2, 1);
 /// Bytes of the block header.
 pub const HEADER_LEN: usize = 32;
 /// Longest block a reader takes (64 MiB): a longer length is damage. Blocks are small (a producer hands over 64 KiB

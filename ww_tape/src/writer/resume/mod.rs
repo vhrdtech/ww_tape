@@ -881,7 +881,7 @@ impl Named {
                         continue;
                     }
                     Ok(crate::Describe::Clock(c)) => {
-                        self.numbers.take_clock(c.number, c.key);
+                        self.numbers.take_clock(c.number, c.key, c.owner);
                         continue;
                     }
                     _ => continue,

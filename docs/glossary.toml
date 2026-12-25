@@ -93,7 +93,7 @@ chapter = "../events/"
 [[term]]
 name = "clock"
 forms = ["clocks"]
-short = "Anything that counts time at an exact rate; every time on a tape is a whole number of ticks of one clock."
+short = "What the ticks of a track count: time at an exact rate, or places in an order; every time on a tape is a whole number of ticks of one clock."
 chapter = "../clocks/"
 
 [[term]]
@@ -349,6 +349,12 @@ chapter = "../writing_thread/"
 name = "near"
 short = "How far behind a use a state item must lie in the same piece, 32 MiB by default; a put closer than that writes nothing."
 chapter = "../state/"
+
+[[term]]
+name = "order clock"
+forms = ["order clocks"]
+short = "A clock that counts places in an order, such as the rows of a table, and has no rate and no relation to another clock."
+chapter = "../clocks/"
 
 [[term]]
 name = "owner id"

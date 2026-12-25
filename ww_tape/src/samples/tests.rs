@@ -254,7 +254,10 @@ fn samples_golden() {
     let text = lines.join("\n") + "\n";
     ww_tape_golden::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
-        crate::VERSION,
+        ww_tape_golden::Written {
+            version: crate::VERSION,
+            wire: (crate::WIRE.line.0, crate::WIRE.revision.0),
+        },
         "samples",
         &text,
     );

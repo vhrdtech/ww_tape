@@ -305,6 +305,7 @@ pub(crate) fn clock_item() -> Vec<u8> {
         resolution: Magnitude::pow10(-9).into(),
         origin: ClockOrigin::Free,
         label: "hostile",
+        owner: [0x68; 32],
     }))
 }
 

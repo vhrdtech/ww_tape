@@ -271,6 +271,7 @@ mod tests {
                 resolution: Magnitude::pow10(-9).into(),
                 origin: ClockOrigin::Boot,
                 label: "host",
+                owner: [0; 32],
             })
             .unwrap();
         let track = defs
