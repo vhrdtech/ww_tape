@@ -871,6 +871,7 @@ impl<'i> Items<'i> {
     }
 
     /// Whether the items are [MapSegment]s: the track is a map from its clock to another, estimated over time.
+    #[cfg(feature = "alloc")]
     pub(crate) fn are_map_segments(&self) -> bool {
         self.stored_type().is_some_and(|ty| {
             ty.krate.crate_id == "ww_tape" && ty.path.rsplit("::").next() == Some("MapSegment")

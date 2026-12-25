@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Fixes
+
+- `ww_tape` without `alloc` builds without a warning again (TRACK-18).
+
 ## [0.34.0] - 2026-12-25
 
 ### Breaking
