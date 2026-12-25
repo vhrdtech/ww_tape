@@ -45,10 +45,10 @@ jobs:
         id: spl
         with:
           path: ~/.cargo/bin/spl
-          key: spl-v0.20.0-${{ runner.os }}-${{ runner.arch }}
+          key: spl-v0.22.0-${{ runner.os }}-${{ runner.arch }}
       # spl has no prebuilt release; its own build warnings are not this repository's
       - if: steps.spl.outputs.cache-hit != 'true'
-        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.20.0 spirit_level_cli
+        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.22.0 spirit_level_cli
         env:
           CARGO_BUILD_WARNINGS: warn
       # typos, cargo-machete, cargo-deny and the rest, at the versions spl is tested with
@@ -127,10 +127,10 @@ jobs:
         id: spl
         with:
           path: ~/.cargo/bin/spl
-          key: spl-v0.20.0-${{ runner.os }}-${{ runner.arch }}
+          key: spl-v0.22.0-${{ runner.os }}-${{ runner.arch }}
       # spl has no prebuilt release; its own build warnings are not this repository's
       - if: steps.spl.outputs.cache-hit != 'true'
-        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.20.0 spirit_level_cli
+        run: cargo install --locked --git https://github.com/romixlab/spirit_level --tag v0.22.0 spirit_level_cli
         env:
           CARGO_BUILD_WARNINGS: warn
       - run: just book-check

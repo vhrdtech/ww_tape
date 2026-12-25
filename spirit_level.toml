@@ -138,6 +138,12 @@ base = "origin/main"
 after = "17ad6a7185a627efb58e066af34e83de9f078d97"
 reason = "history up to main's tip of 21 Nov 2026 is pushed and cannot be rewritten"
 
+# One pushed commit let through one commit lint, each with its reason.
+[[commit-waivers]]
+lint = "fix-without-test"
+commit = "b4596aaf7163"
+reason = "a cfg fix of the build without alloc: just check builds all six ways in CI"
+
 # Lints with no finding left, raised to deny one by one so a new finding fails the run. A lint that still has
 # findings stays at its tier's level until they are fixed.
 
