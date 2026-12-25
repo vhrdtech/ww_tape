@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-25
+
 ### Breaking
 
 - `ClockDef` and `ClockSpec` have the new field `owner`: write zeros for a clock as before (TRACK-7).
