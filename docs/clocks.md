@@ -15,7 +15,7 @@ keep a long capture in 64-bit ticks.
 
 ## Clocks and ticks
 
-A [[clock]] is anything that counts time: the host's nanosecond clock, a device's microsecond timer, an audio codec's
+A [[clock]] usually counts time: the host's nanosecond clock, a device's microsecond timer, an audio codec's
 [[sample]] clock. A [[tick]] is one count of a clock, and every time in a [[tape]] is a signed 64-bit count of ticks.
 Every [[track]] names one clock, and its [[records]] count that clock's ticks.
 
@@ -36,7 +36,8 @@ The origin is an identity, never a number. It is one of these:
 - the start of a media file or stream;
 - the start of the [[producer]]'s session;
 - nothing known, as for a free-running counter;
-- the previous [[epoch]] of the same counter, for a long capture that [Boots and epochs](#boots-and-epochs) explains.
+- the previous [[epoch]] of the same counter, for a long capture that [Boots and epochs](#boots-and-epochs) explains;
+- the first place in an order, for items that have no time ([Rows without a time](#rows-without-a-time)).
 
 The drive defines two clocks:
 
@@ -131,6 +132,26 @@ the link: an epoch clock must come with its link in the same call.
 ```rust
 --8<-- "ww_tape_tests/tests/it/book_pages.rs:tick_range"
 ```
+
+## Rows without a time
+
+Some data has an order and no time. A table read from a spreadsheet, for example, has a first row and a second row, and
+nothing says when either was made. A [[track]] still needs a [[clock]], and a made-up rate would let a [[reader]] show
+row 60 as "one minute".
+
+An [[order clock]] counts places instead. Its [[tick]] is one place in the order, here one row, and tick 0 is the first.
+It has no rate and no resolution, so [`ClockDef::time_rate`] gives `None`. A program that shows a time asks it first,
+and writes "row 60" where there is none.
+
+Each column of the table is a track on that clock. A column with a number in every row is a [[series]] with a period of
+1 row. A column of texts is an [[events|event]] track, and a row without a text has no item:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/book_pages.rs:order_clock"
+```
+
+No [[clock map]] can name an order clock, because no rate relates a row to a second. The writer refuses such a map, and
+it refuses a rate too. A table that has a time in one of its columns can use that time as its clock instead.
 
 A device's own time stays exact on its own clock, and maps place it on any other. The next part uses the clocks,
 [[tracks]] and [[blocks]] of this part, starting with [Writing a tape](writing.md).

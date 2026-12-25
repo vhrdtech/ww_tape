@@ -203,6 +203,51 @@ fn exact_rate() {
     // --8<-- [end:exact_rate]
 }
 
+/// `docs/clocks.md`, section `order_clock`.
+#[test]
+fn order_clock() {
+    // --8<-- [start:order_clock]
+    use shrink_wrap::prelude::*;
+    use ww_tape::{
+        ClockSpec, Definitions, Describe, EventsDef, GridDef, Items, Ratio64, Segment, Slot,
+        TrackKind, TrackRepeat, TrackSpec, clock_key, track_key,
+    };
+
+    let mut defs = Definitions::new();
+    let rows = defs
+        .define_clock(ClockSpec::order(clock_key(1, &[], 0), "rows"))
+        .expect("an order clock");
+    let every_row = Ratio64::int(1).expect("a positive period");
+    let number = TrackSpec {
+        key: track_key(1, &[Segment::Name("volts")]),
+        clock: rows,
+        dimensions: RefVec::Slice { slice: &[] },
+        items: Items::numbers::<f32>(None),
+        label: "volts",
+        repeat: TrackRepeat::Stream,
+        kind: TrackKind::Series(GridDef::of::<f32>(1, every_row)),
+        relations: RefVec::Slice { slice: &[] },
+        owner: [0; 32],
+        defined_twice: false,
+    };
+    let text = TrackSpec {
+        key: track_key(1, &[Segment::Name("note")]),
+        items: Items::RawBytes,
+        label: "note",
+        kind: TrackKind::Events(EventsDef::INSTANTS),
+        ..number.clone()
+    };
+    defs.define_track(number).expect("a column of numbers");
+    defs.define_track(text).expect("a column of texts");
+
+    let bytes = defs.get(&Slot::Clock { number: rows }).expect("held");
+    let Describe::Clock(clock) = Describe::from_ww_bytes(bytes).expect("a definition") else {
+        panic!("the slot of a clock holds a clock");
+    };
+    assert_eq!(clock.time_rate(), None);
+    // --8<-- [end:order_clock]
+}
+
 /// `docs/clocks.md`, section `map_minute_37`.
 #[test]
 fn map_minute_37() {

@@ -130,7 +130,8 @@ pub struct GridDef<'i> {
     /// Elements of a sample, 1 to [SERIES_CHANNELS_MAX]; the element and the value type are the track's items
     /// ([Items::Numbers](crate::Items::Numbers)).
     pub channels: UNib32,
-    /// Ticks of the track's clock from one sample to the next, exact.
+    /// Ticks of the track's clock from one sample to the next, exact. On an order clock
+    /// ([ClockOrigin::Order](crate::ClockOrigin::Order)) places: 1 for a table's column with a number in every row.
     pub period: Ratio64,
     /// What a stored number is worth in the sample type's unit at the start: `10⁻³` for `Fixed<Ampere, Milli, i32>`,
     /// 1 for a float. A chunk's [SeriesGrid] may change it.

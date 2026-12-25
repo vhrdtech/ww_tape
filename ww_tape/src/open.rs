@@ -63,6 +63,13 @@ pub enum DescribeError {
     /// An [Epoch](crate::ClockOrigin::Epoch) clock without its epoch link: a map from it to the previous epoch's
     /// clock ([ClockMap::is_epoch_link](crate::ClockMap::is_epoch_link)).
     EpochUnmapped { clock: ClockNum },
+    /// A clock of [ClockOrigin::Order] whose rate or resolution isn't the fixed filler
+    /// ([ClockOrigin::ORDER_RATE],
+    /// [ClockOrigin::ORDER_RESOLUTION]): it has neither.
+    OrderRate { clock: ClockNum },
+    /// A map from or to a clock of [ClockOrigin::Order], an epoch link too, or a track of
+    /// [MapSegment]s on one: places in an order relate to no other clock.
+    OrderMapped { clock: ClockNum },
     /// A record longer than a block can be, or a definition or state item longer than [STATE_ITEM_MAX]
     /// (without `std`: a definition with a part longer than 65,535 bytes).
     TooLong { len: usize },
@@ -212,6 +219,14 @@ impl core::fmt::Display for DescribeError {
             Self::EpochUnmapped { clock } => write!(
                 f,
                 "epoch clock {clock}: no epoch link (an exact offset map from it to the previous epoch's clock)"
+            ),
+            Self::OrderRate { clock } => write!(
+                f,
+                "clock {clock} counts places in an order: its rate and resolution are the fixed 1, no others"
+            ),
+            Self::OrderMapped { clock } => write!(
+                f,
+                "clock {clock} counts places in an order: no map or track of map segments relates it to another clock"
             ),
             Self::WrongClock {
                 track,
@@ -426,6 +441,8 @@ struct HeldTrack {
     bundles: Vec<Named>,
     /// [TrackDef::id](crate::TrackDef::id) and [TrackDef::owner](crate::TrackDef::owner)
     key: (TrackId, [u8; 32]),
+    /// Its items are map segments: it relates its clock to another
+    map_segments: bool,
 }
 
 /// Check that every relation column of the events chunk `c` reads, one value for each of its items.
@@ -500,10 +517,15 @@ fn resolution_ok(c: &crate::ClockDef<'_>) -> bool {
     }
 }
 
+/// Whether `c`'s rate and resolution are the fixed ones of an [Order](ClockOrigin::Order) clock.
+fn order_fillers(c: &crate::ClockDef<'_>) -> bool {
+    c.rate == ClockOrigin::ORDER_RATE && c.resolution == ClockOrigin::ORDER_RESOLUTION
+}
+
 /// Check what one definition says by itself.
 ///
-/// A track's dimensions, items and kind, a clock's resolution, a map's order. A definition of a kind this crate
-/// doesn't know is refused; a track whose [items](crate::TrackDef::items) are of such a kind is well formed when it
+/// A track's dimensions, items and kind, a clock's resolution, an order clock's fixed rate, a map's order. A definition
+/// of a kind this crate doesn't know is refused; a track whose [items](crate::TrackDef::items) are of such a kind is well formed when it
 /// is an events track, its items stored as given.
 pub fn check_definition(d: &Describe<'_>) -> Result<(), DescribeError> {
     match d {
@@ -536,6 +558,9 @@ pub fn check_definition(d: &Describe<'_>) -> Result<(), DescribeError> {
                 track: t.number,
                 error,
             })
+        }
+        Describe::Clock(c) if c.origin.is_order() && !order_fillers(c) => {
+            Err(DescribeError::OrderRate { clock: c.number })
         }
         Describe::Clock(c) if !resolution_ok(c) => {
             Err(DescribeError::Resolution { clock: c.number })
@@ -590,10 +615,31 @@ fn track_bundles(t: &crate::TrackDef<'_>) -> Vec<Named> {
     out
 }
 
+/// What the origin of a held clock asks of the maps that name it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClockKind {
+    /// Counts time: any map.
+    Time,
+    /// An [Epoch](ClockOrigin::Epoch) clock: an epoch link from it.
+    Epoch,
+    /// An [Order](ClockOrigin::Order) clock: no map.
+    Order,
+}
+
+impl ClockKind {
+    const fn of(origin: ClockOrigin) -> Self {
+        match origin {
+            ClockOrigin::Epoch => Self::Epoch,
+            ClockOrigin::Order => Self::Order,
+            _ => Self::Time,
+        }
+    }
+}
+
 /// What a batch of definitions adds over a [Definitions], while it is checked.
 #[derive(Default)]
 struct Layer {
-    clocks: BTreeMap<ClockNum, bool>,
+    clocks: BTreeMap<ClockNum, ClockKind>,
     /// Maps by (from, to), and whether each is an epoch link
     maps: BTreeMap<(ClockNum, ClockNum), bool>,
 }
@@ -794,8 +840,8 @@ pub struct Definitions {
     /// Every definition's item by slot: tracks, clocks, maps, bundles
     defs: BTreeMap<Slot, Held>,
     tracks: BTreeMap<TrackNum, HeldTrack>,
-    /// Clocks held, and whether each is of origin Epoch
-    clocks: BTreeMap<ClockNum, bool>,
+    /// Clocks held, and what each asks of the maps naming it
+    clocks: BTreeMap<ClockNum, ClockKind>,
     /// Maps held that are epoch links, by (from, to)
     links: BTreeSet<(ClockNum, ClockNum)>,
     /// Bundles' slots by API hash, schemas' by hash
@@ -1129,7 +1175,8 @@ impl Definitions {
 
     /// Check a batch of definitions, in any order, before they are held: each by itself ([check_definition]) and its
     /// item at most [STATE_ITEM_MAX] long, no producer or layout ([DescribeError::WriterOwned]); then, with the whole
-    /// batch over those held, every clock a track or map names is held and every epoch clock touched has its link.
+    /// batch over those held, every clock a track or map names is held, no map or track of map segments names an order
+    /// clock ([DescribeError::OrderMapped]) and every epoch clock touched has its link.
     pub fn check_batch<'a, 'd: 'a>(
         &self,
         batch: impl IntoIterator<Item = (&'a Describe<'d>, &'a [u8])>,
@@ -1148,9 +1195,7 @@ impl Definitions {
             }
             match d {
                 Describe::Clock(c) => {
-                    layer
-                        .clocks
-                        .insert(c.number, c.origin == ClockOrigin::Epoch);
+                    layer.clocks.insert(c.number, ClockKind::of(c.origin));
                     touched.insert(c.number);
                 }
                 Describe::Map(m) => {
@@ -1161,7 +1206,7 @@ impl Definitions {
             }
             named.push(d);
         }
-        for d in named {
+        for d in &named {
             let clocks = match d {
                 Describe::Track(t) => [Some(t.clock), None],
                 Describe::Map(m) => [Some(m.from), Some(m.to)],
@@ -1173,10 +1218,61 @@ impl Definitions {
                 }
             }
         }
+        self.check_order(&layer, &named)?;
         for c in touched {
-            let epoch = layer.clocks.get(&c).or_else(|| self.clocks.get(&c));
-            if epoch == Some(&true) && !self.linked(&layer, c) {
+            if self.kind_of(&layer, c) == Some(ClockKind::Epoch) && !self.linked(&layer, c) {
                 return Err(DescribeError::EpochUnmapped { clock: c });
+            }
+        }
+        Ok(())
+    }
+
+    /// What clock `c` asks of its maps, with `layer` over the held clocks; None for a clock in neither.
+    fn kind_of(&self, layer: &Layer, c: ClockNum) -> Option<ClockKind> {
+        layer
+            .clocks
+            .get(&c)
+            .or_else(|| self.clocks.get(&c))
+            .copied()
+    }
+
+    /// Refuse an [Order](ClockOrigin::Order) clock related to another one ([DescribeError::OrderMapped]): by a map or a
+    /// track of map segments of `batch`, whose clocks are in `layer`, or by one held, where the batch makes a clock one
+    /// of that origin.
+    fn check_order(&self, layer: &Layer, batch: &[&Describe<'_>]) -> Result<(), DescribeError> {
+        for d in batch {
+            let related = match d {
+                Describe::Map(m) => [Some(m.from), Some(m.to)],
+                Describe::Track(t) if t.items.are_map_segments() => [Some(t.clock), None],
+                _ => [None, None],
+            };
+            for clock in related.into_iter().flatten() {
+                if self.kind_of(layer, clock) == Some(ClockKind::Order) {
+                    return Err(DescribeError::OrderMapped { clock });
+                }
+            }
+        }
+        let replaced = |n: TrackNum| {
+            batch
+                .iter()
+                .any(|d| matches!(d, Describe::Track(t) if t.number == n))
+        };
+        for (&clock, kind) in &layer.clocks {
+            // nothing held names a clock not held, and nothing held relates one held as an order clock
+            let turned = self.clocks.get(&clock).is_some_and(|held| held != kind);
+            if *kind != ClockKind::Order || !turned {
+                continue;
+            }
+            let mapped = self
+                .defs
+                .keys()
+                .any(|s| matches!(s, Slot::Map { from, to } if *from == clock || *to == clock))
+                || self
+                    .tracks
+                    .iter()
+                    .any(|(n, t)| t.map_segments && t.facts.clock == clock && !replaced(*n));
+            if mapped {
+                return Err(DescribeError::OrderMapped { clock });
             }
         }
         Ok(())
@@ -1214,12 +1310,13 @@ impl Definitions {
                         facts: TrackFacts::of(t),
                         bundles,
                         key: (t.id(), t.owner),
+                        map_segments: t.items.are_map_segments(),
                     },
                 );
             }
             Describe::Clock(c) => {
                 self.numbers.take_clock(c.number, c.key, c.owner);
-                self.clocks.insert(c.number, c.origin == ClockOrigin::Epoch);
+                self.clocks.insert(c.number, ClockKind::of(c.origin));
             }
             Describe::Map(m) => {
                 let key = (m.from, m.to);

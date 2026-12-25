@@ -718,7 +718,8 @@ A record holds one `Describe`, the item's whole bytes, with no time delta. A def
 | `Schema` | a schema a foreign format names, by its BLAKE3 hash ([Items of a track](#items-of-a-track)) |
 
 A clock's origin is free-running, a boot, the Unix epoch, a media start, a session start, or the next epoch of a
-counter. A counter's epochs are fixed to each other by an exact offset map.
+counter. A counter's epochs are fixed to each other by an exact offset map. One origin counts no time at all, the
+[order](#order-clocks).
 
 A clock also names an `owner`, 32 opaque bytes as a [track's](#track-owners). One key of two owners is two clocks, each
 with its own number, definition and maps. The owner is zeros when absent, as in a tape before `w2.1`. It is no part of
@@ -728,6 +729,33 @@ A `ClockMap` is a list of segments `b = b0 + (a - a0) · slope`, the slope an ex
 bound. A map is strictly increasing across its segments.
 
 For example, WireWeaver's link tap maps its own clock to the wall clock it reads at its start.
+
+### Order clocks {#order-clocks}
+
+A clock of origin `Order` counts places in an order, such as the rows of a table. Its tick is one place, and tick 0 is
+the first. It has no rate, no unit of time, no resolution, and no relation to another clock.
+
+The fields `rate` and `resolution` are still in the definition, and each holds the fixed value 1
+(`ClockOrigin::ORDER_RATE`, `ClockOrigin::ORDER_RESOLUTION`). The value means nothing. `ClockDef::time_rate` and
+`ClockDef::time_resolution` give `None` for such a clock, whatever the fields hold. They also give `None` for an origin
+the reader doesn't know.
+
+A writer refuses these definitions, and `Definitions::take_items` refuses them in a file:
+
+| Definition | Error |
+|---|---|
+| an order clock whose rate or resolution is not 1 | `DescribeError::OrderRate` |
+| a `ClockMap` or an epoch link with an order clock at either end | `DescribeError::OrderMapped` |
+| a track of `MapSegment`s on an order clock | `DescribeError::OrderMapped` |
+
+A track of map segments does not state the clock it maps to, so only the clock it is on is checked.
+
+Records, chunks, cuts, resumes, and track hashes treat an order clock as any other. The period of a series on it is in
+places ([Series tracks](#series-tracks)).
+
+Origin `Order` came with `w2.1`. A reader of `w2.0` does not refuse the tape, because readers refuse only a newer
+major line. It sees `ClockOrigin::Unknown` and a rate of 1 tick per second. A program that must not show places as
+seconds therefore checks the origin, not the rate.
 
 Definitions sit in records blocks of their own, with no record of another track. Each such block is at most
 `DEFINITION_BLOCK_LEN` (64 KiB), unless one record is longer. A definition or a state item is at most
@@ -750,7 +778,8 @@ length in the error (`DescribeError::TooLong`).
 2, at `w2.1`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
 format that saves them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate
 version. A change follows WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible
-addition bumps the revision, as `w2.1` did for a clock's owner, and a break starts the line `w3.0`.
+addition bumps the revision, and a break starts the line `w3.0`. Revision `w2.1` added a clock's owner and the origin
+`Order`.
 
 Every tape states the wire line of its definitions in its producer record (`Producer::wire`). The writer puts the
 producer after every piece head and before the first block of a file without one, so each piece states it.
@@ -2719,7 +2748,7 @@ Its `TrackDef` kind is a `GridDef`, which holds:
 | Field | What |
 |---|---|
 | channels | elements per sample, 1 to 65535, interleaved |
-| period | ticks per sample as an exact `Ratio64`: 48 kHz on a 1 ns clock is `62500/3` |
+| period | ticks per sample as an exact `Ratio64`: 48 kHz on a 1 ns clock is `62500/3`; on an [order clock](#order-clocks) places per sample, 1 for a number in every row |
 | scale | what a stored number is worth, as a `Magnitude`: `10⁻³` for that `Fixed` |
 | summaries | the summaries the writer builds (`SeriesSummarySpec`) |
 | stream | for samples kept in a media file, the stream they are in |

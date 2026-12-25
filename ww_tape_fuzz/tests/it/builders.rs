@@ -2,7 +2,7 @@
 //! deeper paths to run.
 
 use shrink_wrap::DeserializeShrinkWrap;
-use ww_tape::{Block, Describe, block_len};
+use ww_tape::{Block, ClockNum, Definitions, Describe, DescribeError, block_len};
 use ww_tape_fuzz::hostile;
 
 /// A hostile builder: input to block or file.
@@ -229,4 +229,32 @@ fn byte_string_definitions_reach_the_decoder() {
         read += 1;
     }
     assert_eq!(read, 6);
+}
+
+/// The seeds of clocks that count places in an order reach the checks behind the decoder: one is held, one of another
+/// rate and one with a map are refused.
+#[test]
+fn order_clock_seeds_reach_their_checks() {
+    let clock = ClockNum::new(1);
+    let expected = [
+        ("order-clock", Ok(1)),
+        (
+            "order-clock-with-a-rate",
+            Err(DescribeError::OrderRate { clock }),
+        ),
+        (
+            "order-clock-mapped",
+            Err(DescribeError::OrderMapped { clock }),
+        ),
+    ];
+    let seeds = ww_tape_fuzz::seeds::all();
+    for (name, want) in expected {
+        let seed = seeds
+            .iter()
+            .find(|s| s.name == name)
+            .unwrap_or_else(|| panic!("no seed {name}"));
+        let bytes = hostile::records(&seed.bytes);
+        let block = Block::read(&bytes).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(Definitions::new().take_block(&block), want, "{name}");
+    }
 }

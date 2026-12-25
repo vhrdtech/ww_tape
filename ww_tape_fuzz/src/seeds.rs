@@ -224,6 +224,7 @@ const GOLDEN_CODED: &str = include_str!("../../ww_tape/golden/v2-coded.hex");
 const GOLDEN_BYTES: &str = include_str!("../../ww_tape/golden/v2-bytes.hex");
 const GOLDEN_CRC_ONLY: &str = include_str!("../../ww_tape/golden/v2-level-crc-only.hex");
 const GOLDEN_NONE: &str = include_str!("../../ww_tape/golden/v2-level-none.hex");
+const GOLDEN_ORDER: &str = include_str!("../../ww_tape/golden/v2-w2.1-order.hex");
 /// The golden grids by their count of fixed axes.
 const GOLDEN_GRIDS: [(u32, &str); 4] = [
     (1, include_str!("../../ww_tape/golden/v2-grid-1.hex")),
@@ -1127,6 +1128,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(stores_seeds());
     out.extend(seal_seeds());
     out.extend(byte_string_seeds());
+    out.extend(order_seeds());
     out.extend(chain_seeds());
     out.extend(torn_carry_seeds());
     out.extend(carried_tape_seeds());
@@ -1180,6 +1182,31 @@ pub fn all() -> Vec<Seed> {
                 .0;
             out.push(seed(target, format!("{prefix}-{name}"), unhex(hex)));
         }
+    }
+    out
+}
+
+/// Clocks that count places in an order (TRACK-18): the golden table's piece as a `tape-reader` input, and for
+/// `tape-records-hostile` a block of such a clock as written, one of another rate, and one with a map from it.
+fn order_seeds() -> Vec<Seed> {
+    let mut out = vec![seed(
+        "tape-reader",
+        "golden-v2-order",
+        golden(GOLDEN_ORDER).concat(),
+    )];
+    // each u16 a draw: definitions, one clock, the records; per record a clock item and what it draws, then its slot
+    let clock = |index: u8, rate: u8| [3, 0, 1, 0, index, 0, 2, 0, rate, 0, 0, 0];
+    let map = [3, 0, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0];
+    for (name, items) in [
+        ("order-clock", vec![clock(0, 2)]),
+        ("order-clock-with-a-rate", vec![clock(0, 0)]),
+        ("order-clock-mapped", vec![clock(0, 2), clock(1, 2), map]),
+    ] {
+        let mut bytes = vec![1, 0, 0, items.len() as u8, 0];
+        bytes.extend(items.concat());
+        // the one hostile varint: the count of clocks, 1 as it was
+        bytes.extend([0, 0, 0, 0, 0, 1]);
+        out.push(seed("tape-records-hostile", name, bytes));
     }
     out
 }

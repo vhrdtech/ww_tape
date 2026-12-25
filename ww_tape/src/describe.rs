@@ -2,7 +2,7 @@
 
 use exact_units::units::Item;
 use exact_units::units::{Per, Second, Tick};
-use exact_units::{Bytes, Count, MagnitudeOf, Ratio64, Rounding};
+use exact_units::{Bytes, Count, Magnitude, MagnitudeOf, Ratio64, Rounding};
 use shrink_wrap::prelude::*;
 
 #[cfg(feature = "std")]
@@ -189,7 +189,8 @@ impl<'i> Producer<'i> {
     }
 }
 
-/// A clock: what record times of the tracks on it count.
+/// A clock: what record times of the tracks on it count. A clock of [ClockOrigin::Order] counts places in an order, no
+/// time.
 ///
 /// A device restart is a new clock (same counter, next epoch in its [key](Self::key)); how clocks relate is said only
 /// by [ClockMap]s. Wall time is a clock too: origin [ClockOrigin::UnixEpoch], key [UNIX_CLOCK_KEY].
@@ -201,10 +202,11 @@ pub struct ClockDef<'i> {
     pub number: ClockNum,
     /// Stable identity across files and runs, see [clock_key].
     pub key: ClockKey,
-    /// Ticks per second, exact (`60000/1001`, `125 MHz`).
+    /// Ticks per second, exact (`60000/1001`, `125 MHz`). A clock of [ClockOrigin::Order] has none and holds a filler
+    /// here: [Self::time_rate] tells.
     pub rate: ClockRate,
     /// Seconds between two values the clock can really give, exact: `1/32768` for a 32 kHz counter read as
-    /// nanoseconds. At least one tick.
+    /// nanoseconds. At least one tick. A filler as [rate](Self::rate) is where that is one: [Self::time_resolution].
     pub resolution: ClockResolution,
     pub origin: ClockOrigin,
     /// A name for people (`host`, `dev[3].boot[17]`).
@@ -236,6 +238,19 @@ pub struct ClockSpec<'i> {
 }
 
 impl<'i> ClockSpec<'i> {
+    /// A clock that only counts, for the rows of a table or other items that have an order and no time
+    /// ([ClockOrigin::Order]), of the piece's owner.
+    pub const fn order(key: ClockKey, label: &'i str) -> Self {
+        Self {
+            key,
+            rate: ClockOrigin::ORDER_RATE,
+            resolution: ClockOrigin::ORDER_RESOLUTION,
+            origin: ClockOrigin::Order,
+            label,
+            owner: [0; 32],
+        }
+    }
+
     /// The definition of this clock as number `number`.
     pub fn numbered(self, number: ClockNum) -> ClockDef<'i> {
         ClockDef {
@@ -261,6 +276,30 @@ impl<'i> ClockDef<'i> {
             label: self.label,
             owner: self.owner,
         }
+    }
+
+    /// Ticks per second, exact; None for a clock whose ticks are not known to be time ([ClockOrigin::counts_time]).
+    /// What a duration, a speed or a date is computed from, never the field [rate](Self::rate).
+    pub const fn time_rate(&self) -> Option<ClockRate> {
+        of_time(self.origin, self.rate)
+    }
+
+    /// Seconds between two values the clock can really give, exact; None as for [Self::time_rate].
+    pub const fn time_resolution(&self) -> Option<ClockResolution> {
+        of_time(self.origin, self.resolution)
+    }
+}
+
+#[cfg(feature = "std")]
+impl ClockDefOwned {
+    /// As [ClockDef::time_rate].
+    pub const fn time_rate(&self) -> Option<ClockRate> {
+        of_time(self.origin, self.rate)
+    }
+
+    /// As [ClockDef::time_resolution].
+    pub const fn time_resolution(&self) -> Option<ClockResolution> {
+        of_time(self.origin, self.resolution)
     }
 }
 
@@ -291,6 +330,51 @@ pub enum ClockOrigin {
     /// ([ClockMap::is_epoch_link]); a writer requires it ([Current::check_batch](crate::Current::check_batch)). Unlike a restart
     /// ([Self::Boot]), the two clocks are one counter.
     Epoch,
+    /// No time at all: a tick is a place in an order, such as a row of a table, tick 0 the first place. The clock has
+    /// no rate, no unit of time, no resolution and no relation to another clock.
+    ///
+    /// Its [rate](ClockDef::rate) and [resolution](ClockDef::resolution) hold [Self::ORDER_RATE] and
+    /// [Self::ORDER_RESOLUTION], which mean nothing: [ClockDef::time_rate] gives None. Definitions of any other value
+    /// are refused ([DescribeError::OrderRate](crate::DescribeError::OrderRate)), and so is a [ClockMap] or a track of
+    /// [MapSegment]s on such a clock ([DescribeError::OrderMapped](crate::DescribeError::OrderMapped)). The period of a
+    /// series on it is in places: 1 for a column with a number in every row.
+    #[since = "w2.1"]
+    Order,
+}
+
+impl ClockOrigin {
+    /// What [ClockDef::rate] holds for an [Order](Self::Order) clock: 1, a filler and no rate.
+    pub const ORDER_RATE: ClockRate = MagnitudeOf::new(Magnitude::ONE);
+    /// What [ClockDef::resolution] holds for an [Order](Self::Order) clock: 1, a filler and no resolution.
+    pub const ORDER_RESOLUTION: ClockResolution = MagnitudeOf::new(Magnitude::ONE);
+
+    /// Whether a clock of this origin counts places in an order, not time ([Self::Order]).
+    pub const fn is_order(self) -> bool {
+        matches!(self, Self::Order)
+    }
+
+    /// Whether a clock of this origin is known to count time. False for [Self::Order], and for an origin this crate
+    /// doesn't know: what a newer one counts can't be told.
+    pub const fn counts_time(self) -> bool {
+        match self {
+            Self::Free
+            | Self::Boot
+            | Self::UnixEpoch
+            | Self::MediaStart
+            | Self::SessionStart
+            | Self::Epoch => true,
+            Self::Order | Self::Unknown(_) => false,
+        }
+    }
+}
+
+/// `value` of a clock of origin `origin`; None where its ticks are not known to be time.
+const fn of_time<T: Copy>(origin: ClockOrigin, value: T) -> Option<T> {
+    if origin.counts_time() {
+        Some(value)
+    } else {
+        None
+    }
 }
 
 /// A map from clock [from](Self::from) to clock [to](Self::to): segments in ascending, non-overlapping order.
@@ -784,6 +868,13 @@ impl<'i> Items<'i> {
             }),
             Self::RawBytes | Self::Numbers { .. } | Self::Foreign(_) | Self::Unknown(_) => None,
         }
+    }
+
+    /// Whether the items are [MapSegment]s: the track is a map from its clock to another, estimated over time.
+    pub(crate) fn are_map_segments(&self) -> bool {
+        self.stored_type().is_some_and(|ty| {
+            ty.krate.crate_id == "ww_tape" && ty.path.rsplit("::").next() == Some("MapSegment")
+        })
     }
 }
 

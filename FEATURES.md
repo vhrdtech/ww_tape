@@ -603,6 +603,19 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Docs: [Definitions on track 0](docs/format.md#definitions-on-track-0).
 - Refs: WireWeaver's rule for stored types (`docs/evolution/versions.md`, "Calls and stored values").
 
+### ✅ TRACK-18 order-clocks
+
+- A clock of origin `ClockOrigin::Order` counts places in an order, such as the rows of a table, and no time.
+- `ClockSpec::order` makes one. Its rate and resolution hold the fixed value 1, and any other is refused.
+- `ClockDef::time_rate` and `time_resolution` give `None` for it, and for an origin the reader doesn't know.
+- A clock map, an epoch link or a track of map segments that names one is refused, by a writer and by a reader.
+- A series on it has its period in places: 1 for a column with a number in every row.
+- A reader of wire `w2.0` is not refused such a tape: it sees an unknown origin and a rate of 1.
+- Lives in: `ww_tape::describe` (`ClockOrigin`, `ClockSpec`, `ClockDef`), `ww_tape::open` (`check_order`).
+- Tested: `order_clock.rs`, `old_versions.rs`; `golden/v2-w2.1-order.hex`; fuzz targets `tape-records-hostile`, `tape-reader`.
+- Docs: [Order clocks](docs/format.md#order-clocks), [Rows without a time](docs/clocks.md#rows-without-a-time).
+- Refs: TRACK-7 (the clock owner, on the same wire revision).
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.

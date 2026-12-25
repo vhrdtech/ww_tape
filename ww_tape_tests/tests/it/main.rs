@@ -74,6 +74,7 @@ mod mux_resume;
 mod old_versions;
 mod open_reads;
 mod order;
+mod order_clock;
 mod pages;
 mod payload_check;
 mod piece_labels;
