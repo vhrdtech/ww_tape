@@ -61,6 +61,7 @@ fn clocks() -> [ClockSpec<'static>; 2] {
             resolution: Magnitude::pow10(-6).into(),
             origin: ClockOrigin::Boot,
             label: "board µs since boot",
+            owner: [0; 32],
         },
         ClockSpec {
             key: UNIX_CLOCK_KEY,
@@ -68,6 +69,7 @@ fn clocks() -> [ClockSpec<'static>; 2] {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::UnixEpoch,
             label: "host",
+            owner: [0; 32],
         },
     ]
 }

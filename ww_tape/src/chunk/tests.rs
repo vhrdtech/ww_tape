@@ -752,7 +752,10 @@ fn chunks_golden() {
     }
     ww_tape_golden::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
-        crate::VERSION,
+        ww_tape_golden::Written {
+            version: crate::VERSION,
+            wire: (crate::WIRE.line.0, crate::WIRE.revision.0),
+        },
         "chunks",
         &hex,
     );

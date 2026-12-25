@@ -89,7 +89,7 @@ just book-refs            # vz prep: checks docs/glossary.toml, indexes the code
   every block kind. The same input gives the same bytes.
 - A change of what any input writes is a format change: a breaking CHANGELOG entry, `just tape-golden-update` in the
   same commit. The update refuses a golden the latest `v*` tag holds: raise `VERSION`, and it writes new goldens.
-- The goldens of older versions stay as fixtures; a test expects each refused (`ReadError::Version`).
+- A compatible change raises `WIRE`'s revision instead (`v2-w2.1-*.hex`). Older goldens stay: tests read or refuse them.
 - Readers take damaged or hostile bytes. A number read from a block is a `FromFile<T>` (READ-2).
 - Such a number reaches a length, an allocation or a loop only through a named cap or a length already known. The
   caps are `pub const`s listed in the crate docs' table of caps.

@@ -215,7 +215,15 @@ fn not_carried_golden() {
 /// `WW_TAPE_GOLDEN=update` rewrites it.
 pub(crate) fn golden(bytes: &[u8], name: &str) {
     let hex = ww_tape_golden::lines(bytes.chunks(64));
-    ww_tape_golden::check(&crate::reclose::golden_dir(), ww_tape::VERSION, name, &hex);
+    ww_tape_golden::check(
+        &crate::reclose::golden_dir(),
+        ww_tape_golden::Written {
+            version: ww_tape::VERSION,
+            wire: (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0),
+        },
+        name,
+        &hex,
+    );
 }
 
 /// A chain whose index policy is lowered mid-piece cuts all the same and writes on.

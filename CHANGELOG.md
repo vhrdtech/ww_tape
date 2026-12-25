@@ -6,8 +6,17 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `ClockDef` and `ClockSpec` have the new field `owner`: write zeros for a clock as before (TRACK-7).
+- `Numbers::clock` and `Numbers::take_clock` take the clock's owner after its key (TRACK-7).
+- Saved types move to wire `w2.1`: a clock definition grows by 32 bytes; `w2.0` tapes still read (TRACK-7).
+- Don't resume a tape with clock owners in 0.33 or older: it mixes the owners' clocks (TRACK-7).
+
 ### Features
 
+- One clock key defined by two owners is two clocks, each with its own number and maps (TRACK-7).
+- `DefinitionsAt::clock_number` finds a clock's number by its key and owner (TRACK-7).
 - `WriterOn::Caller` writes a mux's chain on the calling threads, so tapes are written in a browser page (MUX-7).
 - `write_queued` writes what such muxes were sent, within a budget of time per frame (MUX-7).
 

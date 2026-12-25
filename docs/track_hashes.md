@@ -31,6 +31,16 @@ with the same keys, and with the device's id as the owner. The test below writes
 
 The two rows share the id and differ in owner, number and hash. Each track holds its own 400 items.
 
+### Clocks of several owners
+
+A clock's definition names an owner too, [`ClockDef::owner`]. Two owners often define one [[clock]] key, such as the
+host's clock in two recordings, and say different things of it. Each then has a clock of its own, under a number of its
+own. A [[clock map]] names two of these numbers, so each owner's map relates its own clocks. A reader follows a track's
+clock number and never meets another owner's clock.
+
+[`Definitions::define_clock`] gives a key its number per owner, and a [[resume]] gives it back. Zeros mean the owner of
+the piece, as for a track. A tape written before wire line `w2.1` states no clock owner, and its clocks read as zeros.
+
 ## A track's hash
 
 A [`TrackHash`] holds each track's running hash, the [[track hash]]. It starts as 32 zero bytes and takes in each

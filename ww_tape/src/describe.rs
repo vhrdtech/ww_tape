@@ -209,13 +209,20 @@ pub struct ClockDef<'i> {
     pub origin: ClockOrigin,
     /// A name for people (`host`, `dev[3].boot[17]`).
     pub label: &'i str,
+    /// Whose clock this is, opaque to `ww_tape` (a run, a capture): with the [key](Self::key), it tells apart what
+    /// several owners say of one clock in one file, each under a number of its own, and with them the [ClockMap]s
+    /// between those numbers. Not hashed into the key. All zeros: the owner of the piece ([OwnerId](crate::OwnerId)).
+    #[default = [0; 32]]
+    #[since = "w2.1"]
+    pub owner: [u8; 32],
 }
 
 /// A clock as an application defines it: a [ClockDef] without its number, which
 /// [Definitions::define_clock](crate::Definitions::define_clock) gives it.
 #[derive(Debug, PartialEq, Clone)]
 pub struct ClockSpec<'i> {
-    /// Stable identity across files and runs, see [clock_key]: defining the same key again gives the same number.
+    /// Stable identity across files and runs, see [clock_key]: defining the same key again, of the same
+    /// [owner](Self::owner), gives the same number.
     pub key: ClockKey,
     /// Ticks per second, exact.
     pub rate: ClockRate,
@@ -224,6 +231,8 @@ pub struct ClockSpec<'i> {
     pub origin: ClockOrigin,
     /// A name for people.
     pub label: &'i str,
+    /// Whose clock this is, see [ClockDef::owner]; all zeros: the owner of the piece.
+    pub owner: [u8; 32],
 }
 
 impl<'i> ClockSpec<'i> {
@@ -236,6 +245,7 @@ impl<'i> ClockSpec<'i> {
             resolution: self.resolution,
             origin: self.origin,
             label: self.label,
+            owner: self.owner,
         }
     }
 }
@@ -249,6 +259,7 @@ impl<'i> ClockDef<'i> {
             resolution: self.resolution,
             origin: self.origin,
             label: self.label,
+            owner: self.owner,
         }
     }
 }

@@ -33,6 +33,7 @@ fn defined() -> (Definitions, TrackNum, ww_tape::TrackId) {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         })
         .unwrap();
     let spec = TrackSpec {

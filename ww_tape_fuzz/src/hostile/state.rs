@@ -116,6 +116,7 @@ pub(crate) fn definitions(resumed: Option<&ww_tape::Resumed>) -> (Definitions, S
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0x57; 32],
         })
         .expect("the clock holds");
     let stream = defs

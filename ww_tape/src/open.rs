@@ -607,16 +607,16 @@ pub struct Held {
 
 /// Which number stands for which track and clock: what [Definitions] numbers new ones by.
 ///
-/// A track is known by its identity ([TrackDef::id](crate::TrackDef::id) and owner), a clock by its key. A number
-/// once given, or read from a resumed piece ([crate::Resumed::numbers]), is never given to another: defining the
-/// same identity again, also after [Definitions::close], gives it back, and a new one takes the lowest number not
-/// taken.
+/// A track is known by its identity ([TrackDef::id](crate::TrackDef::id) and owner), a clock by its key and owner
+/// ([ClockDef::owner](crate::ClockDef::owner)): two owners with one clock key have a clock each. A number once given,
+/// or read from a resumed piece ([crate::Resumed::numbers]), is never given to another: defining the same identity
+/// again, also after [Definitions::close], gives it back, and a new one takes the lowest number not taken.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Numbers {
     tracks: BTreeMap<(TrackId, [u8; 32]), TrackNum>,
     track_keys: BTreeMap<TrackNum, (TrackId, [u8; 32])>,
-    clocks: BTreeMap<ClockKey, ClockNum>,
-    clock_keys: BTreeMap<ClockNum, ClockKey>,
+    clocks: BTreeMap<(ClockKey, [u8; 32]), ClockNum>,
+    clock_keys: BTreeMap<ClockNum, (ClockKey, [u8; 32])>,
     /// The track numbers not in `track_keys`
     tracks_free: Free,
     /// The clock numbers not in `clock_keys`
@@ -634,9 +634,9 @@ impl Numbers {
         self.tracks.get(&(id, owner)).copied()
     }
 
-    /// The number of the clock of key `key`.
-    pub fn clock(&self, key: ClockKey) -> Option<ClockNum> {
-        self.clocks.get(&key).copied()
+    /// The number of the clock of key `key` and owner `owner`.
+    pub fn clock(&self, key: ClockKey, owner: [u8; 32]) -> Option<ClockNum> {
+        self.clocks.get(&(key, owner)).copied()
     }
 
     /// Track `number` stands for the track of id `id` and owner `owner`; a track it stood for before loses it.
@@ -653,13 +653,13 @@ impl Numbers {
         }
     }
 
-    /// Clock `number` stands for the clock of key `key`; a clock it stood for before loses it.
-    pub fn take_clock(&mut self, number: ClockNum, key: ClockKey) {
-        if let Some(old) = self.clock_keys.insert(number, key) {
+    /// Clock `number` stands for the clock of key `key` and owner `owner`; a clock it stood for before loses it.
+    pub fn take_clock(&mut self, number: ClockNum, key: ClockKey, owner: [u8; 32]) {
+        if let Some(old) = self.clock_keys.insert(number, (key, owner)) {
             self.clocks.remove(&old);
         }
         self.clocks_free.take(number.get());
-        if let Some(old) = self.clocks.insert(key, number)
+        if let Some(old) = self.clocks.insert((key, owner), number)
             && old != number
             && self.clock_keys.remove(&old).is_some()
         {
@@ -673,8 +673,8 @@ impl Numbers {
         for (number, (id, owner)) in &later.track_keys {
             self.take_track(*number, *id, *owner);
         }
-        for (number, key) in &later.clock_keys {
-            self.take_clock(*number, *key);
+        for (number, (key, owner)) in &later.clock_keys {
+            self.take_clock(*number, *key, *owner);
         }
     }
 
@@ -689,9 +689,9 @@ impl Numbers {
             .ok_or(DescribeError::NumbersSpent)
     }
 
-    /// The number of the clock of key `key`, else the lowest not taken.
-    fn clock_for(&self, key: ClockKey) -> Result<ClockNum, DescribeError> {
-        if let Some(n) = self.clock(key) {
+    /// The number of the clock of key `key` and owner `owner`, else the lowest not taken.
+    fn clock_for(&self, key: ClockKey, owner: [u8; 32]) -> Result<ClockNum, DescribeError> {
+        if let Some(n) = self.clock(key, owner) {
             return Ok(n);
         }
         self.clocks_free
@@ -844,9 +844,9 @@ impl Definitions {
         &self.numbers
     }
 
-    /// Define clock `c` and give its number: the one its key has ([Numbers]), else the lowest not taken. It is held
-    /// as [Self::define] holds a definition, replacing the one of the same key; an epoch clock comes with its link
-    /// through [Self::define_clock_with_maps].
+    /// Define clock `c` and give its number: the one its key and owner have ([Numbers]), else the lowest not taken. It
+    /// is held as [Self::define] holds a definition, replacing the one of the same key and owner; an epoch clock
+    /// comes with its link through [Self::define_clock_with_maps].
     pub fn define_clock(&mut self, c: ClockSpec<'_>) -> Result<ClockNum, DescribeError> {
         self.define_clock_with_maps(c, &[])
     }
@@ -858,7 +858,7 @@ impl Definitions {
         c: ClockSpec<'_>,
         maps: &[(ClockNum, &[MapSegment])],
     ) -> Result<ClockNum, DescribeError> {
-        let number = self.numbers.clock_for(c.key)?;
+        let number = self.numbers.clock_for(c.key, c.owner)?;
         let mut batch = vec![Describe::Clock(c.numbered(number))];
         batch.extend(maps.iter().map(|(to, segments)| {
             Describe::Map(ClockMap {
@@ -1218,7 +1218,7 @@ impl Definitions {
                 );
             }
             Describe::Clock(c) => {
-                self.numbers.take_clock(c.number, c.key);
+                self.numbers.take_clock(c.number, c.key, c.owner);
                 self.clocks.insert(c.number, c.origin == ClockOrigin::Epoch);
             }
             Describe::Map(m) => {
@@ -1692,7 +1692,9 @@ mod numbers_tests {
             if rand(2) == 0 {
                 numbers.take_track(TrackNum::new(number), TrackId::new(who), [0; 32]);
             } else {
-                numbers.take_clock(ClockNum::new(number), ClockKey::new(who));
+                // 12 keys of two owners each
+                let owner = [(who % 2) as u8; 32];
+                numbers.take_clock(ClockNum::new(number), ClockKey::new(who / 2), owner);
             }
             let tracks = walk(numbers.track_keys.keys().map(|n| n.get()));
             let clocks = walk(numbers.clock_keys.keys().map(|n| n.get()));
@@ -1702,8 +1704,8 @@ mod numbers_tests {
             for (n, (id, owner)) in &numbers.track_keys {
                 fresh.take_track(*n, *id, *owner);
             }
-            for (n, key) in &numbers.clock_keys {
-                fresh.take_clock(*n, *key);
+            for (n, (key, owner)) in &numbers.clock_keys {
+                fresh.take_clock(*n, *key, *owner);
             }
             assert_eq!(fresh, numbers, "step {step}");
         }

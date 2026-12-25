@@ -60,6 +60,7 @@ fn a_2_gib_value_is_written_and_read_in_32_mib() {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         })
         .unwrap();
     let track = defs

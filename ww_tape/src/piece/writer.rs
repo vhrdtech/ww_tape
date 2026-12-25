@@ -1574,7 +1574,7 @@ impl ChainNumbers {
                 &s.item,
             ) {
                 Ok(crate::Describe::Track(t)) => self.numbers.take_track(t.number, t.id(), t.owner),
-                Ok(crate::Describe::Clock(c)) => self.numbers.take_clock(c.number, c.key),
+                Ok(crate::Describe::Clock(c)) => self.numbers.take_clock(c.number, c.key, c.owner),
                 _ => self.unread = self.unread.saturating_add(1),
             }
         }

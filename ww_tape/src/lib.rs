@@ -352,7 +352,7 @@ pub const VERSION: u8 = 2;
 ///
 /// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
 /// refuses a tape of a newer major line.
-pub const WIRE: WireVersion = WireVersion::new(2, 0);
+pub const WIRE: WireVersion = WireVersion::new(2, 1);
 /// Bytes of the block header.
 pub const HEADER_LEN: usize = 32;
 /// Longest block a reader takes (64 MiB): a longer length is damage. Blocks are small (a producer hands over 64 KiB

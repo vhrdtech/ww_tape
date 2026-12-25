@@ -31,14 +31,13 @@ leaves:
 ### The first 4 KiB lost
 
 These bytes hold the [[piece head]], the first [[definitions]] and the first blocks of data. The reader still opens the
-piece from its [[tail]]. By the [[final index]] it reads every block outside the lost bytes, 3443 of the 3448. Five
+piece from its [[tail]]. By the [[final index]] it reads every block outside the lost bytes, 3444 of the 3448. Four
 blocks are lost:
 
 - the [[puts]] of the [[layout]] and the producer;
 - the puts of the definitions the piece carries for the tracks its head carries, with the mode's newest item;
 - the records block of minute 45's first second, its log lines and temperatures;
-- the chunk of frames of that second;
-- the chunk of samples that the lost bytes reach into.
+- the chunk of frames of that second.
 
 Each definition comes from its newest record that reads. The writer gives every definition and every plain [[state
 item]] a first [[state copy]] 4 KiB after its first record, without waiting for a use ([`NearPolicy::copy_first`]). The
@@ -46,7 +45,7 @@ layout and the producer's name get theirs the same way. These copies lie past th
 drive is found again, the layout and the producer among them. A [[reader]] scanning past the newest [[checkpoint]] takes
 its gap rules from the layout's copy.
 
-The drive's hour spends 8.3 kB of its 114 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
+The drive's hour spends 9.0 kB of its 114 MB on all its puts and copies ([What the writer adds](writer_adds.md)).
 
 The mode is a [[state track]], and a cut carries its newest item beside its definition. That item lay in the lost
 bytes. A reader thus finds no mode in force over the piece's first second, 45:00. The mode's first copy, written before

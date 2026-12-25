@@ -11,20 +11,20 @@ Writing the drive's hour:
 | Blocks | Made by | Count | Bytes |
 |---|---|---:|---:|
 | piece head | the writer | 4 | 2064 |
-| records blocks of puts and copies | the writer | 40 | 8267 |
+| records blocks of puts and copies | the writer | 40 | 9047 |
 | records blocks | the recorder | 3600 | 811071 |
 | events chunks | the recorder | 3600 | 8400924 |
 | series chunks | the recorder | 3600 | 99617283 |
 | summary blocks | the mux | 2948 | 2176076 |
 | checkpoints | the writer | 24 | 1504944 |
 | final index | the writer | 4 | 1696900 |
-| close | the writer | 4 | 11063 |
+| close | the writer | 4 | 10283 |
 | tail | the writer | 4 | 656 |
 
 The writer's own blocks: 3223894 of 114229248 bytes, 2.82 %.
 
 Aligned: 128557056 bytes against 114229248 unaligned, 14327808 more (12.54 %).
-In the aligned file 0 of 2948 summary blocks and 6 of 28 checkpoints lie right before a series chunk.
+In the aligned file 0 of 2948 summary blocks and 5 of 28 checkpoints lie right before a series chunk.
 phase_a alone: 110141440 bytes aligned against 103370752 unaligned, 6770688 more (6.55 %); 2723 of 2933 summary blocks lie right before a series chunk.
 
 can0: 3600000 frames in 3600 chunks, 3600 with linear starts; residuals 9.335 bits per start.
@@ -43,20 +43,20 @@ The crash at minute 37, by sync policy:
 | Interval(1 s) | 2222 | 1263 | 0 | 0.333 s |
 | EveryBlocks(1) | 8532 | 1263 | 0 | 0.333 s |
 | EveryBlocks(256) | 36 | 681959 | 78 | 21.000 s |
-| None | 4 | 13284544 | 1614 | 420.999 s |
+| None | 4 | 13284739 | 1614 | 420.999 s |
 
-The cut after piece 0: final index 424124 bytes, close 2293 bytes (1417 of them padding), tail 164 bytes.
-Piece 1 starts: head 636 bytes, then 2 blocks of puts, 630 bytes; at its first data 5 tracks and 3 clocks and maps are defined.
-Pieces: piece 0 29077504 bytes, padding 1417; piece 1 29294592 bytes, padding 1757; piece 2 29286400 bytes, padding 1476; piece 3 26570752 bytes, padding 2909.
+The cut after piece 0: final index 424124 bytes, close 2098 bytes (1222 of them padding), tail 164 bytes.
+Piece 1 starts: head 636 bytes, then 2 blocks of puts, 695 bytes; at its first data 5 tracks and 3 clocks and maps are defined.
+Pieces: piece 0 29077504 bytes, padding 1222; piece 1 29294592 bytes, padding 1562; piece 2 29286400 bytes, padding 1281; piece 3 26570752 bytes, padding 2714.
 
 Piece 0 deleted: 3 pieces from piece 1, 2 links linked; head cut true, whole false; 5 tracks defined at the first data.
 
-The board's own tape: 114638848 bytes, 13733 data blocks, 630 blocks of puts (82961 bytes).
-Relayed: 4 pieces, 114245632 bytes (108.95 MiB), 120 blocks of puts (13117 bytes); data blocks the board's byte for byte: true.
+The board's own tape: 114642944 bytes, 13733 data blocks, 628 blocks of puts (89907 bytes).
+Relayed: 4 pieces, 114245632 bytes (108.95 MiB), 120 blocks of puts (13897 bytes); data blocks the board's byte for byte: true.
 
 Rounded for the text:
-- the writer's own blocks: 3.2 MB of 114 MB, 2.8 %; its puts 8.3 kB
+- the writer's own blocks: 3.2 MB of 114 MB, 2.8 %; its puts 9.0 kB
 - aligned: 129 MB against 114 MB, 13 % more; phase_a alone 110 MB against 103 MB, 6.5 % more
 - a sync after every block: about 8530 syncs; piece 0's final index 424 kB
-- the board's tape: 115 MB, about 13700 data blocks, 83 kB of puts; relayed: 114 MB, 13 kB of puts
+- the board's tape: 115 MB, about 13700 data blocks, 90 kB of puts; relayed: 114 MB, 14 kB of puts
 The host's own recording: 114229248 bytes.

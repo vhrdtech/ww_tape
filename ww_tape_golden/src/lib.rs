@@ -8,6 +8,11 @@
 //! version's, and a reader of that version reads them so. A change of them is a format change, which raises the
 //! format version, so the update writes goldens of the new name and keeps the old ones as they are. The goldens of an
 //! older version stay as fixtures: a test walks them ([goldens]) and expects every one refused.
+//!
+//! A compatible revision of the wire line changes the definitions a tape holds, not the format: a reader of the format
+//! version reads both. Its goldens name the line, and only those whose bytes it changed are written: `v2-w2.1-index.hex`
+//! beside the released `v2-index.hex`. [check] compares with the newest of a name up to the wire line of the build. The
+//! older ones stay as fixtures too: a test expects every one read.
 #![expect(
     clippy::panic,
     reason = "a golden test fails by panicking, with the reason and the step that fixes it"
@@ -19,23 +24,80 @@ use std::process::Command;
 /// The variable that makes [check] write the goldens first: set to `update`.
 pub const UPDATE_VAR: &str = "WW_TAPE_GOLDEN";
 
-/// The file name of golden `name` of format version `version`: `v{version}-{name}.hex`, `v{version}.hex` for "".
-pub fn file_name(version: u8, name: &str) -> String {
-    if name.is_empty() {
-        format!("v{version}.hex")
-    } else {
-        format!("v{version}-{name}.hex")
+/// What a build writes: the format version and the wire line of its definitions, line then revision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Written {
+    pub version: u8,
+    pub wire: (u32, u32),
+}
+
+/// What a golden's file name states: `v{version}-w{line}.{revision}-{name}.hex`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Parts<'n> {
+    pub version: u8,
+    /// The wire line; None for a golden released before names stated it, whose file name leaves the part out.
+    pub wire: Option<(u32, u32)>,
+    /// "" for the golden of no name, whose file name leaves the part out.
+    pub name: &'n str,
+}
+
+impl<'n> Parts<'n> {
+    /// The parts of `file_name`, None for a name that isn't a golden's.
+    pub fn of(file_name: &'n str) -> Option<Self> {
+        let rest = file_name.strip_prefix('v')?.strip_suffix(".hex")?;
+        let (digits, rest) = rest.split_once('-').unwrap_or((rest, ""));
+        let version = number(digits)?;
+        let (first, name) = rest.split_once('-').unwrap_or((rest, ""));
+        let wire = first
+            .strip_prefix('w')
+            .and_then(|w| w.split_once('.'))
+            .and_then(|(line, revision)| Some((number(line)?, number(revision)?)));
+        Some(Self {
+            version,
+            wire,
+            name: if wire.is_some() { name } else { rest },
+        })
+    }
+
+    /// The file name of these parts.
+    pub fn file_name(&self) -> String {
+        let version = format!("v{}", self.version);
+        let wire = self
+            .wire
+            .map(|(line, revision)| format!("w{line}.{revision}"));
+        let name = (!self.name.is_empty()).then(|| self.name.to_owned());
+        let parts: Vec<String> = [Some(version), wire, name].into_iter().flatten().collect();
+        format!("{}.hex", parts.join("-"))
     }
 }
 
-/// The format version a golden's file name states, None for a name that isn't a golden's.
-pub fn version_of(file_name: &str) -> Option<u8> {
-    let rest = file_name.strip_prefix('v')?.strip_suffix(".hex")?;
-    let digits = rest.split_once('-').map_or(rest, |(v, _)| v);
+/// `digits` as a number, None for anything but digits.
+fn number<N: core::str::FromStr>(digits: &str) -> Option<N> {
     if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     digits.parse().ok()
+}
+
+/// The format version a golden's file name states, None for a name that isn't a golden's.
+pub fn version_of(file_name: &str) -> Option<u8> {
+    Parts::of(file_name).map(|p| p.version)
+}
+
+/// The newest golden `name` in `dir` of `written`'s format version, up to its wire line: its file name.
+fn newest(dir: &Path, written: Written, name: &str) -> Option<String> {
+    goldens(dir)
+        .into_iter()
+        .filter_map(|(path, _)| {
+            let file = path.file_name()?.to_str()?.to_owned();
+            let p = Parts::of(&file)?;
+            let fits =
+                p.version == written.version && p.name == name && p.wire <= Some(written.wire);
+            let wire = p.wire;
+            fits.then_some((wire, file))
+        })
+        .max()
+        .map(|(_, file)| file)
 }
 
 /// The goldens in `dir` with their format versions, sorted by path.
@@ -118,26 +180,37 @@ fn unhex(line: &str) -> Vec<u8> {
         .collect()
 }
 
-/// `text` against golden `name` of format version `version` in `dir`; with `WW_TAPE_GOLDEN=update` [update] writes
-/// it first.
+/// `text` against golden `name` in `dir`: the newest of `written`'s format version, up to its wire line.
+///
+/// With `WW_TAPE_GOLDEN=update`, a text that golden doesn't hold is written first ([update]), under the name with the
+/// wire line.
 ///
 /// # Panics
 ///
 /// When the text differs from the golden, the golden is missing, or the update refuses.
-pub fn check(dir: &Path, version: u8, name: &str, text: &str) {
-    let file = file_name(version, name);
-    let path = dir.join(&file);
+pub fn check(dir: &Path, written: Written, name: &str, text: &str) {
+    let current = Parts {
+        version: written.version,
+        wire: Some(written.wire),
+        name,
+    }
+    .file_name();
+    let read = |file: &str| {
+        std::fs::read_to_string(dir.join(file)).unwrap_or_else(|e| panic!("golden/{file}: {e}"))
+    };
     if std::env::var(UPDATE_VAR).as_deref() == Ok("update")
-        && let Err(e) = update(dir, &file, text)
+        && newest(dir, written, name).is_none_or(|file| read(&file) != text)
+        && let Err(e) = update(dir, &current, text)
     {
         panic!("{e}");
     }
-    let want = std::fs::read_to_string(&path)
-        .unwrap_or_else(|_| panic!("golden/{file}: run `just tape-golden-update`"));
+    let Some(file) = newest(dir, written, name) else {
+        panic!("golden/{current}: run `just tape-golden-update`");
+    };
     assert!(
-        text == want,
-        "the format changed: bytes differ from golden/{file}; `just tape-golden-update` rewrites it while version \
-         {version} is unreleased"
+        text == read(&file),
+        "the format changed: bytes differ from golden/{file}; `just tape-golden-update` writes them while neither the \
+         format version nor the wire line of {written:?} is released"
     );
 }
 
@@ -162,8 +235,8 @@ impl core::fmt::Display for Refusal {
             Self::Released { file, tag, version } => write!(
                 f,
                 "golden/{file} is released in {tag} with other bytes: a reader of format version {version} reads them \
-                 so. A change of them is a format change: raise ww_tape::VERSION and update again, which writes \
-                 goldens of the new version and keeps this one"
+                 so. A change of them is a format change: raise ww_tape::VERSION, or ww_tape::WIRE for a compatible \
+                 change of the definitions, and update again, which writes new goldens and keeps this one"
             ),
             Self::Git { what, error } => write!(
                 f,

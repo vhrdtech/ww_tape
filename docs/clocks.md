@@ -26,6 +26,9 @@ A clock's [[definition]], a [`ClockDef`], states four facts:
 - its origin, what tick 0 is;
 - its key, which names it across files as a [[track key]] names a track.
 
+The definition also names an owner, [`ClockDef::owner`], as a track's does
+([Track owners and hashes](track_hashes.md#clocks-of-several-owners)).
+
 The origin is an identity, never a number. It is one of these:
 
 - the device's boot, as for the drive's timer;

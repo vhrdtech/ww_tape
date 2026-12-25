@@ -116,7 +116,7 @@ fn puts() {
     // The definitions, and the numbers they gave the drive's clocks and tracks.
     let (mut defs, numbers) = definitions(25_000, true, 32 << 20).expect("the drive's definitions");
     let (can0, mode) = (numbers.can0, numbers.mode);
-    assert_eq!((defs.len(), defs.bytes()), (8, 473));
+    assert_eq!((defs.len(), defs.bytes()), (8, 538));
 
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     // The first put writes the mode, with the definitions it needs.

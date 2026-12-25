@@ -23,6 +23,7 @@ pub fn definitions() -> anyhow::Result<(Definitions, TrackNum)> {
             resolution: Magnitude::pow10(-9).into(),
             origin: ClockOrigin::Boot,
             label: "bench",
+            owner: [0; 32],
         })
         .map_err(d)?;
     let track = defs

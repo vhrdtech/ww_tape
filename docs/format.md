@@ -720,6 +720,10 @@ A record holds one `Describe`, the item's whole bytes, with no time delta. A def
 A clock's origin is free-running, a boot, the Unix epoch, a media start, a session start, or the next epoch of a
 counter. A counter's epochs are fixed to each other by an exact offset map.
 
+A clock also names an `owner`, 32 opaque bytes as a [track's](#track-owners). One key of two owners is two clocks, each
+with its own number, definition and maps. The owner is zeros when absent, as in a tape before `w2.1`. It is no part of
+the key's hash.
+
 A `ClockMap` is a list of segments `b = b0 + (a - a0) · slope`, the slope an exact_units `Ratio64`, each with an error
 bound. A map is strictly increasing across its segments.
 
@@ -743,10 +747,10 @@ length in the error (`DescribeError::TooLong`).
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
 `Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line
-2, at `w2.0`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
+2, at `w2.1`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
 format that saves them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate
 version. A change follows WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible
-addition bumps the revision to `w2.1`, and a break starts the line `w3.0`.
+addition bumps the revision, as `w2.1` did for a clock's owner, and a break starts the line `w3.0`.
 
 Every tape states the wire line of its definitions in its producer record (`Producer::wire`). The writer puts the
 producer after every piece head and before the first block of a file without one, so each piece states it.
@@ -1935,7 +1939,7 @@ The **append head** (kind 13) is `APPEND_HEAD_LEN` bytes, right after the tail o
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/plots/tail.svg"
-<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,430 and its
+<figcaption>The tail of the drive's first piece: the last 164 bytes of its 8,192. It names the close at byte 6,495 and its
 length, the reason 1 (closed) and the flags 1 (the piece has a head). The content hash, the ids and the sequence
 number 0 follow. Drawn by <code>ww_tape_figures</code> from the drive's recording at 1/1000 of its data.</figcaption>
 </figure>
@@ -2199,8 +2203,8 @@ Rot that zeroes the end of a complete close across a sector boundary looks the s
 bytes cannot tell it from a crash, and a stricter rule would refuse real crashes. Reading and verify never change a
 file.
 
-Take a 12,288-byte piece closed three times, whose last final index starts at offset 9487 of the file. Zeros from 9587
-to the end cross the sector boundary at 9728, so a resume cuts the 2,801 bytes from 9487 on.
+Take a 12,288-byte piece closed three times, whose last final index starts at offset 9519 of the file. Zeros from 9619
+to the end cross the sector boundary at 9728, so a resume cuts the 2,769 bytes from 9519 on.
 
 For example, one flipped bit makes the last tail fail its CRC, so the reader takes the close before it. The resume
 refuses and keeps every byte, also when the tail's last byte is zero.

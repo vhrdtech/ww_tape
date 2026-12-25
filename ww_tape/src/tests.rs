@@ -385,6 +385,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
             resolution: Magnitude::pow10(-6).into(),
             origin: ClockOrigin::UnixEpoch,
             label: "wall",
+            owner: [0; 32],
         }),
         Describe::Clock(ClockDef {
             number: HOST,
@@ -393,6 +394,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
             resolution: Magnitude::ratio(1, 32768).into(),
             origin: ClockOrigin::Boot,
             label: "host",
+            owner: [0; 32],
         }),
         Describe::Bundle {
             hash: RefVec::Slice { slice: &[1, 2] },
@@ -413,6 +415,7 @@ fn sample_describe() -> Vec<Describe<'static>> {
             resolution: Magnitude::ratio(1, 32768).into(),
             origin: ClockOrigin::Epoch,
             label: "host epoch 1",
+            owner: [0; 32],
         }),
     ]
 }
@@ -970,6 +973,7 @@ fn clock_resolution_at_least_a_tick() {
             resolution: resolution.into(),
             origin: ClockOrigin::Free,
             label: "c",
+            owner: [0; 32],
         })
     };
     let ns = Magnitude::pow10(9);
@@ -1197,6 +1201,7 @@ pub(crate) fn test_definitions(clock: ClockNum, tracks: &[u32]) -> Vec<Describe<
         resolution: Magnitude::pow10(-9).into(),
         origin: ClockOrigin::Free,
         label: "test",
+        owner: [0; 32],
     })];
     for number in tracks {
         out.push(Describe::Track(TrackDef {
@@ -1620,7 +1625,10 @@ fn deterministic_and_golden() {
     let hex = to_hex_lines(&a);
     ww_tape_golden::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("golden"),
-        crate::VERSION,
+        ww_tape_golden::Written {
+            version: crate::VERSION,
+            wire: (crate::WIRE.line.0, crate::WIRE.revision.0),
+        },
         "",
         &hex,
     );

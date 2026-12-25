@@ -238,6 +238,7 @@ fn main() -> anyhow::Result<()> {
                 resolution: Magnitude::pow10(-9).into(),
                 origin: ClockOrigin::Boot,
                 label: "bench",
+                owner: [0; 32],
             })
             .map_err(d)?;
         let spec = track(1, clock, if with { RELATIONS } else { &[] });

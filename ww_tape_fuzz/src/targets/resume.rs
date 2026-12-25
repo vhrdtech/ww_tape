@@ -361,14 +361,15 @@ pub(crate) fn track(index: u32, clock: ClockNum) -> TrackSpec<'static> {
     }
 }
 
-/// Clock `index`: its key is the index's, the number its template gives it.
+/// Clock `index`: one key for every index, told apart by the owner, the number its template gives it.
 pub(crate) fn clock(index: u32) -> ClockSpec<'static> {
     ClockSpec {
-        key: clock_key(0xf2, &[], index.into()),
+        key: clock_key(0xf2, &[], 1),
         rate: Magnitude::pow10(9).into(),
         resolution: Magnitude::pow10(-9).into(),
         origin: ClockOrigin::Boot,
         label: "host",
+        owner: [index as u8; 32],
     }
 }
 

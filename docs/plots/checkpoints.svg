@@ -3,100 +3,100 @@
 <text x="664.0" y="20.0" text-anchor="end" class="soft small">arcs above: each checkpoint points back to the one before</text>
 <rect x="24.5" y="92.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
 <rect x="26.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="27.0" y="92.0" width="1.4" height="30.0" rx="1" class="tint-purple"/>
-<rect x="29.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="31.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="32.2" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="33.4" y="92.0" width="3.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="37.9" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="39.1" y="92.0" width="15.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="55.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="55.9" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="61.3" y="92.0" width="19.8" height="30.0" rx="1" class="tint-amber"/>
-<rect x="82.1" y="92.0" width="5.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="88.1" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="106.3" y="92.0" width="13.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="120.8" y="92.0" width="2.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="123.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="125.0" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
-<rect x="130.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="131.5" y="92.0" width="19.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="151.5" y="92.0" width="13.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="166.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="166.7" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="172.1" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="192.6" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="197.1" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="202.6" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="222.1" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="227.5" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="232.1" y="92.0" width="16.9" height="30.0" rx="1" class="tint-blue"/>
-<rect x="250.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="251.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="252.2" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="257.5" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="275.7" y="92.0" width="6.0" height="30.0" rx="1" class="tint-amber"/>
-<rect x="282.8" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="288.1" y="92.0" width="18.8" height="30.0" rx="1" class="tint-blue"/>
-<rect x="308.0" y="92.0" width="2.3" height="30.0" rx="1" class="tint-amber"/>
-<rect x="311.3" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
-<rect x="316.6" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="337.1" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
-<rect x="342.4" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="346.9" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="366.5" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="372.0" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="390.2" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="394.7" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
-<rect x="400.0" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="418.2" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
-<rect x="419.2" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="424.7" y="92.0" width="4.8" height="30.0" rx="1" class="tint-amber"/>
-<rect x="430.5" y="92.0" width="18.8" height="30.0" rx="1" class="tint-blue"/>
-<rect x="450.3" y="92.0" width="4.2" height="30.0" rx="1" class="tint-blue"/>
-<rect x="455.6" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="476.1" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
-<rect x="480.6" y="92.0" width="1.8" height="30.0" rx="1" class="tint-purple"/>
-<rect x="483.4" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="484.6" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
-<rect x="489.9" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
-<rect x="491.1" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
-<rect x="510.7" y="92.0" width="12.3" height="30.0" rx="1" class="tint-amber"/>
-<rect x="524.0" y="92.0" width="4.6" height="30.0" rx="1" class="tint-teal"/>
-<rect x="529.6" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="531.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
-<rect x="532.4" y="92.0" width="110.4" height="30.0" rx="1" class="tint-green"/>
-<text x="587.5" y="111.5" text-anchor="middle" class="small">final index</text>
-<rect x="643.7" y="92.0" width="18.1" height="30.0" rx="1" class="tint-green"/>
+<rect x="27.0" y="92.0" width="2.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="30.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="32.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
+<rect x="32.9" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="34.1" y="92.0" width="3.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="38.6" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="39.8" y="92.0" width="15.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="56.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="56.6" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="62.0" y="92.0" width="19.8" height="30.0" rx="1" class="tint-amber"/>
+<rect x="82.8" y="92.0" width="5.6" height="30.0" rx="1" class="tint-purple"/>
+<rect x="89.4" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="107.6" y="92.0" width="13.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="122.2" y="92.0" width="2.7" height="30.0" rx="1" class="tint-purple"/>
+<rect x="125.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="127.0" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
+<rect x="132.4" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="133.6" y="92.0" width="19.0" height="30.0" rx="1" class="tint-blue"/>
+<rect x="153.6" y="92.0" width="13.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="168.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="168.7" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="174.1" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="194.6" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="199.1" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="204.6" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="224.2" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="229.5" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="234.1" y="92.0" width="16.9" height="30.0" rx="1" class="tint-blue"/>
+<rect x="252.0" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="253.2" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
+<rect x="254.2" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="259.5" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="277.7" y="92.0" width="6.0" height="30.0" rx="1" class="tint-amber"/>
+<rect x="284.8" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="290.2" y="92.0" width="18.8" height="30.0" rx="1" class="tint-blue"/>
+<rect x="310.0" y="92.0" width="2.3" height="30.0" rx="1" class="tint-amber"/>
+<rect x="313.3" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
+<rect x="318.6" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="339.1" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
+<rect x="344.4" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="349.0" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="368.5" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="374.0" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="392.2" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="396.8" y="92.0" width="4.3" height="30.0" rx="1" class="tint-blue"/>
+<rect x="402.1" y="92.0" width="17.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="420.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-blue"/>
+<rect x="421.3" y="92.0" width="4.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="426.8" y="92.0" width="4.8" height="30.0" rx="1" class="tint-amber"/>
+<rect x="432.5" y="92.0" width="18.8" height="30.0" rx="1" class="tint-blue"/>
+<rect x="452.4" y="92.0" width="4.2" height="30.0" rx="1" class="tint-blue"/>
+<rect x="457.6" y="92.0" width="19.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="478.1" y="92.0" width="3.5" height="30.0" rx="1" class="tint-amber"/>
+<rect x="482.6" y="92.0" width="2.4" height="30.0" rx="1" class="tint-purple"/>
+<rect x="486.1" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="487.3" y="92.0" width="4.4" height="30.0" rx="1" class="tint-blue"/>
+<rect x="492.6" y="92.0" width="1.0" height="30.0" rx="1" class="tint-purple"/>
+<rect x="493.8" y="92.0" width="18.5" height="30.0" rx="1" class="tint-blue"/>
+<rect x="513.4" y="92.0" width="12.3" height="30.0" rx="1" class="tint-amber"/>
+<rect x="526.7" y="92.0" width="4.6" height="30.0" rx="1" class="tint-teal"/>
+<rect x="532.3" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
+<rect x="533.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-teal"/>
+<rect x="535.1" y="92.0" width="110.4" height="30.0" rx="1" class="tint-green"/>
+<text x="590.2" y="111.5" text-anchor="middle" class="small">final index</text>
+<rect x="646.4" y="92.0" width="15.4" height="30.0" rx="1" class="tint-green"/>
 <rect x="662.8" y="92.0" width="1.0" height="30.0" rx="1" class="tint-green"/>
-<path d="M113.1 90.0 C113.1 63.4 71.2 63.4 71.2 90.0" class="thin"/>
-<path d="M71.2 90.0 L68.2 82.8 L75.2 83.3 Z" class="thin head"/>
-<path d="M158.3 90.0 C158.3 62.2 113.1 62.2 113.1 90.0" class="thin"/>
-<path d="M113.1 90.0 L110.1 82.8 L117.0 83.3 Z" class="thin head"/>
-<path d="M194.3 90.0 C194.3 65.4 158.3 65.4 158.3 90.0" class="thin"/>
-<path d="M158.3 90.0 L155.3 82.8 L162.3 83.3 Z" class="thin head"/>
-<path d="M229.3 90.0 C229.3 65.8 194.3 65.8 194.3 90.0" class="thin"/>
-<path d="M194.3 90.0 L191.4 82.8 L198.3 83.3 Z" class="thin head"/>
-<path d="M278.7 90.0 C278.7 60.7 229.3 60.7 229.3 90.0" class="thin"/>
-<path d="M229.3 90.0 L226.3 82.8 L233.3 83.3 Z" class="thin head"/>
-<path d="M309.1 90.0 C309.1 67.4 278.7 67.4 278.7 90.0" class="thin"/>
-<path d="M278.7 90.0 L275.7 82.8 L282.7 83.3 Z" class="thin head"/>
-<path d="M344.2 90.0 C344.2 65.7 309.1 65.7 309.1 90.0" class="thin"/>
-<path d="M309.1 90.0 L306.1 82.8 L313.1 83.3 Z" class="thin head"/>
-<path d="M392.0 90.0 C392.0 61.3 344.2 61.3 344.2 90.0" class="thin"/>
-<path d="M344.2 90.0 L341.2 82.8 L348.2 83.3 Z" class="thin head"/>
-<path d="M427.1 90.0 C427.1 65.7 392.0 65.7 392.0 90.0" class="thin"/>
-<path d="M392.0 90.0 L389.0 82.8 L395.9 83.3 Z" class="thin head"/>
-<path d="M477.8 90.0 C477.8 60.2 427.1 60.2 427.1 90.0" class="thin"/>
-<path d="M427.1 90.0 L424.1 82.8 L431.1 83.3 Z" class="thin head"/>
-<path d="M516.8 90.0 C516.8 64.4 477.8 64.4 477.8 90.0" class="thin"/>
-<path d="M477.8 90.0 L474.9 82.8 L481.8 83.3 Z" class="thin head"/>
-<path d="M663.1 124.0 C663.1 146.0 643.6 146.0 643.6 124.0" class="accent-line"/>
-<path d="M643.6 124.0 L646.7 131.2 L639.7 130.8 Z" class="accent-line head"/>
-<path d="M643.6 124.0 C643.6 164.0 587.5 164.0 587.5 124.0" class="accent-line"/>
-<path d="M587.5 124.0 L590.6 131.2 L583.6 130.8 Z" class="accent-line head"/>
-<path d="M643.6 124.0 C643.6 188.0 516.8 188.0 516.8 124.0" class="accent-line"/>
-<path d="M516.8 124.0 L519.9 131.2 L512.9 130.8 Z" class="accent-line head"/>
+<path d="M114.4 90.0 C114.4 63.1 71.9 63.1 71.9 90.0" class="thin"/>
+<path d="M71.9 90.0 L68.9 82.8 L75.9 83.3 Z" class="thin head"/>
+<path d="M160.3 90.0 C160.3 61.9 114.4 61.9 114.4 90.0" class="thin"/>
+<path d="M114.4 90.0 L111.4 82.8 L118.4 83.3 Z" class="thin head"/>
+<path d="M196.4 90.0 C196.4 65.4 160.3 65.4 160.3 90.0" class="thin"/>
+<path d="M160.3 90.0 L157.3 82.8 L164.3 83.3 Z" class="thin head"/>
+<path d="M231.3 90.0 C231.3 65.8 196.4 65.8 196.4 90.0" class="thin"/>
+<path d="M196.4 90.0 L193.4 82.8 L200.4 83.3 Z" class="thin head"/>
+<path d="M280.8 90.0 C280.8 60.7 231.3 60.7 231.3 90.0" class="thin"/>
+<path d="M231.3 90.0 L228.3 82.8 L235.3 83.3 Z" class="thin head"/>
+<path d="M311.1 90.0 C311.1 67.4 280.8 67.4 280.8 90.0" class="thin"/>
+<path d="M280.8 90.0 L277.8 82.8 L284.8 83.3 Z" class="thin head"/>
+<path d="M346.2 90.0 C346.2 65.7 311.1 65.7 311.1 90.0" class="thin"/>
+<path d="M311.1 90.0 L308.2 82.8 L315.1 83.3 Z" class="thin head"/>
+<path d="M394.0 90.0 C394.0 61.3 346.2 61.3 346.2 90.0" class="thin"/>
+<path d="M346.2 90.0 L343.2 82.8 L350.2 83.3 Z" class="thin head"/>
+<path d="M429.1 90.0 C429.1 65.7 394.0 65.7 394.0 90.0" class="thin"/>
+<path d="M394.0 90.0 L391.0 82.8 L398.0 83.3 Z" class="thin head"/>
+<path d="M479.9 90.0 C479.9 60.2 429.1 60.2 429.1 90.0" class="thin"/>
+<path d="M429.1 90.0 L426.2 82.8 L433.1 83.3 Z" class="thin head"/>
+<path d="M519.5 90.0 C519.5 64.1 479.9 64.1 479.9 90.0" class="thin"/>
+<path d="M479.9 90.0 L476.9 82.8 L483.9 83.3 Z" class="thin head"/>
+<path d="M663.1 124.0 C663.1 146.0 646.4 146.0 646.4 124.0" class="accent-line"/>
+<path d="M646.4 124.0 L649.4 131.2 L642.4 130.8 Z" class="accent-line head"/>
+<path d="M646.4 124.0 C646.4 164.0 590.2 164.0 590.2 124.0" class="accent-line"/>
+<path d="M590.2 124.0 L593.3 131.2 L586.3 130.8 Z" class="accent-line head"/>
+<path d="M646.4 124.0 C646.4 188.0 519.5 188.0 519.5 124.0" class="accent-line"/>
+<path d="M519.5 124.0 L522.6 131.2 L515.6 130.8 Z" class="accent-line head"/>
 <text x="663.1" y="136.0" text-anchor="start" class="small">tail</text>
 <text x="24.0" y="210.0" text-anchor="start" class="accent small">arcs below, from the right: the tail, the piece's last 164 bytes, names the close;</text>
 <text x="24.0" y="225.0" text-anchor="start" class="accent small">the close names the final index and the newest checkpoint</text>

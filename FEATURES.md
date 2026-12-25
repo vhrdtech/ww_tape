@@ -385,6 +385,8 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - A piece of any other version, older or newer, is listed with its version and refused (`ReadError::Version`).
   Its head, entries, verify and `chain` are refused, as are a writer's, file writer's and chain's resume.
 - The goldens are named by version (`golden/v{VERSION}*.hex`); those of version 1 stay as fixtures.
+- A compatible wire revision writes the goldens it changed beside them (`golden/v2-w2.1-*.hex`); the older ones are read
+  by a test.
 - `ww_tape_golden::check` compares a test's bytes against its golden; its update refuses to change a golden the
   latest `v*` tag holds.
 - Lives in: `ww_tape` (`VERSION`, `reader`), `ww_tape_golden`.
@@ -488,14 +490,17 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 - An application defines a track or a clock without a number (`TrackSpec`, `ClockSpec`), and `Definitions` gives it
   the lowest number not taken.
-- The same track identity (key, dimensions, owner) or clock key gets its number back, also after a close.
+- The same track identity (key, dimensions, owner) or clock (key, owner) gets its number back, also after a close.
+- One clock key of two owners is two clocks, each with its number, definition and maps (`ClockDef::owner`, `w2.1`).
+- A cut carries the clocks of more owners than a run has blocks (4096), and leaves none out for it.
 - A number never goes to another track or clock.
 - A resume reads the numbers back (`Resumed::numbers`, `Definitions::with_numbers`); a chain's resume reads every
   piece present and counts unread definitions (`Resumed::numbers_unread`).
 - A track or clock defined only in a removed piece loses its number.
-- A reader finds a track's number by its id (`DefinitionsAt::track_number`).
+- A reader finds a track's number by its id (`DefinitionsAt::track_number`) and a clock's by its key (`clock_number`),
+  each with its owner.
 - Lives in: `ww_tape::open` (`Definitions`, `Numbers`), `ww_tape::writer::resume`.
-- Tested: `chain_numbers.rs`.
+- Tested: `chain_numbers.rs`, `clock_owners.rs`; `old_versions.rs` (tapes of `w2.0` read without owners).
 - Docs: [Number, key and id](docs/tracks.md#number-key-and-id),
   [The definitions an application holds](docs/definitions.md#the-definitions-an-application-holds).
 - Open: `TapeWriter::resume_on` alone, outside a chain, reads a closed piece's numbers only from its head's puts and
@@ -567,7 +572,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 
 - ✅ **TRACK-13 Saved types on a wire line**
 
-  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line 2, at `w2.0`, declared in `ww_tape/Cargo.toml` (`ww_tape::WIRE`). A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
+  `Describe` and the types it names, such as `TypedItem` and `Dimension`, are on WireWeaver's wire line 2, at `w2.1`, declared in `ww_tape/Cargo.toml` (`ww_tape::WIRE`). A crate that saves them in its own files, such as eventfull's project files, compares them by that line. A ww_tape version bump that keeps the line is no break for its files.
 
   A change follows WireWeaver's evolution rules. `tests/evolution.rs` and `just api-check` check the source against the newest snapshot.
 

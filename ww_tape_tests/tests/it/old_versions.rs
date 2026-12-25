@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use shrink_wrap::prelude::*;
 use ww_tape::reader::ReadError;
 use ww_tape::writer::WriteError;
 use ww_tape::{ChainOptions, MemSink, OwnerId, PieceTapes, TapeReader, TapeWriter, WriterOptions};
@@ -94,6 +95,49 @@ fn goldens_of_older_versions_are_refused() {
     assert!(
         versions.contains(&1),
         "the goldens of format version 1 are kept as fixtures: {versions:?}"
+    );
+}
+
+/// Every golden of this format version from an older wire line reads: its definitions are whole and its clocks have no
+/// owner, which [ww_tape::ClockDef] states from `w2.1` on.
+#[test]
+fn goldens_of_older_wire_lines_read() {
+    let now = (ww_tape::WIRE.line.0, ww_tape::WIRE.revision.0);
+    let (mut tapes, mut clocks) = (0, 0);
+    for dir in golden_dirs() {
+        for (path, version) in ww_tape_golden::goldens(&dir) {
+            let file = path.file_name().unwrap().to_str().unwrap();
+            let wire = ww_tape_golden::Parts::of(file).unwrap().wire;
+            if version != ww_tape::VERSION || wire.unwrap_or((2, 0)) >= now {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let bytes = ww_tape_golden::blocks(&text, &ww_tape::MAGIC);
+            // bare blocks (chunks, columns) are no tape
+            let Ok(r) = TapeReader::open(&bytes[..]) else {
+                continue;
+            };
+            for i in 0..r.pieces().len() {
+                let Ok(defs) = r.definitions_at(i, u64::MAX) else {
+                    continue;
+                };
+                tapes += 1;
+                for item in defs.items() {
+                    let d = ww_tape::Describe::from_ww_bytes(&item)
+                        .unwrap_or_else(|e| panic!("{file} piece {i}: {e:?}"));
+                    if let ww_tape::Describe::Clock(c) = d {
+                        clocks += 1;
+                        assert_eq!(c.owner, [0; 32], "{file} piece {i}");
+                        assert_eq!(defs.clock_number(c.key, [0; 32]), Some(c.number));
+                        assert_eq!(defs.clock_number(c.key, [1; 32]), None);
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        tapes >= 10 && clocks >= 10,
+        "{tapes} pieces, {clocks} clocks"
     );
 }
 

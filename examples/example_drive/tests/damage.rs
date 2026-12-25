@@ -113,7 +113,7 @@ fn check_flip(drive: &Drive, flip: &Damaged) -> Result<(String, String), Error> 
     assert_eq!((s.items, s.items_lost), (25_000, Some(25_000)));
     assert_eq!(s.first_tick, i64::from(FLIP_MINUTE) * 60_000_000);
     // the numbers the chapter "When bytes go bad" gives
-    assert_eq!(flip.damage.start, 9_639_546, "the flipped byte");
+    assert_eq!(flip.damage.start, 9_639_741, "the flipped byte");
     assert_eq!(s.block.len, 28_171, "the flipped chunk's bytes");
     flip_on_the_page(flip.damage.start, s.block.len);
     assert_eq!(
@@ -123,7 +123,7 @@ fn check_flip(drive: &Drive, flip: &Damaged) -> Result<(String, String), Error> 
     );
     assert_eq!(
         (r.prefix.blocks.len(), stop.0),
-        (1157, 9_625_461),
+        (1157, 9_625_656),
         "Prefix's blocks and where it stops"
     );
     assert_eq!(r.resync.blocks.len(), 3458, "the blocks Resync hands out");
@@ -177,7 +177,7 @@ fn check_first(drive: &Drive, first: &Damaged) -> Result<String, Error> {
             .all(|b| r.resync.blocks.contains(b)),
         "Resync reads every block after the lost bytes"
     );
-    assert_eq!((r.read.len(), r.unreadable.len()), (3443, 5));
+    assert_eq!((r.read.len(), r.unreadable.len()), (3444, 4));
     // the cut's carried mode lay in the lost bytes: no mode until its first copy, 4 KiB on, in the second at 45:01
     let (from, to) = (r.mode_unknown[0], *r.mode_unknown.last().expect("chunks"));
     assert_eq!((from / US_PER_S, to / US_PER_S), (45 * 60, 45 * 60));
@@ -240,7 +240,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
     let crash = crashed.crash;
     let card = crashed.on_card(&earlier)?;
     assert_eq!(card.bytes.len() as u64, earlier.len());
-    assert_eq!((card.bytes.len(), crash.byte), (114_229_248, 71_656_640));
+    assert_eq!((card.bytes.len(), crash.byte), (114_229_248, 71_656_835));
     let read = card.read(&earlier)?;
     assert_eq!(read.raw_pieces, 3, "two closed pieces and the torn one");
     let torn_start = crash.byte - crash.offset;
@@ -249,7 +249,7 @@ fn a_raw_card_never_reads_the_earlier_run() -> Result<(), Error> {
         "the data ends at the torn block"
     );
     assert_eq!(read.raw_stop.map(|s| s.0), Some(read.raw_end));
-    assert_eq!(read.raw_end, 71_655_377, "where today's data ends");
+    assert_eq!(read.raw_end, 71_655_572, "where today's data ends");
     let len = card.bytes.len() as u64;
     says(
         "raw_media.md",

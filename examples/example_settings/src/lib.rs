@@ -64,6 +64,7 @@ pub fn definitions() -> Result<(Definitions, Numbers), Box<dyn Error>> {
         resolution: Magnitude::pow10(-3).into(),
         origin: ClockOrigin::Boot,
         label: "tool ms since start",
+        owner: [0; 32],
     })?;
     let track = |name, repeat, kind| TrackSpec {
         key: track_key(API_ROOT, &[Segment::Name(name)]),
