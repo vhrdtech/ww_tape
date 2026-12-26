@@ -32,7 +32,8 @@ and the call's own puts (`FIRST_COPY_RUN_RESERVE`). Past the rest, the writer le
 data the same way.
 
 A keyed state track is never left out. It goes first, with every live key. The writer refuses a put that would make
-its keys too many for a piece ([Keyed state tracks](format.md#keyed-state-tracks)). The keyed tracks and the call's
+its keys too many for a piece ([Keyed state tracks](format.md#keyed-state-tracks)). Keys of many bytes come in blocks
+longer than 4 KiB, so they take at most about half of the run. The keyed tracks and the call's
 tracks alone may take more blocks than the run keeps. The writer then refuses the cut before it writes anything
 (`InputError::CarryTooLong`), and deleting keys makes room.
 

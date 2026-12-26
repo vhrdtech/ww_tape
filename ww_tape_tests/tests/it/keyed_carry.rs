@@ -855,6 +855,38 @@ fn a_put_past_the_kept_bytes_is_refused() {
     chain.put_key(&defs, KEYED, 5, &key(3), &big).unwrap();
 }
 
+/// Keys that the writer admits fit every cut, also where two of them never share a block of 4 KiB and so blocks of that
+/// size would be more than a run holds: the blocks grow with the keys' bytes.
+#[test]
+fn a_cut_carries_more_keys_than_a_run_of_short_blocks_holds() {
+    const KEYS: u32 = 5000;
+    let (mem, mut chain) = chain_with(wide_options());
+    let mut model = Model::new();
+    for n in 0..KEYS {
+        apply(
+            &mut chain,
+            &mut model,
+            i64::from(n),
+            &key(n),
+            Some(&[7; 2100]),
+        );
+    }
+    assert!(KEYS as usize > ww_tape::RUN_BLOCKS_MAX);
+    chain.cut_now(&defs()).unwrap();
+    apply(
+        &mut chain,
+        &mut model,
+        i64::from(KEYS),
+        &key(0),
+        Some(b"after"),
+    );
+    chain.close().unwrap();
+    // the new piece alone holds every key
+    let (keys, whole) = keys_of(&piece_bytes(&mem, 1), 0);
+    assert!(whole);
+    assert!(keys == model, "{} of {} keys", keys.len(), model.len());
+}
+
 /// A closed piece written on again: a plain item put before a call reads the piece's keys through its index, then a
 /// cut, which reads them. They count under the bytes kept, so the plain item is forgotten and the cut doesn't carry
 /// it.
@@ -1188,25 +1220,4 @@ fn a_torn_end_leaves_no_doubt() {
     assert!(!head.unlisted_keys_unknown);
     assert!(keyed_row(&next).unwrap().keys_carried);
     assert_eq!(keys_of(&next, 0), (model, true));
-}
-
-/// A cut whose live keys take more blocks of carried keys than their run holds, one key a block, is refused before
-/// the piece ends, with the blocks they take; the chain keeps its piece and closes it whole.
-#[test]
-fn a_cut_whose_keys_pass_a_runs_blocks_is_refused() {
-    let defs = defs();
-    let (_, mut chain) = chain_with(wide_options());
-    let value = vec![0x6b; 3000];
-    for n in 0..4100 {
-        chain
-            .put_key(&defs, KEYED, i64::from(n), &key(n), &value)
-            .unwrap();
-    }
-    let Err(WriteError::Input(InputError::CarryTooLong { blocks, max })) = chain.cut_now(&defs)
-    else {
-        panic!("the cut is refused")
-    };
-    assert!(blocks > max, "{blocks} {max}");
-    let pieces = chain.close().unwrap();
-    assert_eq!(pieces.len(), 1);
 }

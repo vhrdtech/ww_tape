@@ -11,7 +11,7 @@
 //! the piece alone finds the state in force as it finds the track. Its record takes one state entry more.
 //!
 //! A keyed state track carries every live key ([super::kept::Keys]) after its definition: one record per key, its
-//! newest value, in key order, in blocks of at most [CARRIED_BLOCK_LEN] of their own (a track's keys may take
+//! newest value, in key order, in blocks of at most [key_block_len] of their own (a track's keys may take
 //! several). Each takes a state entry.
 //!
 //! A definition written twice at once ([TrackDef::defined_twice](crate::TrackDef::defined_twice)) is carried twice:
@@ -38,6 +38,14 @@ use crate::state::Slot;
 
 /// Most bytes of a block of carried definitions, but for a bundle or a track whose definitions alone are longer.
 pub const CARRIED_BLOCK_LEN: usize = 4 << 10;
+
+/// Most bytes of a block of carried keys whose records take `total` bytes together: [CARRIED_BLOCK_LEN], and more only
+/// where blocks of that size could be more than half of [RUN_BLOCKS]. Of two blocks in a row the first is closed by an item
+/// that does not fit beside it, so both together hold more than one block's length: the keys take at most
+/// `2 * total / length + 1` blocks, half of the run. Any number of keys the writer admits so fits the piece a cut opens.
+fn key_block_len(total: usize) -> usize {
+    CARRIED_BLOCK_LEN.max(total.div_ceil(RUN_BLOCKS / 4).saturating_add(EMPTY_LEN))
+}
 
 /// Most blocks of puts the carried definitions take. They belong with the first block of data, in one run of at most
 /// [RUN_BLOCKS_MAX](crate::RUN_BLOCKS_MAX) blocks: before them the layout and the producer, a block of each of
@@ -115,6 +123,12 @@ impl Source<'_> {
             .collect()
     }
 
+    /// The most bytes of a block of `keys` ([key_block_len]).
+    fn key_len(&self, keys: &[Vec<Slot>]) -> usize {
+        let bytes = keys.iter().flatten().map(|s| self.slot_len(s));
+        key_block_len(bytes.fold(0usize, usize::saturating_add))
+    }
+
     /// What track `number` needs carried ([Definitions::needs]): its bundles, its clock chain (clocks, then maps) and
     /// its own records, its definition then its newest state; None for a track `defs` doesn't hold.
     fn split(&self, number: TrackNum) -> Option<Needs> {
@@ -159,11 +173,12 @@ pub(crate) fn blocks(from: Source<'_>, numbers: &[TrackNum]) -> Vec<Vec<Slot>> {
         groups.entry(chain).or_default().push(own);
     }
     let mut out = Vec::new();
-    pack(from, &[], &bundles, &mut out);
+    pack(from, CARRIED_BLOCK_LEN, &[], &bundles, &mut out);
     for (chain, tracks) in &groups {
-        pack(from, chain, tracks, &mut out);
+        pack(from, CARRIED_BLOCK_LEN, chain, tracks, &mut out);
     }
-    pack(from, &[], &from.key_items(numbers), &mut out);
+    let keys = from.key_items(numbers);
+    pack(from, from.key_len(&keys), &[], &keys, &mut out);
     out
 }
 
@@ -235,6 +250,8 @@ pub(crate) fn fit(
 /// stream's blocks take ([run_blocks]).
 #[derive(Copy, Clone)]
 struct Packed {
+    /// Most bytes of a block
+    block_len: usize,
     /// Blocks of puts of the blocks closed
     closed: usize,
     /// Bytes of the open block
@@ -248,6 +265,7 @@ struct Packed {
 
 impl Packed {
     const EMPTY: Self = Self {
+        block_len: CARRIED_BLOCK_LEN,
         closed: 0,
         len: EMPTY_LEN,
         any: false,
@@ -274,8 +292,9 @@ impl Packed {
             .iter()
             .fold(0usize, |n, s| n.saturating_add(from.slot_len(s)));
         let mut p = self;
-        if p.any && p.len.saturating_add(l) > CARRIED_BLOCK_LEN {
+        if p.any && p.len.saturating_add(l) > p.block_len {
             p = Self {
+                block_len: p.block_len,
                 closed: p.run(),
                 ..Self::EMPTY
             };
@@ -337,11 +356,16 @@ fn choose(
         .filter(|n| from.keys.contains_key(n))
         .copied()
         .collect();
+    let key_items = from.key_items(&keyed);
     let mut t = Taken {
         bundles: (Vec::new(), Packed::EMPTY),
         chains: (Vec::new(), Packed::EMPTY),
         tracks: (Vec::new(), Packed::EMPTY),
-        keys: Packed::EMPTY.with_all(from, &from.key_items(&keyed)),
+        keys: Packed {
+            block_len: from.key_len(&key_items),
+            ..Packed::EMPTY
+        }
+        .with_all(from, &key_items),
     };
     // the streams of `t` with a track and what it needs that isn't held yet: its bundles, its chain, its own
     // records; nothing is copied
@@ -476,23 +500,29 @@ fn choose(
     }
     let keys = from.key_items(&keyed);
     let mut out = Vec::new();
-    pack(from, &[], &bundles, &mut out);
-    pack(from, &[], &t.chains.0, &mut out);
-    pack(from, &[], &tracks, &mut out);
-    pack(from, &[], &keys, &mut out);
+    pack(from, CARRIED_BLOCK_LEN, &[], &bundles, &mut out);
+    pack(from, CARRIED_BLOCK_LEN, &[], &t.chains.0, &mut out);
+    pack(from, CARRIED_BLOCK_LEN, &[], &tracks, &mut out);
+    pack(from, CARRIED_BLOCK_LEN, &[], &keys, &mut out);
     if run_blocks(from.defs, &out) > RUN_BLOCKS {
         out.clear();
-        pack(from, &[], &t.bundles.0, &mut out);
-        pack(from, &[], &t.chains.0, &mut out);
-        pack(from, &[], &t.tracks.0, &mut out);
-        pack(from, &[], &keys, &mut out);
+        pack(from, CARRIED_BLOCK_LEN, &[], &t.bundles.0, &mut out);
+        pack(from, CARRIED_BLOCK_LEN, &[], &t.chains.0, &mut out);
+        pack(from, CARRIED_BLOCK_LEN, &[], &t.tracks.0, &mut out);
+        pack(from, from.key_len(&keys), &[], &keys, &mut out);
     }
     (out, dropped)
 }
 
-/// Push onto `out` blocks of `prefix` then as many of `items` as fit in [CARRIED_BLOCK_LEN], at least one each, in
+/// Push onto `out` blocks of `prefix` then as many of `items` as fit in `block_len` bytes, at least one each, in
 /// order. An item is a group of slots that stays in one block: a track's definition and its state.
-fn pack(from: Source<'_>, prefix: &[Slot], items: &[Vec<Slot>], out: &mut Vec<Vec<Slot>>) {
+fn pack(
+    from: Source<'_>,
+    block_len: usize,
+    prefix: &[Slot],
+    items: &[Vec<Slot>],
+    out: &mut Vec<Vec<Slot>>,
+) {
     let base = prefix
         .iter()
         .fold(EMPTY_LEN, |n, s| n.saturating_add(from.slot_len(s)));
@@ -503,7 +533,7 @@ fn pack(from: Source<'_>, prefix: &[Slot], items: &[Vec<Slot>], out: &mut Vec<Ve
         let l = item
             .iter()
             .fold(0usize, |n, s| n.saturating_add(from.slot_len(s)));
-        if any && len.saturating_add(l) > CARRIED_BLOCK_LEN {
+        if any && len.saturating_add(l) > block_len {
             out.push(core::mem::replace(&mut cur, prefix.to_vec()));
             len = base;
         }

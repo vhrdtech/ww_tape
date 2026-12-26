@@ -38,6 +38,7 @@ benchmarks, golden files and book pages.
 
 ### Fixes
 
+- A cut carries every key the writer admits; past 4029 blocks of 4 KiB it was refused, `CarryTooLong` (TRACK-8).
 - A value written after a close reads before the next close: `read_value` called it absent (TRACK-10).
 
 ## [0.33.0] - 2026-12-23

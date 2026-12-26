@@ -467,6 +467,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   and bundles.
 - Dropping older pieces so keeps a quiet track's kind, clock and label.
 - The carried definitions come in blocks of at most 4 KiB (`CARRIED_BLOCK_LEN`), so damage costs only those tracks.
+  Blocks of keys grow past that only where the keys would take more than half a run.
 - Past the index policy's room the tracks with the oldest data are left out: the head marks them, and a reader names
   them (`DefinitionsAt::not_carried`).
 - A state track's newest item is carried beside its definition.
