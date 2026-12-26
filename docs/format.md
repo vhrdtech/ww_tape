@@ -1215,10 +1215,9 @@ Whether a key lives is the record's to say: the index's deletion mark lists slot
 
 #### 5.4.1 Keys carried at a cut {#keys-carried-at-a-cut}
 
-A cut carries every live key into the new piece, after the track's definition. Each key gets one record with the
-value of its last put, in key order. The records go in blocks of keyed puts, each at most
-`CARRIED_BLOCK_LEN` (4 KiB), or longer ones where keys of many bytes would take more than half a run in blocks of
-4 KiB. A deleted key is not carried. The carry belongs with the first block of data
+A cut carries every live key into the new piece, after the track's definition. Each key gets one record, its last
+value, in key order. Blocks of keyed puts hold them, each at most `CARRIED_BLOCK_LEN` (4 KiB); many keys take longer
+blocks. A deleted key is not carried. The carry belongs with the first block of data
 (`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again.
 
 The next head marks the track's row `TrackStart::keys_carried` (row flag bit 2) when the writer knew every live key.
