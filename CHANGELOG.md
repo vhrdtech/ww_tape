@@ -13,6 +13,8 @@ benchmarks, golden files and book pages.
 - A `RemoteFolder` opens while the other machine is not reached, with the files read before (READ-14).
 - `BlockCache` keeps fetched blocks on disk with their hashes, under one limit per folder (FS-6).
 - `ww_tape_fs::positional` reads and writes a file at an offset (FS-6).
+- `ChainFollower::over` follows a chain through any `ChainFiles`; `LocalChain`, the file system, stays the default (READ-15).
+- `FollowError::Replaced` says that a followed file was replaced by one that does not go on from it (READ-15).
 
 ## [0.34.1] - 2026-12-25
 

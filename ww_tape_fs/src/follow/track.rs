@@ -13,7 +13,7 @@ use ww_tape::{
     Sample, SampleError, SampleShape, Samples, SeriesGrid, Slot, TrackId,
 };
 
-use super::{ChainFollower, FollowError, Followed};
+use super::{ChainFiles, ChainFollower, FollowError, Followed, LocalChain};
 
 /// An item of a track, or a run of them, as a [TrackItems] gives it.
 #[derive(Clone, Debug, PartialEq)]
@@ -290,14 +290,14 @@ impl TrackItems {
 }
 
 /// A [ChainFollower] that gives one track's items ([ChainFollower::track]).
-pub struct TrackFollower {
-    chain: ChainFollower,
+pub struct TrackFollower<F: ChainFiles = LocalChain> {
+    chain: ChainFollower<F>,
     items: TrackItems,
     pending: VecDeque<TrackItem>,
 }
 
-impl TrackFollower {
-    pub(crate) fn new(chain: ChainFollower, mut items: TrackItems) -> Self {
+impl<F: ChainFiles> TrackFollower<F> {
+    pub(crate) fn new(chain: ChainFollower<F>, mut items: TrackItems) -> Self {
         // the piece head may lie before the first block handed out ([FollowStart::End](super::FollowStart::End));
         // each piece head handed out after it names its own piece's owner
         if let Some(owner) = chain.owner() {
@@ -368,7 +368,7 @@ impl TrackFollower {
     }
 
     /// The chain follower underneath.
-    pub fn chain(&self) -> &ChainFollower {
+    pub fn chain(&self) -> &ChainFollower<F> {
         &self.chain
     }
 

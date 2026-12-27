@@ -39,6 +39,7 @@ mod durable;
 mod embedded;
 mod files;
 mod follow;
+mod follow_files;
 mod gap_resume;
 mod grid_starts;
 mod grid_summaries;

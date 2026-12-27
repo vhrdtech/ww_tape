@@ -8,7 +8,7 @@
 
 use std::future::Future;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::task::{Context, Poll, Waker};
@@ -17,6 +17,8 @@ use std::time::Duration;
 
 #[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
+
+use super::files::{ChainFiles, ChainWake, TaskWake};
 
 /// Wakes a thread when a file of a chain changed: a watch of the chain's directory of its own
 /// ([ChainFollower::wake]).
@@ -77,6 +79,30 @@ impl FollowWake {
     }
 }
 
+impl ChainWake for FollowWake {
+    fn watches(&self) -> bool {
+        Self::watches(self)
+    }
+
+    fn wait(&self, at_most: Duration) {
+        Self::wait(self, at_most);
+    }
+
+    /// A wait on the watch and on a pipe: its write end closed ends the wait.
+    fn for_task(&self) -> io::Result<Option<TaskWake>> {
+        #[cfg(target_os = "linux")]
+        if let Some(fd) = self.inotify.clone() {
+            use rustix::pipe::{PipeFlags, pipe_with};
+            let (rx, tx) = pipe_with(PipeFlags::CLOEXEC)?;
+            return Ok(Some(TaskWake {
+                wait: Box::new(move |at_most| wait_inotify(&fd, Some(&rx), at_most)),
+                end: Box::new(tx),
+            }));
+        }
+        Ok(None)
+    }
+}
+
 impl core::fmt::Debug for FollowWake {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("FollowWake")
@@ -85,51 +111,48 @@ impl core::fmt::Debug for FollowWake {
     }
 }
 
-/// Wakes a follower when a file of its directory changed, or after a poll interval at most.
-pub(crate) struct Wake {
-    dir: PathBuf,
-    /// The watch of `dir`, made for the first wait ([Self::is_new]).
-    watch: OnceLock<FollowWake>,
+/// Wakes a follower when a file of its chain changed, or after a poll interval at most.
+pub(crate) struct Wake<W> {
+    /// The watch of the files, made for the first wait ([Self::is_new]).
+    watch: OnceLock<W>,
     /// The thread that waits for a task, started at the first [Self::changed].
     task: Option<TaskWait>,
 }
 
-impl Wake {
-    /// A wake for changes in `dir`. Without inotify (another system, or `dir` can't be watched) it waits out the
-    /// interval it is given. Nothing is watched before the first wait.
-    pub(crate) fn new(dir: &Path) -> Self {
+impl<W: ChainWake> Wake<W> {
+    /// A wake for changes of a chain's files, which each call names. Nothing is watched before the first wait.
+    pub(crate) fn new() -> Self {
         Self {
-            dir: dir.to_path_buf(),
             watch: OnceLock::new(),
             task: None,
         }
     }
 
-    fn watch(&self) -> &FollowWake {
-        self.watch.get_or_init(|| FollowWake::new(&self.dir))
+    fn watch(&self, files: &impl ChainFiles<Wake = W>) -> &W {
+        self.watch.get_or_init(|| files.wake())
     }
 
     /// Whether this call made the watch: a change since the reader last looked is not in it, so the reader looks
     /// once more before it waits.
-    pub(crate) fn is_new(&self) -> bool {
+    pub(crate) fn is_new(&self, files: &impl ChainFiles<Wake = W>) -> bool {
         let new = self.watch.get().is_none();
-        self.watch();
+        self.watch(files);
         new
     }
 
     /// Whether a change wakes it before the interval is up.
-    pub(crate) fn watches(&self) -> bool {
-        self.watch().watches()
+    pub(crate) fn watches(&self, files: &impl ChainFiles<Wake = W>) -> bool {
+        self.watch(files).watches()
     }
 
-    /// Return once a file of the directory changed, or `at_most` passed.
-    pub(crate) fn wait(&self, at_most: Duration) {
-        self.watch().wait(at_most);
+    /// Return once a file changed, or `at_most` passed.
+    pub(crate) fn wait(&self, files: &impl ChainFiles<Wake = W>, at_most: Duration) {
+        self.watch(files).wait(at_most);
     }
 
-    /// [Self::wait] as a future: ready once a file of the directory changed, or `at_most` passed. Dropped before,
-    /// it takes nothing.
-    pub(crate) fn changed(&mut self, at_most: Duration) -> Changed<'_> {
+    /// [Self::wait] as a future, on the watch [Self::is_new] made: ready once a file changed, or `at_most` passed.
+    /// Dropped before, it takes nothing.
+    pub(crate) fn changed(&mut self, at_most: Duration) -> Changed<'_, W> {
         Changed {
             wake: self,
             at_most,
@@ -141,24 +164,24 @@ impl Wake {
     fn task_wait(&mut self) -> io::Result<&TaskWait> {
         let task = match self.task.take() {
             Some(t) => t,
-            None => TaskWait::start(
-                #[cfg(target_os = "linux")]
-                self.watch().inotify.clone(),
-            )?,
+            None => {
+                let watch = self.watch.get().map(ChainWake::for_task).transpose()?;
+                TaskWait::start(watch.flatten())?
+            }
         };
         Ok(self.task.insert(task))
     }
 }
 
 /// A task's wait for a change ([Wake::changed]).
-pub(crate) struct Changed<'a> {
-    wake: &'a mut Wake,
+pub(crate) struct Changed<'a, W> {
+    wake: &'a mut Wake<W>,
     at_most: Duration,
     /// Whether it asked the waiting thread to wait.
     armed: bool,
 }
 
-impl Future for Changed<'_> {
+impl<W: ChainWake> Future for Changed<'_, W> {
     type Output = io::Result<()>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -211,13 +234,13 @@ struct TaskShared {
 struct TaskWait {
     shared: Arc<TaskShared>,
     thread: Option<JoinHandle<()>>,
-    /// The write end of a pipe the thread watches beside inotify: closed, it ends the thread's wait at once.
-    #[cfg(target_os = "linux")]
-    stop: Option<OwnedFd>,
+    /// [TaskWake::end]: dropped, it ends the thread's wait at once.
+    end: Option<Box<dyn Send + Sync>>,
 }
 
 impl TaskWait {
-    fn start(#[cfg(target_os = "linux")] inotify: Option<Arc<OwnedFd>>) -> io::Result<Self> {
+    /// A thread that waits with `watch`; None: it only lets the time pass.
+    fn start(watch: Option<TaskWake>) -> io::Result<Self> {
         let shared = Arc::new(TaskShared {
             state: Mutex::new(TaskState {
                 waker: None,
@@ -229,29 +252,14 @@ impl TaskWait {
             ask: Condvar::new(),
         });
         let theirs = shared.clone();
-        #[cfg(target_os = "linux")]
-        let (watch, stop) = match inotify {
-            Some(fd) => {
-                use rustix::pipe::{PipeFlags, pipe_with};
-                let (rx, tx) = pipe_with(PipeFlags::CLOEXEC)?;
-                (Some((fd, rx)), Some(tx))
-            }
-            None => (None, None),
-        };
+        let (wait, end) = watch.map(|w| (w.wait, w.end)).unzip();
         let thread = std::thread::Builder::new()
             .name("ww_tape_follow".to_owned())
-            .spawn(move || {
-                run(
-                    &theirs,
-                    #[cfg(target_os = "linux")]
-                    watch,
-                );
-            })?;
+            .spawn(move || run(&theirs, wait))?;
         Ok(Self {
             shared,
             thread: Some(thread),
-            #[cfg(target_os = "linux")]
-            stop,
+            end,
         })
     }
 }
@@ -260,8 +268,7 @@ impl Drop for TaskWait {
     fn drop(&mut self) {
         lock(&self.shared.state).stop = true;
         self.shared.ask.notify_one();
-        #[cfg(target_os = "linux")]
-        drop(self.stop.take());
+        drop(self.end.take());
         if let Some(t) = self.thread.take() {
             // the thread's wait ends at once: stopped above. A panic in it is not raised again: a drop doesn't panic
             drop(t.join());
@@ -270,14 +277,7 @@ impl Drop for TaskWait {
 }
 
 /// The waiting thread: each time a task arms it, wait for a change, then wake the task.
-#[cfg_attr(
-    target_os = "linux",
-    expect(
-        clippy::needless_pass_by_value,
-        reason = "the thread owns the watch's descriptors: they close when it exits"
-    )
-)]
-fn run(shared: &TaskShared, #[cfg(target_os = "linux")] watch: Option<(Arc<OwnedFd>, OwnedFd)>) {
+fn run(shared: &TaskShared, mut wait: Option<Box<dyn FnMut(Duration) + Send>>) {
     loop {
         let at_most = {
             let mut s = lock(&shared.state);
@@ -294,14 +294,10 @@ fn run(shared: &TaskShared, #[cfg(target_os = "linux")] watch: Option<(Arc<Owned
             }
             s.at_most
         };
-        #[cfg(target_os = "linux")]
-        if let Some((fd, stop)) = &watch {
-            wait_inotify(fd, Some(stop), at_most);
-        } else {
-            wait_stop(shared, at_most);
+        match &mut wait {
+            Some(wait) => wait(at_most),
+            None => wait_stop(shared, at_most),
         }
-        #[cfg(not(target_os = "linux"))]
-        wait_stop(shared, at_most);
         let mut s = lock(&shared.state);
         s.armed = false;
         s.fired = true;
@@ -378,18 +374,22 @@ fn drain(fd: &OwnedFd) {
 
 #[cfg(test)]
 mod tests {
+    use ww_tape::PieceTapes;
+
+    use super::super::LocalChain;
     use super::*;
 
     /// The reader looks at the files once more after the watch is made, and only then.
     #[test]
     fn a_watch_is_new_once() {
-        let wake = Wake::new(&std::env::temp_dir());
-        assert!(wake.is_new());
-        assert!(!wake.is_new());
+        let files = LocalChain::new(&std::env::temp_dir(), PieceTapes::Each);
+        let wake = Wake::new();
+        assert!(wake.is_new(&files));
+        assert!(!wake.is_new(&files));
 
         // made by the question whether changes wake it: the read before the next wait is after it
-        let asked = Wake::new(&std::env::temp_dir());
-        let _ = asked.watches();
-        assert!(!asked.is_new());
+        let asked = Wake::new();
+        let _ = asked.watches(&files);
+        assert!(!asked.is_new(&files));
     }
 }
