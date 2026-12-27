@@ -144,6 +144,11 @@ lint = "fix-without-test"
 commit = "b4596aaf7163"
 reason = "a cfg fix of the build without alloc: just check builds all six ways in CI"
 
+[[commit-waivers]]
+lint = "commit-prose"
+commit = "f0f2ef41c575"
+reason = "its body is pushed and cannot be rewritten"
+
 # Lints with no finding left, raised to deny one by one so a new finding fails the run. A lint that still has
 # findings stays at its tier's level until they are fixed.
 
