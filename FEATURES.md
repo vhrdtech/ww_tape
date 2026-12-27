@@ -1025,7 +1025,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
 - A new length is shown once its bytes are here, and only the new bytes are fetched.
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.
-- A folder opens while the other machine is not reached, from the list of files kept in the cache.
+- A `RemoteFolder` opens while the other machine is not reached, from the list of files kept in the cache.
 - What was read before still reads then, at the length up to which it was read.
 - Lives in: `ww_tape_remote`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
@@ -1100,9 +1100,9 @@ Everything that names a path, in the crate `ww_tape_fs`.
   holds a BLAKE3 hash and a length per block.
 - A block is here only where its hash says so. After a crash between the two files, a cut or a changed byte it is
   fetched again, never read as zeros.
-- One limit per folder counts the blocks kept. The file used longest ago goes first, a replaced one before it, and an
+- One limit per directory counts the blocks kept. The file used longest ago goes first, a replaced one before it, and an
   open one never.
-- Several processes share a folder: one keeps the blocks of a file, the others read what is there.
+- Several processes share a directory: one keeps the blocks of a file, the others read what is there.
 - `ww_tape_fs::positional` holds the reads and writes at an offset that the cache shares with `FileSink`.
 - Lives in: `ww_tape_remote::cache`, `ww_tape_fs::positional`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`cache.rs`, `crashes.rs`, `eviction.rs`).

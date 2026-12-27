@@ -31,7 +31,7 @@ only grows. A home that rewrites a file under the same name gives it another gen
 
 ## Opening a tape
 
-A [`BlockCache`] is a folder on the local disk with a limit in bytes. A [`RemoteFolder`] joins it with the transport,
+A [`BlockCache`] is a directory on the local disk with a limit in bytes. A [`RemoteFolder`] joins it with the transport,
 and [`RemoteFolder::file`] gives a file that a [`TapeReader`] opens like any other source:
 
 ```rust
@@ -65,11 +65,11 @@ part counts as local only when its bytes match that hash.
 This rule covers a crash. The bytes go to the disk before their hash, and a crash may lose either one. The hash then
 does not match, and the crate fetches the part again. A gap in the file never reads as zeros.
 
-The folder stays under its limit. When a new part does not fit, the file used longest ago goes first. An open file
+The directory stays under its limit. When a new part does not fit, the file used longest ago goes first. An open file
 never goes. When open files fill the whole limit, new parts stay in memory, up to 32 MiB.
 
-Two programs may share one folder. When both open the same file, one of them keeps new parts, and the other reads what
-is there.
+Two programs may share one directory. When both open the same file, one of them keeps new parts, and the other reads
+what is there.
 
 ## When the other machine is not reached
 
