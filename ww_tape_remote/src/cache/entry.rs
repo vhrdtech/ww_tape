@@ -284,6 +284,64 @@ impl Entry {
         Ok(Stored::Kept)
     }
 
+    /// The file of the blocks, to be mapped.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn blocks(&self) -> &File {
+        &self.blocks
+    }
+
+    /// Make the file of the blocks at least `len` long, a hole where no block is; [Stored::Cut] as [Self::store]
+    /// says it, with the file left as it is.
+    ///
+    /// Refused when another process keeps the blocks and the file is shorter than its records say. That process finds
+    /// a cut by the length, which would hide it.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn extend(&self, len: u64) -> Result<Stored, CacheError> {
+        let path = self.dir.join(BLOCKS);
+        let _held = self.cache.hold()?;
+        let sole = self.keeps()?;
+        let there = self
+            .blocks
+            .metadata()
+            .map_err(failed("reading the file's length", &path))?
+            .len();
+        let reached = self.reached.load(Ordering::SeqCst);
+        if there < reached {
+            return Ok(Stored::Cut(reached));
+        }
+        if there >= len {
+            return Ok(Stored::Kept);
+        }
+        if !sole && there < self.recorded_end()? {
+            let error = io::Error::from(io::ErrorKind::UnexpectedEof);
+            return Err(failed("mapping the file, which was cut", &path)(error));
+        }
+        self.blocks
+            .set_len(len)
+            .map_err(failed("making the file longer", &path))?;
+        Ok(Stored::Kept)
+    }
+
+    /// The end of the furthest block a record was ever written of: `hashes` ends with that record.
+    #[cfg(any(unix, windows))]
+    fn recorded_end(&self) -> Result<u64, CacheError> {
+        let path = self.dir.join(HASHES);
+        let len = self
+            .hashes
+            .metadata()
+            .map_err(failed("reading the file's length", &path))?
+            .len();
+        let records = len
+            .saturating_sub(wide(HEADER_LEN))
+            .checked_div(wide(RECORD_LEN))
+            .unwrap_or(0);
+        let Some(last) = records.checked_sub(1) else {
+            return Ok(0);
+        };
+        let bytes = record_len(&self.record(last)).unwrap_or(0);
+        Ok(start_of(last).saturating_add(bytes))
+    }
+
     /// Nothing checked before the cut told as `Stored::Cut(reached)` is known any more: blocks may be kept again, also
     /// past the new end. Call it with the lock held under which what is known was forgotten.
     pub(crate) fn start_over(&self, reached: u64) {

@@ -7,12 +7,13 @@ use std::time::Instant;
 
 use ww_tape::ByteSource;
 
-use crate::blocks::{Part, parts, start_of, wide};
+use crate::blocks::{BLOCK, Part, narrow, parts, start_of, wide};
 use crate::error::RemoteError;
 use crate::folder::{FileStatus, OpenFile, Shared, Threads, View};
 use crate::transport::Generation;
 
-/// Blocks a waiting read asks for and holds in memory at once, 8 MiB: a longer read goes on in steps.
+/// Blocks a waiting read asks for and holds in memory at once, 8 MiB: a longer read goes on in steps, and a follower
+/// asks for no more ahead.
 const WAIT_WINDOW: usize = 32;
 /// How long a wait without an end sleeps at a time.
 const LONG_WAIT: Duration = Duration::from_secs(3600);
@@ -28,6 +29,20 @@ pub enum Reading {
     Present(View),
 }
 
+impl Reading {
+    /// # Panics
+    ///
+    /// When it holds a view of a folder other than `shared`'s.
+    pub(crate) fn check_folder(&self, shared: &Arc<Shared>) {
+        if let Self::Present(view) = self {
+            assert!(
+                view.is_of(shared),
+                "a view reads files of the folder that made it"
+            );
+        }
+    }
+}
+
 /// A file of a [RemoteFolder](crate::RemoteFolder), at the generation it had when it was opened.
 ///
 /// Its clones share what is here, and each may read in its own way ([Self::reading]).
@@ -40,12 +55,7 @@ pub struct RemoteFile {
 
 impl RemoteFile {
     pub(crate) fn new(open: Arc<OpenFile>, threads: Arc<Threads>, reading: Reading) -> Self {
-        if let Reading::Present(view) = &reading {
-            assert!(
-                view.is_of(&open.shared),
-                "a view reads files of the folder that made it"
-            );
-        }
+        reading.check_folder(&open.shared);
         Self {
             open,
             threads,
@@ -115,8 +125,13 @@ impl RemoteFile {
         Ok(missing.is_empty())
     }
 
-    fn shared(&self) -> &Arc<Shared> {
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.open.shared
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn open_file(&self) -> &Arc<OpenFile> {
+        &self.open
     }
 
     /// Refuse a read that ends past the length shown.
@@ -142,60 +157,91 @@ impl RemoteFile {
         Ok(())
     }
 
-    /// Read what is here, and ask for the rest for `view`.
-    fn read_present(
-        &self,
-        view: &View,
-        range: Range<u64>,
-        buf: &mut [u8],
-    ) -> Result<(), RemoteError> {
-        let missing: Vec<Part> = parts(range)
-            .filter(|p| !self.shared().copy(&self.open, p, buf))
-            .collect();
-        if missing.is_empty() {
-            return Ok(());
-        }
-        self.ask_for(&missing, Some(view))?;
-        Err(RemoteError::NotHere {
-            range: span(&missing),
-        })
+    /// Read from `offset` into `buf`, at most to the end of its block and of the file, and say how many bytes. When
+    /// they are not here, the blocks after them are asked for too.
+    pub(crate) fn read_ahead(&self, offset: u64, buf: &mut [u8]) -> Result<usize, RemoteError> {
+        let len = self.status().len;
+        let block = offset / BLOCK;
+        let block_end = start_of(block.saturating_add(1)).min(len);
+        let end = offset.saturating_add(wide(buf.len())).min(block_end);
+        let n = narrow(end.saturating_sub(offset));
+        let Some(buf) = buf.get_mut(..n).filter(|buf| !buf.is_empty()) else {
+            return Ok(0);
+        };
+        let window_end = start_of(block.saturating_add(wide(WAIT_WINDOW))).min(len);
+        let ahead: Vec<Part> = parts(block_end..window_end).collect();
+        self.take(offset..end, &ahead, |p| {
+            self.shared().copy(&self.open, p, buf)
+        })?;
+        Ok(n)
     }
 
-    /// Read `range`, fetching what is not here, until `deadline`; None: no end.
-    fn read_waiting(
-        &self,
-        deadline: Option<Instant>,
-        range: Range<u64>,
-        buf: &mut [u8],
-    ) -> Result<(), RemoteError> {
-        let all: Vec<Part> = parts(range).collect();
-        for window in all.chunks(WAIT_WINDOW) {
-            self.wait_for(deadline, window, buf)?;
-        }
-        Ok(())
+    /// See that the bytes `range` are here, as this handle reads: true when all lie in the cache's file.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn bring_to_disk(&self, range: Range<u64>) -> Result<bool, RemoteError> {
+        self.check_end(range.end)?;
+        let mut all_on_disk = true;
+        self.take(range, &[], |p| {
+            let on_disk = self.shared().is_on_disk(&self.open, p);
+            all_on_disk &= on_disk != Some(false);
+            on_disk.is_some()
+        })?;
+        Ok(all_on_disk)
     }
 
+    /// Give each part of `range` to `take`, which says whether its bytes are here, and get those that are not, as
+    /// this handle reads. When any is not here, the blocks `ahead` are asked for too.
+    fn take(
+        &self,
+        range: Range<u64>,
+        ahead: &[Part],
+        mut take: impl FnMut(&Part) -> bool,
+    ) -> Result<(), RemoteError> {
+        match &self.reading {
+            Reading::Present(view) => {
+                let missing: Vec<Part> = parts(range).filter(|p| !take(p)).collect();
+                if missing.is_empty() {
+                    return Ok(());
+                }
+                self.ask_for(&[missing.as_slice(), ahead].concat(), Some(view))?;
+                Err(RemoteError::NotHere {
+                    range: span(&missing),
+                })
+            }
+            Reading::Wait(at_most) => {
+                let deadline = Instant::now().checked_add(*at_most);
+                let all: Vec<Part> = parts(range).collect();
+                for window in all.chunks(WAIT_WINDOW) {
+                    self.wait_for(deadline, window, ahead, &mut take)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Give each part of `window` to `take` once it is here, until `deadline`; None: no end.
     fn wait_for(
         &self,
         deadline: Option<Instant>,
         window: &[Part],
-        buf: &mut [u8],
+        ahead: &[Part],
+        take: &mut impl FnMut(&Part) -> bool,
     ) -> Result<(), RemoteError> {
         let shared = self.shared();
         let mut left = window.to_vec();
-        left.retain(|p| !shared.copy(&self.open, p, buf));
+        left.retain(|p| !take(p));
         if left.is_empty() {
             return Ok(());
         }
-        let _waiting = Waiting::start(&self.open, &left);
+        let _waiting = Waiting::start(&self.open, &[left.as_slice(), ahead].concat());
         loop {
             // taken before the look: what comes after it ends the wait below
             let seen = shared.lock().arrivals;
-            left.retain(|p| !shared.copy(&self.open, p, buf));
+            left.retain(|p| !take(p));
             if left.is_empty() {
                 return Ok(());
             }
-            self.ask_for(&left, None)?;
+            self.ask_for(&[left.as_slice(), ahead].concat(), None)?;
             let at_most =
                 deadline.map_or(LONG_WAIT, |d| d.saturating_duration_since(Instant::now()));
             if !shared.wait_arrival(seen, at_most) && deadline.is_some() {
@@ -252,11 +298,6 @@ impl ByteSource for RemoteFile {
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), RemoteError> {
         let end = offset.saturating_add(wide(buf.len()));
         self.check_end(end)?;
-        match &self.reading {
-            Reading::Present(view) => self.read_present(view, offset..end, buf),
-            Reading::Wait(at_most) => {
-                self.read_waiting(Instant::now().checked_add(*at_most), offset..end, buf)
-            }
-        }
+        self.take(offset..end, &[], |p| self.shared().copy(&self.open, p, buf))
     }
 }

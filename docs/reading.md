@@ -254,5 +254,7 @@ cut, replaced or rewritten, such as by a seal. A mapping of such a file would re
 a seal, [`MappedTape::open`] maps the sealed file again, while the old mapping lives on in its holds.
 [Mapped reads](format.md#mapped-reads) lists what a refresh compares.
 
+A file of another machine is mapped as its local cache fills ([Items in place](remote.md#items-in-place)).
+
 The next chapter reads a track's index a page at a time. The one after reads an events chunk in place, such as the
 frames on `can0` around the fault.

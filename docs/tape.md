@@ -130,7 +130,7 @@ files that lie on another machine adds `ww_tape_remote`.
 | `ww_tape_codecs` | the column codecs, which know nothing of blocks: bit packing, checksums, varints, lz4, and the codecs of samples, times and lengths; `ww_tape` re-exports them |
 | `ww_tape_fs` | everything that names a path: the file sink [`FileSink`], the reader's [`FileSource`], and writers and chains opened by path |
 | `ww_tape_mux` | the mux [`TapeMux`], which writes a chain from a thread of its own; producers send to it through handles |
-| `ww_tape_remote` | files on another machine read as local ones: the part of the network [`Transport`] that an application brings, and the [`BlockCache`] on disk ([Tapes on another machine](remote.md)) |
+| `ww_tape_remote` | files on another machine read as local ones: the part of the network [`ww_tape_remote::Transport`] that an application brings, and the [`BlockCache`] on disk ([Tapes on another machine](remote.md)) |
 | `ww_tape_summary` | the trees of summaries a viewer draws a long track from |
 
 ww_tape runs on a host. Its [[writer]] needs an allocator and keeps the index of the open [[piece]] in memory. A piece

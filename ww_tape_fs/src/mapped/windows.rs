@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Memory::{
 
 /// What a file is, whatever names it: the serial number of its volume and its file id there.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(super) struct FileId {
+pub struct FileId {
     volume: u64,
     file: [u8; 16],
 }

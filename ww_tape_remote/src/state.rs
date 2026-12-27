@@ -278,11 +278,20 @@ impl State {
 
     /// Where the first `need` bytes of a block are. `sole` says that only this process puts blocks in the cache.
     pub(crate) fn place(&self, no: FileNo, block: u64, need: u64, sole: bool) -> Place {
-        if let Some(m) = self.memory.get(&(no, block))
-            && wide(m.bytes.len()) >= need
-        {
-            return Place::Memory(m.bytes.clone());
+        match self.in_memory(no, block, need) {
+            Some(bytes) => Place::Memory(bytes.clone()),
+            None => self.on_disk(no, block, need, sole),
         }
+    }
+
+    /// The bytes in memory of a block, when they are its first `need` ones.
+    pub(crate) fn in_memory(&self, no: FileNo, block: u64, need: u64) -> Option<&Arc<Vec<u8>>> {
+        let bytes = &self.memory.get(&(no, block))?.bytes;
+        (wide(bytes.len()) >= need).then_some(bytes)
+    }
+
+    /// Whether the disk has the first `need` bytes of a block, whatever the memory has: never [Place::Memory].
+    pub(crate) fn on_disk(&self, no: FileNo, block: u64, need: u64, sole: bool) -> Place {
         match self.files.get(&no).and_then(|f| f.known.get(&block)) {
             Some(Known::Here(len)) if *len >= need => Place::Disk,
             Some(_) if sole => Place::Missing,

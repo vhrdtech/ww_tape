@@ -7,8 +7,10 @@ mod book;
 mod cache;
 mod crashes;
 mod eviction;
+mod follow;
 mod growth;
 mod home;
+mod mapped;
 mod offline;
 mod reads;
 

@@ -11,8 +11,18 @@ benchmarks, golden files and book pages.
 - `ww_tape_remote` reads files of another machine as a `ByteSource`, over a `Transport` the application brings (READ-14).
 - `Reading::Present` answers at once with what is here and fetches the rest in the background (READ-14).
 - A `RemoteFolder` opens while the other machine is not reached, with the files read before (READ-14).
-- `BlockCache` keeps fetched blocks on disk with their hashes, under one limit per folder (FS-6).
+- `BlockCache` keeps fetched blocks on disk with their hashes, under one limit per directory (FS-6).
 - `ww_tape_fs::positional` reads and writes a file at an offset (FS-6).
+- `ChainFollower::over` follows a chain through any `ChainFiles`; `LocalChain`, the file system, stays the default (READ-15).
+- `FollowError::Replaced` says that a followed file was replaced by one that does not go on from it (READ-15).
+- `MappedTape::over` maps any `MapSource`, which is asked for a range before its pages are read (READ-15).
+- `MapError::source_error` gives the error of bytes that did not come, which are never remembered as damage (READ-15).
+- `RemoteChain` follows a chain of another machine, a directory of pieces or one file (READ-15).
+- `MappedTape` over a `RemoteFile` maps its file in the cache and fetches what an item lacks (READ-15).
+
+### Fixes
+
+- A follower hands out the blocks it held back when a seal rewrites them meanwhile, instead of an error (READ-6).
 
 ## [0.34.1] - 2026-12-25
 

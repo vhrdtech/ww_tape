@@ -27,15 +27,21 @@
 //! [ChainFollower::try_next].
 //!
 //! Several chains, one per process, merge by time in a [TimeMerge].
+//!
+//! A follower reads the files of this machine ([LocalChain]) unless it is given others ([ChainFollower::over] a
+//! [ChainFiles]). Such files may be replaced while they are followed, for one by a home that lists a resumed piece as
+//! new bytes. The follower goes on in the new file when the last block it read lies there unchanged. Else what it
+//! handed out is of no use there, and it says so ([FollowError::Replaced]).
 
+mod files;
 mod merge;
 mod track;
 mod wake;
 
 use std::collections::VecDeque;
-use std::fs::File;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Read};
+use std::ops::ControlFlow;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ww_tape::group_marks::{Link, Marks, link};
@@ -44,15 +50,16 @@ use ww_tape::piece::{PieceHeadBlock, Tail};
 use ww_tape::{
     BlockBuf, BlockKind, ByteSource, Cut, Definitions, DescribeError, FLAG_GROUP, FLAG_GROUP_START,
     FLAG_WITH_NEXT, FileBlocks, FileError, Medium, OwnerId, PieceTapes, RUN_BLOCKS_MAX, ReadError,
-    RecordTrack, TapeReader, WalkPoint,
+    RecordTrack, SessionTag, TapeReader, WalkPoint,
 };
 
+pub use files::{ChainFiles, ChainWake, FollowedFile, LocalChain, TaskWake};
 pub use merge::{Merged, TimeMerge};
 pub use track::{SeriesSamples, TrackError, TrackFollower, TrackItem, TrackItems};
 
 pub use wake::FollowWake;
 
-use crate::chain::list;
+use files::ReadFrom;
 use wake::Wake;
 
 /// Default of [FollowOptions::poll].
@@ -216,6 +223,9 @@ pub enum FollowError {
     /// The run of blocks belonging with a block after them ([FLAG_WITH_NEXT]) that starts at `offset` goes on past
     /// [RUN_BLOCKS_MAX] blocks, longer than any writer makes (damage): the follower reads no further.
     RunTooLong { offset: u64 },
+    /// The file of piece `piece` was replaced or changed so that it no longer holds a block read before: nothing more
+    /// is handed out. A new follower reads the new file from its start.
+    Replaced { piece: u64 },
 }
 
 impl core::fmt::Display for FollowError {
@@ -233,6 +243,12 @@ impl core::fmt::Display for FollowError {
                 f,
                 "the run of blocks belonging with a block after them at byte {offset} is longer than {RUN_BLOCKS_MAX} blocks"
             ),
+            Self::Replaced { piece } => {
+                write!(
+                    f,
+                    "the file of piece {piece} no longer holds what was read of it"
+                )
+            }
         }
     }
 }
@@ -243,7 +259,7 @@ impl core::error::Error for FollowError {
             Self::Io(e) => Some(e),
             Self::Definitions { error, .. } => Some(error),
             Self::Track { error, .. } => Some(error),
-            Self::RunTooLong { .. } => None,
+            Self::RunTooLong { .. } | Self::Replaced { .. } => None,
         }
     }
 }
@@ -255,27 +271,32 @@ impl From<std::io::Error> for FollowError {
 }
 
 /// Follows a chain in a directory (or one file) while a writer in any process writes it; see the [module
-/// docs](self).
-pub struct ChainFollower {
-    path: PathBuf,
-    options: FollowOptions,
+/// docs](self). `F` is what it reads the files through.
+pub struct ChainFollower<F: ChainFiles = LocalChain> {
+    files: F,
+    /// [FollowOptions::poll]
+    poll: Duration,
     /// The piece read now; None until one is there.
     piece: Option<u64>,
-    file: Option<File>,
+    file: Option<F::File>,
     /// Where the walk of the piece goes on.
     point: WalkPoint,
+    /// What lies before `point`.
+    last: Last,
     defs: Definitions,
     /// Blocks read and not yet handed out, in file order.
     ready: VecDeque<Ready>,
     /// The piece file held blocks are read again from, by its piece
-    again: Option<(u64, File)>,
+    again: Option<(u64, F::File)>,
+    /// A file opened whose check waits for bytes on their way: dropped, it would take back what it asked for
+    unchecked: Option<(u64, F::File)>,
     /// The last block read is the tail of a close that names no next piece.
     closed: bool,
     /// Why the last walk stopped short of the end of its file.
     stopped: Option<Cut>,
     /// The owner the newest piece head read names
     owner: Option<OwnerId>,
-    wake: Wake,
+    wake: Wake<F::Wake>,
 }
 
 impl ChainFollower {
@@ -284,21 +305,47 @@ impl ChainFollower {
     /// The files are watched from the first wait on: a follower only read with [Self::try_next] holds no inotify
     /// instance, of which a user has few (128 by default on Linux).
     pub fn new(path: &Path, options: FollowOptions) -> Result<Self, FollowError> {
+        Self::over(
+            LocalChain::new(path, options.tapes),
+            options.start,
+            options.poll,
+        )
+    }
+
+    /// Follow the chain at `path` as [Self::new] does, from `from` on: blocks before it are not handed out, and the
+    /// definitions they carry are held from the start. `options.start` is not read.
+    pub fn from_checkpoint(
+        path: &Path,
+        options: FollowOptions,
+        from: FollowFrom,
+    ) -> Result<Self, FollowError> {
+        Self::over_from(LocalChain::new(path, options.tapes), from, options.poll)
+    }
+}
+
+impl<F: ChainFiles> ChainFollower<F> {
+    /// Follow the chain of `files`, looking again after `poll` at most. Nothing needs to be there yet.
+    ///
+    /// With [FollowStart::End] it reads the newest piece first, and an error of that is returned: files that give
+    /// [ErrorKind::WouldBlock] are to be followed from another start.
+    pub fn over(files: F, start: FollowStart, poll: Duration) -> Result<Self, FollowError> {
         let mut f = Self {
-            path: path.to_path_buf(),
-            options,
+            files,
+            poll,
             piece: None,
             file: None,
             point: WalkPoint::start(Medium::File),
+            last: Last::Reader,
             defs: Definitions::new(),
             ready: VecDeque::new(),
             again: None,
+            unchecked: None,
             closed: false,
             stopped: None,
             owner: None,
-            wake: Wake::new(watched(path, options.tapes)),
+            wake: Wake::new(),
         };
-        match options.start {
+        match start {
             FollowStart::First => {}
             FollowStart::Newest => f.piece = f.newest()?,
             FollowStart::End => {
@@ -317,20 +364,9 @@ impl ChainFollower {
         Ok(f)
     }
 
-    /// Follow the chain at `path` as [Self::new] does, from `from` on: blocks before it are not handed out, and the
-    /// definitions they carry are held from the start. `options.start` is not read.
-    pub fn from_checkpoint(
-        path: &Path,
-        options: FollowOptions,
-        from: FollowFrom,
-    ) -> Result<Self, FollowError> {
-        let mut f = Self::new(
-            path,
-            FollowOptions {
-                start: FollowStart::First,
-                ..options
-            },
-        )?;
+    /// Follow the chain of `files` as [Self::over] does, from `from` on, as [ChainFollower::from_checkpoint] says.
+    pub fn over_from(files: F, from: FollowFrom, poll: Duration) -> Result<Self, FollowError> {
+        let mut f = Self::over(files, FollowStart::First, poll)?;
         f.piece = Some(from.piece);
         f.point = from.point;
         f.defs = from.defs;
@@ -341,26 +377,40 @@ impl ChainFollower {
 
     /// The next block when one is there now, else None; never waits.
     pub fn try_next(&mut self) -> Result<Option<Followed>, FollowError> {
-        if self.ready.is_empty() {
-            self.read_more()?;
+        if self.ready.is_empty()
+            && let Err(e) = self.read_more()
+            // the blocks before bytes that did not come yet go first; the next read meets the error again
+            && (self.ready.is_empty() || !may_come(&e))
+        {
+            return Err(e);
         }
         self.pop_ready()
+    }
+
+    /// What a wait returns now, if anything: the next block, or None at the end of a closed chain. Bytes on their way
+    /// ([ErrorKind::WouldBlock]) are waited for as a block not yet written is.
+    fn look(&mut self) -> Result<ControlFlow<Option<Followed>>, FollowError> {
+        match self.try_next() {
+            Ok(None) if !self.closed => Ok(ControlFlow::Continue(())),
+            Ok(found) => Ok(ControlFlow::Break(found)),
+            Err(FollowError::Io(e)) if e.kind() == ErrorKind::WouldBlock => {
+                Ok(ControlFlow::Continue(()))
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// The next block, waiting for it as long as it takes; None once the chain is closed and nothing follows the
     /// close. (A writer may still write on after a close; a later call reads on.)
     pub fn wait_next(&mut self) -> Result<Option<Followed>, FollowError> {
         loop {
-            if let Some(f) = self.try_next()? {
-                return Ok(Some(f));
+            if let ControlFlow::Break(found) = self.look()? {
+                return Ok(found);
             }
-            if self.closed {
-                return Ok(None);
-            }
-            if self.wake.is_new() {
+            if self.wake.is_new(&self.files) {
                 continue;
             }
-            self.wake.wait(self.options.poll);
+            self.wake.wait(&self.files, self.poll);
         }
     }
 
@@ -371,16 +421,13 @@ impl ChainFollower {
     /// as [Self::wait_next_for] does for a thread.
     pub async fn wait_next_async(&mut self) -> Result<Option<Followed>, FollowError> {
         loop {
-            if let Some(f) = self.try_next()? {
-                return Ok(Some(f));
+            if let ControlFlow::Break(found) = self.look()? {
+                return Ok(found);
             }
-            if self.closed {
-                return Ok(None);
-            }
-            if self.wake.is_new() {
+            if self.wake.is_new(&self.files) {
                 continue;
             }
-            self.wake.changed(self.options.poll).await?;
+            self.wake.changed(self.poll).await?;
         }
     }
 
@@ -388,25 +435,22 @@ impl ChainFollower {
     pub fn wait_next_for(&mut self, timeout: Duration) -> Result<Option<Followed>, FollowError> {
         let deadline = Instant::now().checked_add(timeout);
         loop {
-            if let Some(f) = self.try_next()? {
-                return Ok(Some(f));
+            if let ControlFlow::Break(found) = self.look()? {
+                return Ok(found);
             }
             let left = deadline.and_then(|d| d.checked_duration_since(Instant::now()));
             let Some(left) = left.filter(|l| !l.is_zero()) else {
                 return Ok(None);
             };
-            if self.closed {
-                return Ok(None);
-            }
-            if self.wake.is_new() {
+            if self.wake.is_new(&self.files) {
                 continue;
             }
-            self.wake.wait(left.min(self.options.poll));
+            self.wake.wait(&self.files, left.min(self.poll));
         }
     }
 
     /// Follow the items of the track of id `id` from here on, whoever owns it ([TrackItems]).
-    pub fn track(self, id: ww_tape::TrackId) -> TrackFollower {
+    pub fn track(self, id: ww_tape::TrackId) -> TrackFollower<F> {
         TrackFollower::new(self, TrackItems::new(id))
     }
 
@@ -415,7 +459,7 @@ impl ChainFollower {
     ///
     /// A track defined with an owner of all zeros is its piece's owner's, so `track_of(id, OwnerId::NONE)` follows
     /// it only in a chain whose pieces name [OwnerId::NONE]; on an owned chain, give the chain's owner.
-    pub fn track_of(self, id: ww_tape::TrackId, owner: ww_tape::OwnerId) -> TrackFollower {
+    pub fn track_of(self, id: ww_tape::TrackId, owner: ww_tape::OwnerId) -> TrackFollower<F> {
         TrackFollower::new(self, TrackItems::owned(id, owner))
     }
 
@@ -451,41 +495,59 @@ impl ChainFollower {
     /// Whether a change of the files wakes a wait (inotify), or only the poll interval does. Asked before the first
     /// wait, it makes the watch that wait would make.
     pub fn is_woken(&self) -> bool {
-        self.wake.watches()
+        self.wake.watches(&self.files)
     }
 
     /// A handle that waits for the chain's files to change without the follower: a watch of its own.
     ///
-    /// A thread waits in [FollowWake::wait] while another holds the follower, then reads with [Self::try_next]. A
-    /// change after this returns, and before or during a wait, ends that wait. So a reader that waits with the
-    /// handle after a [Self::try_next] that found nothing misses no write.
-    pub fn wake(&self) -> FollowWake {
-        FollowWake::new(watched(&self.path, self.options.tapes))
-    }
-
-    /// The file of piece `seq`: with [PieceTapes::Each] the piece file with that seq, whatever its label.
-    fn path_of(&self, seq: u64) -> Result<PathBuf, FollowError> {
-        match self.options.tapes {
-            PieceTapes::Each => Ok(list(&self.path)?
-                .into_iter()
-                .find(|f| f.seq == seq)
-                .map_or_else(|| self.path.join(crate::piece_name(seq)), |f| f.path)),
-            PieceTapes::One => Ok(self.path.clone()),
-        }
-    }
-
-    /// The sequence numbers of the piece files there, ascending (only 0 with [PieceTapes::One], when the file is).
-    fn seqs(&self) -> Result<Vec<u64>, FollowError> {
-        if self.options.tapes == PieceTapes::One {
-            return Ok(if self.path.exists() { vec![0] } else { vec![] });
-        }
-        let mut seqs: Vec<u64> = list(&self.path)?.into_iter().map(|f| f.seq).collect();
-        seqs.dedup();
-        Ok(seqs)
+    /// A thread waits in its `wait` ([FollowWake::wait] for the files of this machine) while another holds the
+    /// follower, then reads with [Self::try_next]. A change after this returns, and before or during a wait, ends that
+    /// wait. So a reader that waits with the handle after a [Self::try_next] that found nothing misses no write.
+    pub fn wake(&self) -> F::Wake {
+        self.files.wake()
     }
 
     fn newest(&self) -> Result<Option<u64>, FollowError> {
-        Ok(self.seqs()?.last().copied())
+        Ok(self.files.pieces()?.last().copied())
+    }
+
+    /// Open piece `piece` to read on from the point, and see that what was read before the point is in it.
+    fn open(&mut self, piece: u64) -> Result<F::File, FollowError> {
+        let file = match self.unchecked.take() {
+            Some((p, f)) if p == piece && !f.is_replaced() => f,
+            _ => self.files.open(piece)?,
+        };
+        if self.point.offset() == 0 {
+            return Ok(file);
+        }
+        match self.last {
+            Last::Reader => self.last = Last::Unknown,
+            Last::Unknown => return Err(FollowError::Replaced { piece }),
+            Last::Block(last) => {
+                if let Err(e) = read_same(&file, piece, last) {
+                    if may_come(&e) {
+                        self.unchecked = Some((piece, file));
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(file)
+    }
+
+    /// Piece `piece` is not there: when it was removed before the walk got through it (a trim of the oldest pieces),
+    /// the walk goes on at the first piece there. False when there is none after it: one not yet made is waited for.
+    fn pass_over(&mut self, piece: u64) -> Result<bool, FollowError> {
+        let first = self.files.pieces()?.first().copied();
+        let Some(first) = first.filter(|first| *first > piece) else {
+            return Ok(false);
+        };
+        if self.files.tapes() == PieceTapes::One {
+            return Ok(false);
+        }
+        self.piece = Some(first);
+        self.point = WalkPoint::start(Medium::File);
+        Ok(true)
     }
 
     /// Read the blocks that came since the last read into `ready`, moving on to the next piece at a tail that names
@@ -493,39 +555,34 @@ impl ChainFollower {
     fn read_more(&mut self) -> Result<(), FollowError> {
         loop {
             if self.piece.is_none() {
-                self.piece = self.seqs()?.first().copied();
+                self.piece = self.files.pieces()?.first().copied();
             }
             let Some(piece) = self.piece else {
                 return Ok(());
             };
-            let file = match self.file.take() {
-                Some(f) => f,
-                None => match File::open(self.path_of(piece)?) {
-                    Ok(f) => f,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                        // removed before the walk reached it (a trim of the oldest pieces): it goes on at the
-                        // first piece there; one not yet made is waited for
-                        match self.seqs()?.first().copied().filter(|first| *first > piece) {
-                            Some(first) if self.options.tapes == PieceTapes::Each => {
-                                self.piece = Some(first);
-                                self.point = WalkPoint::start(Medium::File);
-                                continue;
-                            }
-                            _ => return Ok(()),
-                        }
-                    }
-                    Err(e) => return Err(e.into()),
-                },
+            let open = self.file.take().filter(|f| !f.is_replaced());
+            let walked = match open.map_or_else(|| self.open(piece), Ok) {
+                Ok(file) => {
+                    let walked = self.walk(piece, &file);
+                    self.file = Some(file);
+                    walked
+                }
+                Err(e) => Err(e),
             };
-            let next_piece = self.walk(piece, &file);
-            self.file = Some(file);
-            match next_piece? {
-                Some(next) if self.options.tapes == PieceTapes::Each => {
+            match walked {
+                Ok(Some(next)) if self.files.tapes() == PieceTapes::Each => {
                     self.piece = Some(next);
                     self.file = None;
                     self.point = WalkPoint::start(Medium::File);
                 }
-                _ => return Ok(()),
+                Ok(_) => return Ok(()),
+                Err(FollowError::Io(e)) if e.kind() == ErrorKind::NotFound => {
+                    self.file = None;
+                    if !self.pass_over(piece)? {
+                        return Ok(());
+                    }
+                }
+                Err(e) => return Err(e),
             }
         }
     }
@@ -535,9 +592,8 @@ impl ChainFollower {
     /// A block a resume may still take back ([held_back]) is handed out with the block it waits for; until that
     /// block checks, the point stays before it and the next walk reads it again. Of a held block only its place is
     /// kept, at most [RUN_BLOCKS_MAX] of them: its bytes are read again once the block it waits for checks.
-    fn walk(&mut self, piece: u64, mut file: &File) -> Result<Option<u64>, FollowError> {
-        file.seek(SeekFrom::Start(self.point.offset()))?;
-        let mut walk = FileBlocks::resume(file, self.point);
+    fn walk(&mut self, piece: u64, file: &F::File) -> Result<Option<u64>, FollowError> {
+        let mut walk = FileBlocks::resume(ReadFrom::new(file, self.point.offset()), self.point);
         self.stopped = None;
         let mut held: Vec<Held> = Vec::new();
         // after damage: the blocks of a group without a start up to the first unmarked one are dropped, as a scan
@@ -601,6 +657,7 @@ impl ChainFollower {
                 continue;
             }
             self.point = point;
+            self.last = Last::Block(Held::of(offset, &block));
             for h in held.drain(..) {
                 self.ready.push_back(Ready::Again { piece, held: h });
             }
@@ -645,10 +702,18 @@ impl ChainFollower {
             None => return Ok(None),
             Some(Ready::Taken(f)) => return Ok(Some(f)),
             Some(Ready::Block(f)) => f,
-            Some(Ready::Again { piece, held }) => Followed {
-                piece,
-                offset: held.offset,
-                block: self.read_again(piece, held)?,
+            Some(Ready::Again { piece, held }) => match self.read_again(piece, held) {
+                Ok(block) => Followed {
+                    piece,
+                    offset: held.offset,
+                    block,
+                },
+                Err(e) => {
+                    if may_come(&e) || matches!(e, FollowError::Replaced { .. }) {
+                        self.ready.push_front(Ready::Again { piece, held });
+                    }
+                    return Err(e);
+                }
             },
         };
         if let Err(error) = self.take_definitions(&f.block) {
@@ -673,17 +738,35 @@ impl ChainFollower {
         }
     }
 
-    /// The held block `held` of piece `piece`, read again from a handle of its own, so a walk's position stays: an
-    /// error when other bytes lie there now.
+    /// The held block `held` of piece `piece`, read again: an error when another block lies there now.
     fn read_again(&mut self, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
         let file = match self.again.take() {
-            Some((p, f)) if p == piece => f,
-            _ => File::open(self.path_of(piece)?)?,
+            Some((p, f)) if p == piece && !f.is_replaced() => f,
+            _ => self.files.open(piece)?,
         };
-        let r = read_held(&file, held);
+        let r = read_same(&file, piece, held);
         self.again = Some((piece, file));
         r
     }
+}
+
+/// Whether `error` is of bytes that did not come yet: the same read may work later.
+fn may_come(error: &FollowError) -> bool {
+    matches!(error, FollowError::Io(e) if matches!(
+        e.kind(),
+        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::NotConnected
+    ))
+}
+
+/// What a [ChainFollower] knows of the bytes before the point it reads on from.
+#[derive(Copy, Clone, Debug)]
+enum Last {
+    /// A reader read them ([FollowFrom]), and no file was opened here yet.
+    Reader,
+    /// A reader read them, in the file opened first.
+    Unknown,
+    /// This block is the last one read of them.
+    Block(Held),
 }
 
 /// What a [ChainFollower] queued to hand out.
@@ -705,43 +788,39 @@ struct Held {
     len: usize,
     /// Whether it is a block of a group of puts ([FLAG_GROUP])
     group: bool,
-    /// Its CRC, the last 4 bytes: bytes read again with another are not this block
-    crc: [u8; 4],
+    /// Its number in its session: with the session, which block it is, also after a seal
+    seq: u64,
+    session: SessionTag,
 }
 
 impl Held {
     fn of(offset: u64, block: &BlockBuf) -> Self {
-        let bytes = block.bytes();
-        let mut crc = [0u8; 4];
-        if let Some(tail) = bytes.len().checked_sub(4).and_then(|at| bytes.get(at..)) {
-            crc.copy_from_slice(tail);
-        }
         Self {
             offset,
-            len: bytes.len(),
+            len: block.bytes().len(),
             group: block.block().flags & FLAG_GROUP != 0,
-            crc,
+            seq: block.block().seq,
+            session: block.block().session,
         }
     }
 }
 
-/// The block `held` of `file`, read again: an error when other bytes lie there now (damage, or a writer that wrote
-/// there since).
-fn read_held(mut file: &File, held: Held) -> Result<BlockBuf, FollowError> {
-    let invalid =
-        |what: String| FollowError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, what));
-    file.seek(SeekFrom::Start(held.offset))?;
+/// The block `held` of `file`, the file of piece `piece`, read again: [FollowError::Replaced] when another block lies
+/// there now, or none.
+///
+/// Its session and seq say which block it is. Its CRC doesn't: a seal writes the same block with other checks.
+fn read_same<F: FollowedFile>(file: &F, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
     let mut bytes = vec![0u8; held.len];
-    file.read_exact(&mut bytes)?;
-    let block = BlockBuf::new(bytes)
-        .map_err(|e| invalid(format!("the block held at byte {}: {e}", held.offset)))?;
-    if Held::of(held.offset, &block).crc != held.crc {
-        return Err(invalid(format!(
-            "the block held at byte {} changed",
-            held.offset
-        )));
+    match ReadFrom::new(file, held.offset).read_exact(&mut bytes) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+            return Err(FollowError::Replaced { piece });
+        }
+        read => read?,
     }
-    Ok(block)
+    BlockBuf::new(bytes)
+        .ok()
+        .filter(|b| (b.block().seq, b.block().session) == (held.seq, held.session))
+        .ok_or(FollowError::Replaced { piece })
 }
 
 /// Whether a resume after a crash right after `block` takes it back ([TapeWriter::resume_on]): puts that belong with
@@ -761,44 +840,10 @@ fn held_back(block: &BlockBuf) -> bool {
     }
 }
 
-/// The directory whose changes wake a follower of the chain at `path`: the chain's directory, or the directory of
-/// its one file.
-fn watched(path: &Path, tapes: PieceTapes) -> &Path {
-    match tapes {
-        PieceTapes::Each => path,
-        // a bare file name has the empty path as its parent, which can't be watched
-        PieceTapes::One => path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new(".")),
-    }
-}
-
 /// `n` as a u64, which holds every usize.
 pub(crate) fn wide(n: usize) -> u64 {
     const { assert!(usize::BITS <= u64::BITS, "a usize fits a u64") };
     #[expect(clippy::as_conversions, reason = "a usize fits a u64, asserted above")]
     let w = n as u64;
     w
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_chain_of_one_file_named_bare_watches_the_current_directory() {
-        assert_eq!(
-            watched(Path::new("chain.wwt"), PieceTapes::One),
-            Path::new(".")
-        );
-        assert_eq!(
-            watched(Path::new("/data/chain.wwt"), PieceTapes::One),
-            Path::new("/data")
-        );
-        assert_eq!(
-            watched(Path::new("chains/a"), PieceTapes::Each),
-            Path::new("chains/a")
-        );
-    }
 }

@@ -68,7 +68,7 @@ fn writer(path: &Path) -> TapeWriter<FileSink> {
 }
 
 /// A closed aligned file of 6 raw chunks of 12 items and 2 lz4 chunks of 30.
-fn closed_file(name: &str) -> PathBuf {
+pub(crate) fn closed_file(name: &str) -> PathBuf {
     let path = scratch(name).join("tape.wwt");
     let mut w = writer(&path);
     let mut first = 0;
@@ -91,12 +91,12 @@ fn closed_file(name: &str) -> PathBuf {
 }
 
 /// Track 1's chunk entries in piece 0.
-fn entries(r: &TapeReader<FileSource>) -> Vec<IndexEntry> {
+pub(crate) fn entries(r: &TapeReader<FileSource>) -> Vec<IndexEntry> {
     r.track_entries(0, chunk_id(0)).unwrap()
 }
 
 /// Every item's payload of the chunk of `entry`, read through `read_block`.
-fn read_items(r: &TapeReader<FileSource>, entry: &IndexEntry) -> Vec<Vec<u8>> {
+pub(crate) fn read_items(r: &TapeReader<FileSource>, entry: &IndexEntry) -> Vec<Vec<u8>> {
     let mut buf = Vec::new();
     let b = r.read_block(0, entry, &mut buf).unwrap();
     let c = b.chunk().unwrap();
@@ -191,7 +191,7 @@ fn an_item_outlives_its_tape_and_chunk() {
 }
 
 /// The file offset of byte `at` of the payload of the chunk of `entry`.
-fn payload_byte(r: &TapeReader<FileSource>, entry: &IndexEntry, at: usize) -> u64 {
+pub(crate) fn payload_byte(r: &TapeReader<FileSource>, entry: &IndexEntry, at: usize) -> u64 {
     let mut buf = Vec::new();
     let b = r.read_block(0, entry, &mut buf).unwrap();
     let c = b.chunk().unwrap();
@@ -296,6 +296,8 @@ fn a_following_reader_sees_appended_chunks() {
     assert!(m.refresh().unwrap());
     assert!(m.reader().pieces()[0].is_closed());
     assert_eq!(m.sealed(), std::fs::metadata(&path).unwrap().len());
+    drop((m, early));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]

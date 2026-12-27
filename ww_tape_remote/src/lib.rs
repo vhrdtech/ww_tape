@@ -7,7 +7,9 @@
 //!   no network and needs no async runtime.
 //! - [BlockCache] is a folder that keeps the blocks fetched, under one limit ([cache]).
 //! - [RemoteFolder] joins the two and runs the threads that fetch.
-//! - [RemoteFile] is one file of it, read with [Reading::Wait] or [Reading::Present].
+//! - [RemoteFile] is one file of it, read with [Reading::Wait] or [Reading::Present]. A
+//!   [MappedTape](ww_tape_fs::mapped::MappedTape) maps it as the cache holds it.
+//! - [RemoteChain] is what a [ChainFollower](ww_tape_fs::follow::ChainFollower) follows: a chain that grows there.
 //!
 //! # What a read promises
 //!
@@ -52,14 +54,18 @@
 
 mod blocks;
 pub mod cache;
+mod chain;
 mod error;
 mod file;
 mod folder;
+#[cfg(any(unix, windows))]
+mod mapped;
 mod state;
 mod transport;
 
 pub use blocks::BLOCK_LEN;
 pub use cache::{BlockCache, CacheError, CacheUse};
+pub use chain::{RemoteChain, RemoteWake};
 pub use error::RemoteError;
 pub use file::{Reading, RemoteFile};
 pub use folder::{

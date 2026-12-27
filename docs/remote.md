@@ -13,8 +13,8 @@ The machine that holds the files is called the home on this page.
 
 ## What the application brings
 
-The crate knows no network. An application implements the trait [`Transport`] over the connection it already has.
-Three calls are enough:
+The crate knows no network. An application implements the trait [`ww_tape_remote::Transport`] over the connection it
+already has. Three calls are enough:
 
 - `list` gives the files at the home, each with its name, its final length, and whether it is closed.
 - `changed` waits until that list differs from the one seen last.
@@ -26,12 +26,12 @@ This transport reads one closed tape through a connection:
 --8<-- "ww_tape_tests/tests/it/remote/book.rs:transport"
 ```
 
-Each file also carries a [`Generation`], a token that the home chooses. It stays the same while the file only grows. A
-home that rewrites a file under the same name gives it another generation, so old and new bytes never mix.
+Each file also carries a [`ww_tape_remote::Generation`], a token that the home chooses. It stays the same while the file
+only grows. A home that rewrites a file under the same name gives it another generation, so old and new bytes never mix.
 
 ## Opening a tape
 
-A [`BlockCache`] is a folder on the local disk with a limit in bytes. A [`RemoteFolder`] joins it with the transport,
+A [`BlockCache`] is a directory on the local disk with a limit in bytes. A [`RemoteFolder`] joins it with the transport,
 and [`RemoteFolder::file`] gives a file that a [`TapeReader`] opens like any other source:
 
 ```rust
@@ -65,11 +65,11 @@ part counts as local only when its bytes match that hash.
 This rule covers a crash. The bytes go to the disk before their hash, and a crash may lose either one. The hash then
 does not match, and the crate fetches the part again. A gap in the file never reads as zeros.
 
-The folder stays under its limit. When a new part does not fit, the file used longest ago goes first. An open file
+The directory stays under its limit. When a new part does not fit, the file used longest ago goes first. An open file
 never goes. When open files fill the whole limit, new parts stay in memory, up to 32 MiB.
 
-Two programs may share one folder. When both open the same file, one of them keeps new parts, and the other reads what
-is there.
+Two programs may share one directory. When both open the same file, one of them keeps new parts, and the other reads
+what is there.
 
 ## When the other machine is not reached
 
@@ -88,3 +88,35 @@ that opens the source again after a change therefore finds every new byte on the
 [`RemoteFile::status`] also tells when the home replaced or removed the file. The open file still reads the parts that
 are local, and opening the name again gives the new file. [Reading a growing piece](growing_pieces.md) explains what a
 reader sees of a [[piece]] that is not closed yet.
+
+### Following it
+
+A [`ChainFollower`] hands out each [[block]] of a growing [[chain]] once. It reads a chain at the home through a
+[`RemoteChain`]. That names the directory with the piece files, or the one file that holds them all:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:follow"
+```
+
+With `Reading::Present` the follower hands out the first blocks while later ones are still on their way. With
+`Reading::Wait` a look reads to the end of the file before it hands out a block. An async task should follow with
+`Reading::Present`, since a read that waits holds its thread.
+
+A home may list a file as new bytes after a crash and a [[resume]], or after a seal. The follower then looks for
+the last block it handed out. When the new file holds that block at the same place, the follower goes on after it.
+Otherwise it gives `FollowError::Replaced`, and a new follower reads the new file from its start.
+
+## Items in place
+
+A [`MappedTape`] hands out items as slices of a mapped file. Over a remote file it maps the local file that the cache
+fills:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:map"
+```
+
+Each read first asks for the parts it needs, then touches the memory. A missing part gives `RemoteError::NotHere`, or
+is waited for, as the file's `Reading` says. It never counts as damage, so the same item reads once its bytes are
+here. When the cache has no room for a part, the item is a copy instead of a slice.
+
+An item holds its file open in the cache, so the cache can't remove the file before the item is dropped.

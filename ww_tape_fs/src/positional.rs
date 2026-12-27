@@ -14,6 +14,28 @@ pub fn read_file_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> 
     std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
 }
 
+/// Read some bytes from `offset` of `file` into `buf` and say how many: 0 at its end.
+#[cfg(unix)]
+pub(crate) fn read_some_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
+/// Read some bytes from `offset` of `file` into `buf` and say how many: 0 at its end.
+#[cfg(windows)]
+pub(crate) fn read_some_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// Read some bytes from `offset` of `file` into `buf` and say how many: 0 at its end.
+#[cfg(not(any(unix, windows)))]
+pub(crate) fn read_some_at(mut file: &File, offset: u64, buf: &mut [u8]) -> io::Result<usize> {
+    let back = file.stream_position()?;
+    file.seek(io::SeekFrom::Start(offset))?;
+    let r = file.read(buf);
+    file.seek(io::SeekFrom::Start(back))?;
+    r
+}
+
 /// Write all of `bytes` at `offset` of `file`, which grows where they reach past its end.
 #[cfg(unix)]
 pub fn write_file_at(file: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {

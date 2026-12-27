@@ -44,7 +44,7 @@ impl Generation {
 pub struct ListedFile {
     /// The name the home gave it. It is never used as a path here.
     pub name: String,
-    /// Which bytes the name stands for now.
+    /// Which bytes the name stands for in this listing.
     pub generation: Generation,
     /// Up to which byte the file is final: those bytes never change in this generation.
     pub len: u64,

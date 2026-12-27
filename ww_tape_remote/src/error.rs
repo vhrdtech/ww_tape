@@ -40,6 +40,20 @@ impl RemoteError {
     pub fn may_come(&self) -> bool {
         matches!(self, Self::NotHere { .. } | Self::Late { .. })
     }
+
+    /// The kind of the [io::Error] it becomes.
+    pub(crate) fn kind(&self) -> io::ErrorKind {
+        match self {
+            Self::NotHere { .. } => io::ErrorKind::WouldBlock,
+            Self::Late { .. } => io::ErrorKind::TimedOut,
+            Self::Transport(TransportError::Gone) | Self::NotListed(_) => io::ErrorKind::NotFound,
+            Self::Transport(TransportError::Refused(_)) => io::ErrorKind::PermissionDenied,
+            Self::Transport(_) => io::ErrorKind::NotConnected,
+            Self::PastEnd { .. } => io::ErrorKind::UnexpectedEof,
+            // not the cause's own kind: a file the cache lacks is not one the home lacks
+            Self::Cache(_) | Self::Threads(_) => io::ErrorKind::Other,
+        }
+    }
 }
 
 impl fmt::Display for RemoteError {
