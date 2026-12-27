@@ -20,6 +20,10 @@ benchmarks, golden files and book pages.
 - `RemoteChain` follows a chain of another machine, a directory of pieces or one file (READ-15).
 - `MappedTape` over a `RemoteFile` maps its file in the cache and fetches what an item lacks (READ-15).
 
+### Changed
+
+- Takes shrink_wrap 8081630 and checks its saved types with wire_weaver 0.26.0; written bytes stay the same.
+
 ### Fixes
 
 - A follower hands out the blocks it held back when a seal rewrites them meanwhile, instead of an error (READ-6).
