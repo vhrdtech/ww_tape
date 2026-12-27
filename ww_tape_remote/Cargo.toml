@@ -1,0 +1,22 @@
+[package]
+name = "ww_tape_remote"
+version.workspace = true
+publish = false
+authors.workspace = true
+description = "Tapes on another machine: a byte source that reads through a transport of the application's and a block cache on disk"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+
+[dependencies]
+# the hash of each block kept, and the names of the cache's files
+blake3.workspace = true
+exact_units = { workspace = true, features = ["information", "std"] }
+ww_tape = { workspace = true, features = ["std"] }
+# reads and writes of an open file at an offset
+ww_tape_fs.workspace = true
+
+[lints]
+workspace = true

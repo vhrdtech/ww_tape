@@ -1016,6 +1016,18 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
   head read once.
 - Docs: [Reading](docs/reading.md), [Reading by position](docs/format.md#reading-by-position).
 
+### 🚧 READ-14 remote-file-source
+
+- `ww_tape_remote::RemoteFile` is a `ByteSource` over a file of another machine, through a `Transport` the application
+  implements: list, wait for a change, fetch a range. The crate names no network and no async runtime.
+- `Reading::Wait` fetches what is not here and waits up to a deadline; it goes on trying while the link is down.
+- `Reading::Present` never waits for the transport: it gives `NotHere` with the range and asks in the background.
+- What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
+- A new length is shown once its bytes are here, and only the new bytes are fetched.
+- A replaced file is a new `Generation`; the old one reads on as far as it is here.
+- Lives in: `ww_tape_remote`.
+- Missing: followers and mapped reads over a remote source; a start while the other machine is not reached.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.
@@ -1063,6 +1075,19 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - Lives in: `ww_tape_fs::{FilePieces, chain::piece_files, chain::check_label}`, `ww_tape::PieceChain::store_mut`.
 - Tested: `piece_labels.rs`.
 - Refs: logweaver's pieces per day (CAP-22), eventfull's piece files.
+
+### 🚧 FS-6 block-cache-on-disk
+
+- `ww_tape_remote::BlockCache` keeps blocks of 256 KiB in a sparse file per file and generation, with a BLAKE3 hash and
+  a length per block in a side file.
+- A block is here only where its hash says so, so a crash between the two files, a cut or a changed byte is a block to
+  fetch again, never zeros.
+- One limit per folder counts the blocks kept. The file used longest ago goes first, a replaced one before it, and an
+  open one never.
+- Several processes share a folder: one keeps the blocks of a file, the others read what is there.
+- `ww_tape_fs::positional` holds the reads and writes at an offset that the cache shares with `FileSink`.
+- Lives in: `ww_tape_remote::cache`, `ww_tape_fs::positional`.
+- Missing: on Windows the block file is not marked sparse, so it may take more disk than the limit.
 
 ## Codecs (`CODEC`)
 
