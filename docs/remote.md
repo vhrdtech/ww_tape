@@ -1,0 +1,90 @@
+---
+level: advanced
+---
+
+# Tapes on another machine
+
+A recorder often runs on one machine while the person who looks at the recording sits at another. A [[reader]] needs
+only a few parts of a long [[tape]] to draw it, so copying the whole file first wastes time and disk space. The crate
+`ww_tape_remote` fetches the parts a reader asks for and keeps them on the local disk. A second look then costs no
+network traffic.
+
+The machine that holds the files is called the home on this page.
+
+## What the application brings
+
+The crate knows no network. An application implements the trait [`Transport`] over the connection it already has.
+Three calls are enough:
+
+- `list` gives the files at the home, each with its name, its final length, and whether it is closed.
+- `changed` waits until that list differs from the one seen last.
+- `fetch` brings a range of bytes of one file.
+
+This transport reads one closed tape through a connection:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:transport"
+```
+
+Each file also carries a [`Generation`], a token that the home chooses. It stays the same while the file only grows. A
+home that rewrites a file under the same name gives it another generation, so old and new bytes never mix.
+
+## Opening a tape
+
+A [`BlockCache`] is a folder on the local disk with a limit in bytes. A [`RemoteFolder`] joins it with the transport,
+and [`RemoteFolder::file`] gives a file that a [`TapeReader`] opens like any other source:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:open"
+```
+
+The file reads with [`Reading::Wait`] here. A read of bytes that are not local fetches them and waits, up to the time
+given. When that time passes, the error is `RemoteError::Late`, which also says whether the link is down. While the
+link is down, the crate keeps trying by itself.
+
+## Drawing without waiting
+
+A thread that draws a window must not wait for a network. It reads with [`Reading::Present`], which looks in memory
+and on the local disk only. When bytes are missing, the read gives `RemoteError::NotHere` at once and asks for them in
+the background:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:present"
+```
+
+The callback `RemoteOptions::on_news` tells when bytes arrive, so that the window draws again.
+
+Each request belongs to a [`View`], such as one lane of a window. The newest request of a view goes first. When the
+lane scrolls on, [`View::renew`] drops its older requests, and the crate no longer fetches what nobody looks at.
+
+## What is on the disk
+
+The crate fetches and keeps a file in parts of 256 KiB. Beside the bytes it keeps a [[BLAKE3]] hash of each part. A
+part counts as local only when its bytes match that hash.
+
+This rule covers a crash. The bytes go to the disk before their hash, and a crash may lose either one. The hash then
+does not match, and the crate fetches the part again. A gap in the file never reads as zeros.
+
+The folder stays under its limit. When a new part does not fit, the file used longest ago goes first. An open file
+never goes. When open files fill the whole limit, new parts stay in memory, up to 32 MiB.
+
+Two programs may share one folder. When both open the same file, one of them keeps new parts, and the other reads what
+is there.
+
+## When the other machine is not reached
+
+The cache also keeps the list of files that the home gave last. An application may therefore start while the network
+is down, and every part that a reader saw before still reads. A file opens at the length up to which it was read
+here. [`RemoteFolder::link_error`] says why the home is not reached.
+
+The crate keeps asking for the list. When the home answers, the files grow to their new length by themselves.
+
+## A file that grows
+
+A file at the home may still grow. The crate fetches the new bytes first and shows the new length afterwards. A reader
+that opens the source again after a change therefore finds every new byte on the local disk.
+[`RemoteFile::wait_status`] waits for such a change.
+
+[`RemoteFile::status`] also tells when the home replaced or removed the file. The open file still reads the parts that
+are local, and opening the name again gives the new file. [Reading a growing piece](growing_pieces.md) explains what a
+reader sees of a [[piece]] that is not closed yet.

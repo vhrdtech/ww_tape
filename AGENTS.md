@@ -30,6 +30,7 @@ chapter reads and how it marks terms, links code and includes tested code.
 | `ww_tape_summary/` | summary nodes above the core: `EventTree`, `SeriesSummaries`, `Summary` read in place, `EventNode`, `ChannelStats`, scales; re-exports the head types; `golden/` its golden file |
 | `ww_tape_mux/` | `TapeMux`: a chain written from its own thread; handles (`EventsHandle`, `GridHandle`, `ChunkSender`, `RecordsHandle`, `RelayHandle`, `StateHandle`) send through a byte-bounded queue; `ProgressWatch` for readers in its process |
 | `ww_tape_fs/` | everything that names a path: `FileSink`, `FilePieces`, `FileSource`, the lock on the open file and its fork handler, `writer::{create, append, resume, cut}`, `chain::{create, resume}`, `mux::{create, resume}`, `follow` (`ChainFollower`, `TrackFollower`, `TimeMerge`), `mapped` (`MappedTape`: items as slices of a mapped file) |
+| `ww_tape_remote/` | tapes of another machine: `Transport` (the application's), `RemoteFolder`, `RemoteFile` (a `ByteSource`, `Reading::{Wait, Present}`), `BlockCache` (blocks on disk with their hashes, under a limit) |
 | `ww_tape_tests/`, `ww_tape_testalloc/`, `ww_tape_golden/` | the integration tests (`tests/it`), through the public API; the book pages against the code and the code they include (`tests/it/book_pages.rs`); `Counting`, the global allocator that counts the heap for heap tests, the memory bench and fuzz cases; `check`, a test's bytes against its golden file and the guard on their update |
 | `ww_tape_book_outputs/` | `check`: a program's output the book shows, in `docs/generated/`; a stale file fails its test, `just book-outputs` writes it |
 | `ww_tape_fuzz/` | the fuzz target bodies (`targets`), hostile block builders (`hostile`), `seeds/` and their replay as tests, `ww_tape_fuzz_seeds` |
@@ -77,8 +78,7 @@ just book-refs            # vz prep: checks docs/glossary.toml, indexes the code
 ```
 
 - Single test: `cargo nextest run -p ww_tape <test>` (`-p ww_tape_tests` for an integration test).
-- Plain `cargo sort` flattens grouped tables: always pass `-w -g`.
-- Project words go into `typos.toml`.
+- Plain `cargo sort` flattens grouped tables: always pass `-w -g`. Project words go into `typos.toml`.
 - CI (`.github/workflows/ci.yml`) fails on any warning; its coverage job uploads to Codecov, the table in the job summary.
 - `ww_tape`, `ww_tape_codecs`, `ww_tape_summary`, `ww_tape_mux`, `ww_tape_fuzz` and `ww_tape_tests` build at opt-level
   3 in tests: the hostile streams decode a million blocks, the mux tests resume at every block boundary.

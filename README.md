@@ -63,6 +63,7 @@ crate's module docs.
 | [`ww_tape_summary`](ww_tape_summary) | summary | Summary trees of ww_tape tracks: event item trees and series statistics, built into summary blocks and read from them |
 | [`ww_tape_mux`](ww_tape_mux) | mux | A writing thread for ww_tape chains: producers on any thread send through handles and a byte-bounded queue |
 | [`ww_tape_fs`](ww_tape_fs) | fs | Files of ww_tape: a file sink and store of piece files, their lock, and writers, chains and muxes opened by path |
+| [`ww_tape_remote`](ww_tape_remote) | fs | Tapes on another machine: a byte source that reads through a transport of the application's and a block cache on disk |
 | [`example_capture`](examples/example_capture) | examples | What the ww_tape book's cases share: the capture into a window in memory and its triage, the RF signal |
 | [`example_drive`](examples/example_drive) | examples | The drive motor controller's recording that the book's figures, code and numbers use, at any scale |
 | [`example_ethernet`](examples/example_ethernet) | examples | The ww_tape book's protocol analyser: both directions of a 10 Gbps Ethernet link, captured into memory and triaged |

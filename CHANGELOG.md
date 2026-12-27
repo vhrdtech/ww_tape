@@ -6,6 +6,14 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `ww_tape_remote` reads files of another machine as a `ByteSource`, over a `Transport` the application brings (READ-14).
+- `Reading::Present` answers at once with what is here and fetches the rest in the background (READ-14).
+- A `RemoteFolder` opens while the other machine is not reached, with the files read before (READ-14).
+- `BlockCache` keeps fetched blocks on disk with their hashes, under one limit per folder (FS-6).
+- `ww_tape_fs::positional` reads and writes a file at an offset (FS-6).
+
 ## [0.34.1] - 2026-12-25
 
 ### Fixes

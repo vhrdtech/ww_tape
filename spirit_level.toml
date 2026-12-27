@@ -512,6 +512,7 @@ ww_tape = { layer = "core", no_std = true, wasm = true }
 ww_tape_summary = { layer = "summary", no_std = true, wasm = true }
 ww_tape_mux = { layer = "mux" }
 ww_tape_fs = { layer = "fs", unsafe = true }
+ww_tape_remote = { layer = "fs" }
 example_capture = { layer = "examples" }
 example_drive = { layer = "examples" }
 example_ethernet = { layer = "examples" }

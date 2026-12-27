@@ -9,6 +9,7 @@ use ww_tape::sink::{BaseRefused, PieceStore, TapeSink, check_base};
 
 use crate::chain::{LABEL_BYTES_MAX_DEFAULT, check_label, piece_files, piece_name_labelled};
 use crate::lock::{self, FsWarning, Locked, Open};
+use crate::positional::{read_file_at, write_file_at};
 
 /// Why a [FileSink], [FilePieces] or [FileSource] failed or refused.
 ///
@@ -325,72 +326,6 @@ impl FileSink {
             .map_err(io_err("reading the file's length", &self.path))?
             .len())
     }
-}
-
-#[cfg(unix)]
-fn read_file_at(file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-    std::os::unix::fs::FileExt::read_exact_at(file, buf, offset)
-}
-
-#[cfg(unix)]
-fn write_file_at(file: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {
-    std::os::unix::fs::FileExt::write_all_at(file, bytes, offset)
-}
-
-#[cfg(windows)]
-fn write_file_at(file: &File, mut offset: u64, mut bytes: &[u8]) -> io::Result<()> {
-    while !bytes.is_empty() {
-        match std::os::windows::fs::FileExt::seek_write(file, bytes, offset)? {
-            0 => return Err(io::ErrorKind::WriteZero.into()),
-            n => {
-                let past_end = || io::Error::from(io::ErrorKind::InvalidData);
-                bytes = bytes.get(n..).ok_or_else(past_end)?;
-                let n =
-                    u64::try_from(n).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                offset = offset.checked_add(n).ok_or_else(past_end)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn write_file_at(mut file: &File, offset: u64, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Seek;
-    let back = file.stream_position()?;
-    file.seek(io::SeekFrom::Start(offset))?;
-    let w = file.write_all(bytes);
-    file.seek(io::SeekFrom::Start(back))?;
-    w
-}
-
-#[cfg(windows)]
-fn read_file_at(file: &File, mut offset: u64, mut buf: &mut [u8]) -> io::Result<()> {
-    while !buf.is_empty() {
-        match std::os::windows::fs::FileExt::seek_read(file, buf, offset)? {
-            0 => return Err(io::ErrorKind::UnexpectedEof.into()),
-            n => {
-                let past_end = || io::Error::from(io::ErrorKind::InvalidData);
-                buf = core::mem::take(&mut buf)
-                    .get_mut(n..)
-                    .ok_or_else(past_end)?;
-                let n =
-                    u64::try_from(n).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-                offset = offset.checked_add(n).ok_or_else(past_end)?;
-            }
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(any(unix, windows)))]
-fn read_file_at(mut file: &File, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-    use std::io::{Read, Seek};
-    let back = file.stream_position()?;
-    file.seek(io::SeekFrom::Start(offset))?;
-    let r = file.read_exact(buf);
-    file.seek(io::SeekFrom::Start(back))?;
-    r
 }
 
 /// Piece files: a [PieceStore] of [FileSink]s keyed by a piece's seq, each piece a file of a directory, or every

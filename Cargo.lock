@@ -1623,6 +1623,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ww_tape_remote"
+version = "0.34.1"
+dependencies = [
+ "blake3",
+ "exact_units",
+ "ww_tape",
+ "ww_tape_fs",
+]
+
+[[package]]
 name = "ww_tape_summary"
 version = "0.34.1"
 dependencies = [
@@ -1655,6 +1665,7 @@ dependencies = [
  "ww_tape_fs",
  "ww_tape_golden",
  "ww_tape_mux",
+ "ww_tape_remote",
  "ww_tape_summary",
  "ww_tape_testalloc",
 ]
