@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use exact_units::Bytes;
-use ww_tape::TapeReader;
+use ww_tape::{BlockKind, PieceTapes, TapeReader};
+use ww_tape_fs::follow::{ChainFollower, FollowStart};
+use ww_tape_fs::mapped::MappedTape;
 use ww_tape_remote::{
-    BlockCache, ChangeMark, Generation, ListedFile, Listing, Reading, RemoteError, RemoteFolder,
-    RemoteOptions, Transport, TransportError,
+    BlockCache, ChangeMark, Generation, ListedFile, Listing, Reading, RemoteChain, RemoteError,
+    RemoteFolder, RemoteOptions, Transport, TransportError,
 };
 
 use super::{remove, same, scratch, tape};
@@ -107,6 +109,34 @@ fn the_page_reads_a_tape_of_another_machine() {
     // --8<-- [end:present]
     assert_eq!(picture, "the tape");
     same(&head, &bytes[..head.len()], "the head, which verify read");
+
+    // --8<-- [start:follow]
+    let chain = RemoteChain::new(
+        &folder,
+        "drive.wwt",
+        PieceTapes::One,
+        Reading::Present(folder.view()),
+    );
+    // looks again by itself after a second, and at once when bytes come
+    let mut follower =
+        ChainFollower::over(chain, FollowStart::First, Duration::from_secs(1)).unwrap();
+    let mut blocks = 0;
+    while let Some(followed) = follower.wait_next().unwrap() {
+        blocks += 1;
+        assert_eq!(followed.piece, 0);
+    }
+    // --8<-- [end:follow]
+    assert!(follower.is_closed());
+    assert!(blocks > 5, "{blocks} blocks");
+
+    // --8<-- [start:map]
+    let mut mapped = MappedTape::over(file).unwrap();
+    let entries = mapped.reader().entries(0).unwrap();
+    let first = entries.iter().find(|e| e.kind == BlockKind::Series);
+    let chunk = mapped.chunk(0, first.unwrap()).unwrap();
+    // --8<-- [end:map]
+    assert!(!chunk.is_empty());
+    assert_eq!(mapped.stats().segments_bad, 0);
     std::fs::remove_dir_all(home).unwrap();
     remove(&cache_dir);
 }

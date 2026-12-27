@@ -88,3 +88,35 @@ that opens the source again after a change therefore finds every new byte on the
 [`RemoteFile::status`] also tells when the home replaced or removed the file. The open file still reads the parts that
 are local, and opening the name again gives the new file. [Reading a growing piece](growing_pieces.md) explains what a
 reader sees of a [[piece]] that is not closed yet.
+
+### Following it
+
+A [`ChainFollower`] hands out each [[block]] of a growing [[chain]] once. It reads a chain at the home through a
+[`RemoteChain`]. That names the directory with the piece files, or the one file that holds them all:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:follow"
+```
+
+With `Reading::Present` the follower hands out the first blocks while later ones are still on their way. With
+`Reading::Wait` a look reads to the end of the file before it hands out a block. An async task should follow with
+`Reading::Present`, since a read that waits holds its thread.
+
+A home may list a file as new bytes after a crash and a [[resume]], or after a seal. The follower then looks for
+the last block it handed out. When the new file holds that block at the same place, the follower goes on after it.
+Otherwise it gives `FollowError::Replaced`, and a new follower reads the new file from its start.
+
+## Items in place
+
+A [`MappedTape`] hands out items as slices of a mapped file. Over a remote file it maps the local file that the cache
+fills:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/remote/book.rs:map"
+```
+
+Each read first asks for the parts it needs, then touches the memory. A missing part gives `RemoteError::NotHere`, or
+is waited for, as the file's `Reading` says. It never counts as damage, so the same item reads once its bytes are
+here. When the cache has no room for a part, the item is a copy instead of a slice.
+
+An item holds its file open in the cache, so the cache can't remove the file before the item is dropped.

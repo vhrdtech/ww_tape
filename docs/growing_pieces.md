@@ -81,6 +81,9 @@ thread that shares the follower with others, behind a lock, must not hold it whi
 from [`ChainFollower::wake`] instead, a watch of its own, and takes the lock only to read on. A write made after the
 handle was made ends its next wait at once. So no write is missed between a look that found nothing and the wait.
 
+A chain on another machine is followed the same way
+([Following it](remote.md#following-it)).
+
 ### Starting after a checkpoint
 
 A follower that starts at a piece's first block reads the whole piece once, however long it is. A reader that has

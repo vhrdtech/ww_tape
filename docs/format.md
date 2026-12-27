@@ -2594,6 +2594,12 @@ holds.
 A change by any other program between two refreshes is not seen. On Unix a cut into the sealed bytes ends the reader
 with `SIGBUS`; Windows refuses any cut while a mapping lives.
 
+#### Mapping another source
+
+A tape mapped from another source than a path (`MappedTape::over` a `MapSource`) asks the source for each range before it
+reads the pages. A range the source lacks is an error of the source, and leaves the segment unchecked. A source that
+holds a range outside the mapped file gives it as a copy.
+
 ## 11 Sessions, media and damage {#sessions-media-and-damage}
 
 [When bytes go bad](damage.md) and [Where the data ends on a raw card](raw_media.md) explain these rules with examples.
