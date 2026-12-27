@@ -17,6 +17,7 @@
 //!   alive by their hold, each payload segment checked once; a refresh sees the file grow and refuses one rewritten.
 //! - [mux] opens a chain in a directory written from a [TapeMux](ww_tape_mux::TapeMux)'s writing thread:
 //!   [mux::create], [mux::resume].
+//! - [positional] reads and writes an open file at an offset, for a file another crate opened.
 //! - [check] verifies and range-hashes every piece named, one at a time or, with the `parallel` cargo feature, in
 //!   parallel over rayon's threads: [check::verify_each], [check::range_hash_each] and their `_parallel` twins.
 //!
@@ -57,6 +58,7 @@ mod lock;
 #[cfg(any(unix, windows))]
 pub mod mapped;
 pub mod mux;
+pub mod positional;
 mod seal;
 mod sink;
 pub mod writer;
