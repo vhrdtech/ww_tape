@@ -55,7 +55,6 @@
 //! end the reader with `SIGBUS`.
 
 use core::any::Any;
-use core::any::Any;
 use core::fmt;
 use core::ops::Range;
 use core::ptr::NonNull;
@@ -69,8 +68,8 @@ use ww_tape::chunk::Column;
 use ww_tape::index::IndexEntry;
 use ww_tape::payloads::{Payloads, PayloadsError, coder};
 use ww_tape::{
-    Block, BlockError, BlockKind, ByteSource, CHUNK_HEAD_PREFIX, Chunk, ChunkHead, ColumnKind,
-    HEADER_LEN, ItemNum, ReadError, TapeReader,
+    Block, BlockError, BlockKind, CHUNK_HEAD_PREFIX, Chunk, ChunkHead, ColumnKind, HEADER_LEN,
+    ItemNum, ReadError, TapeReader,
 };
 use ww_tape_codecs::crc32c::Crc32c;
 
@@ -493,12 +492,11 @@ impl<S: MapSource> MappedChunk<S> {
         if self.bring(0..self.block.len())? {
             return self.parsed();
         }
-        let whole = match self.whole.get() {
-            Some(whole) => whole,
-            None => {
-                let bytes = self.read(0..self.block.len())?;
-                self.whole.get_or_init(|| bytes)
-            }
+        let whole = if let Some(whole) = self.whole.get() {
+            whole
+        } else {
+            let bytes = self.read(0..self.block.len())?;
+            self.whole.get_or_init(|| bytes)
         };
         self.chunk_of(whole)
     }

@@ -162,12 +162,11 @@ impl<W: ChainWake> Wake<W> {
 
     /// The task's waiting thread, started now when it isn't yet.
     fn task_wait(&mut self) -> io::Result<&TaskWait> {
-        let task = match self.task.take() {
-            Some(t) => t,
-            None => {
-                let watch = self.watch.get().map(ChainWake::for_task).transpose()?;
-                TaskWait::start(watch.flatten())?
-            }
+        let task = if let Some(t) = self.task.take() {
+            t
+        } else {
+            let watch = self.watch.get().map(ChainWake::for_task).transpose()?;
+            TaskWait::start(watch.flatten())?
         };
         Ok(self.task.insert(task))
     }

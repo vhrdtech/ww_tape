@@ -11,7 +11,7 @@
 //!     write.lock   held by the one that keeps new blocks
 //! ```
 //!
-//! **What is here.** The hash record alone says so ([entry]). The bytes are written first and the record after them,
+//! **What is here.** The hash record alone says so. The bytes are written first and the record after them,
 //! and nothing is synced: whatever a crash leaves of the two, the record is missing or doesn't match, and the block
 //! is fetched again. The hash covers the file's id, the block's number and its length too, so a record never vouches
 //! for another place.

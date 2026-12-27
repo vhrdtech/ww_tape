@@ -331,7 +331,10 @@ impl Entry {
             .metadata()
             .map_err(failed("reading the file's length", &path))?
             .len();
-        let records = len.saturating_sub(wide(HEADER_LEN)) / wide(RECORD_LEN);
+        let records = len
+            .saturating_sub(wide(HEADER_LEN))
+            .checked_div(wide(RECORD_LEN))
+            .unwrap_or(0);
         let Some(last) = records.checked_sub(1) else {
             return Ok(0);
         };
