@@ -13,8 +13,8 @@ The machine that holds the files is called the home on this page.
 
 ## What the application brings
 
-The crate knows no network. An application implements the trait [`Transport`] over the connection it already has.
-Three calls are enough:
+The crate knows no network. An application implements the trait [`ww_tape_remote::Transport`] over the connection it
+already has. Three calls are enough:
 
 - `list` gives the files at the home, each with its name, its final length, and whether it is closed.
 - `changed` waits until that list differs from the one seen last.
@@ -26,8 +26,8 @@ This transport reads one closed tape through a connection:
 --8<-- "ww_tape_tests/tests/it/remote/book.rs:transport"
 ```
 
-Each file also carries a [`Generation`], a token that the home chooses. It stays the same while the file only grows. A
-home that rewrites a file under the same name gives it another generation, so old and new bytes never mix.
+Each file also carries a [`ww_tape_remote::Generation`], a token that the home chooses. It stays the same while the file
+only grows. A home that rewrites a file under the same name gives it another generation, so old and new bytes never mix.
 
 ## Opening a tape
 
