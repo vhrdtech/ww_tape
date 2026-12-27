@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.35.0] - 2026-12-27
+
 ### Breaking
 
 - Takes exact_units 0.3.1; a crate that names exact_units beside `ww_tape` needs 0.3 too.
