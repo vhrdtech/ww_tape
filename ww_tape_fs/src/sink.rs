@@ -526,19 +526,28 @@ impl FileSource {
         })
     }
 
-    /// The open file `file`, read as the file at `path`.
-    pub(crate) fn from_file(file: File, path: &Path) -> Self {
-        Self {
-            file,
-            path: path.to_path_buf(),
-        }
+    /// The path it was opened by.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn named(&self) -> &Path {
+        &self.path
+    }
+
+    #[cfg(any(unix, windows))]
+    pub(crate) fn open_file(&self) -> &File {
+        &self.file
     }
 
     /// A second handle of the open file, sharing its offset and lock state.
-    pub(crate) fn try_clone_file(&self) -> Result<File, FsError> {
-        self.file
+    #[cfg(any(unix, windows))]
+    pub(crate) fn try_clone(&self) -> Result<Self, FsError> {
+        let file = self
+            .file
             .try_clone()
-            .map_err(io_err("opening the file again", &self.path))
+            .map_err(io_err("opening the file again", &self.path))?;
+        Ok(Self {
+            file,
+            path: self.path.clone(),
+        })
     }
 
     /// The metadata of the open file (`fstat`), not of whatever its path names now: a file replaced on disk by a

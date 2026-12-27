@@ -37,6 +37,12 @@
 //! program could cut the file under the mapping, which ends this process with `SIGBUS` on Unix, as for any mapped
 //! file.
 //!
+//! **Other sources.** A tape maps a file of this machine by its path unless it is given another [MapSource]
+//! ([MappedTape::over]), such as a file of another machine whose bytes a cache on this one collects. Such a file may
+//! lack bytes, so each read asks for its range before it touches the pages. What is not here is waited for, or the
+//! read fails with the source's own error ([MapError::source_error]). That error says nothing about the segment, which
+//! is checked once its bytes are here. Bytes that are here but not in the file are copied instead of mapped.
+//!
 //! **Systems.** On Unix the mapping is `mmap(2)`, and a file is known by its device and inode. On Windows it is a
 //! read-only section of the sealed bytes and a view of it (`CreateFileMappingW`, `MapViewOfFile`), and a file is known
 //! by its volume's serial number and its 128-bit file id.
@@ -49,28 +55,28 @@
 //! end the reader with `SIGBUS`.
 
 use core::any::Any;
+use core::any::Any;
 use core::fmt;
 use core::ops::Range;
 use core::ptr::NonNull;
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::sync::{Arc, OnceLock};
 
 use ww_tape::chunk::Column;
 use ww_tape::index::IndexEntry;
 use ww_tape::payloads::{Payloads, PayloadsError, coder};
 use ww_tape::{
-    Block, BlockError, BlockKind, Chunk, ChunkHead, ColumnKind, HEADER_LEN, ItemNum, ReadError,
-    TapeReader,
+    Block, BlockError, BlockKind, ByteSource, CHUNK_HEAD_PREFIX, Chunk, ChunkHead, ColumnKind,
+    HEADER_LEN, ItemNum, ReadError, TapeReader,
 };
 use ww_tape_codecs::crc32c::Crc32c;
 
 use crate::sink::{FileSource, FsError};
 
+mod source;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -80,7 +86,7 @@ mod windows;
 #[cfg(windows)]
 use windows as sys;
 
-use sys::FileId;
+pub use source::{Look, MapSource};
 
 /// Bytes a mapping reserves past the sealed bytes at least, on Unix.
 ///
@@ -88,18 +94,18 @@ use sys::FileId;
 /// the sealed bytes exactly.
 pub const MAP_ROOM_MIN: usize = 64 << 20;
 
-/// Why a mapped tape can't be read on.
+/// Why a mapped tape can't be read on. `E` is the error of what is mapped ([MapSource]).
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum MapError {
-    /// Opening the file or looking at it failed.
-    Fs(FsError),
+pub enum MapError<E = FsError> {
+    /// Opening the file, looking at it or bringing its bytes failed.
+    Fs(E),
     /// Mapping the file failed.
     Map { path: Arc<Path>, error: io::Error },
     /// The reader can't find the pieces, the index or a chunk's head.
     Read {
         path: Arc<Path>,
-        error: ReadError<FsError>,
+        error: ReadError<E>,
     },
     /// The block at `offset` isn't a good chunk block: its header or head doesn't read, or it is no chunk.
     Block {
@@ -137,7 +143,21 @@ pub enum MapError {
     Refused { path: Arc<Path> },
 }
 
-impl fmt::Display for MapError {
+impl<E> MapError<E> {
+    /// The error of the bytes' source, when that is why: the file could not be read, or its bytes are not here yet.
+    pub fn source_error(&self) -> Option<&E> {
+        match self {
+            Self::Fs(e)
+            | Self::Read {
+                error: ReadError::Source(e),
+                ..
+            } => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> fmt::Display for MapError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Fs(e) => write!(f, "{e}"),
@@ -205,7 +225,7 @@ impl fmt::Display for MapError {
     }
 }
 
-impl core::error::Error for MapError {
+impl<E: core::error::Error + 'static> core::error::Error for MapError<E> {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Fs(e) => Some(e),
@@ -239,6 +259,8 @@ struct Counters {
 struct Mapping {
     ptr: NonNull<u8>,
     cap: usize,
+    /// [MapSource::keep]
+    _keep: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 // SAFETY: the mapping is read only and never written through; its pages are shared with the page cache and the
@@ -250,15 +272,19 @@ unsafe impl Send for Mapping {}
 unsafe impl Sync for Mapping {}
 
 impl Mapping {
-    /// `cap` bytes of `file` mapped from its start; on Unix `cap` may reach past the file's end.
-    fn new(file: &File, cap: usize) -> io::Result<Self> {
+    /// `cap` bytes of the file of `source` mapped from its start; on Unix `cap` may reach past the file's end.
+    fn new(source: &impl MapSource, cap: usize) -> io::Result<Self> {
         Ok(Self {
-            ptr: sys::map(file, cap)?,
+            ptr: sys::map(source.file(), cap)?,
             cap,
+            _keep: source.keep(),
         })
     }
 
     /// The bytes at `range` of the file; None past the mapping. The caller asks only for sealed bytes.
+    ///
+    /// The slice may span pages whose bytes are not here ([MapSource]). The caller reads none of them before
+    /// [MapSource::bring] said that they lie in the file.
     fn bytes(&self, range: Range<usize>) -> Option<&[u8]> {
         if range.start > range.end || range.end > self.cap {
             return None;
@@ -279,17 +305,18 @@ impl Drop for Mapping {
     }
 }
 
-/// What a [MappedBytes] borrows from: the mapping, or the decoded payloads of an lz4 column.
+/// What a [MappedBytes] borrows from.
 enum Backing {
     Map(Mapping),
-    Decoded(Box<[u8]>),
+    /// Bytes in memory: the decoded payloads of an lz4 column, or bytes that are not in the file mapped.
+    Owned(Box<[u8]>),
 }
 
 impl Backing {
     fn bytes(&self, range: Range<usize>) -> Option<&[u8]> {
         match self {
             Self::Map(m) => m.bytes(range),
-            Self::Decoded(d) => d.get(range),
+            Self::Owned(d) => d.get(range),
         }
     }
 }
@@ -403,14 +430,18 @@ enum Items {
 }
 
 /// A chunk of a [MappedTape], read in place: its items' payloads as [MappedBytes].
-pub struct MappedChunk {
+pub struct MappedChunk<S = FileSource> {
+    source: Arc<S>,
     path: Arc<Path>,
     offset: u64,
     head: ChunkHead,
+    /// The mapping, or the block alone when it is not in the file
     map: Arc<Backing>,
-    /// The block's bytes in the mapping
+    /// The block's bytes in `map`
     block: Range<usize>,
-    /// Where the payload starts in the mapping, and its length
+    /// The whole block, once [Self::chunk] needed bytes that are not in the file
+    whole: OnceLock<Box<[u8]>>,
+    /// Where the payload starts in `map`, and its length
     payload_at: usize,
     payload_len: usize,
     seg_len: usize,
@@ -419,7 +450,7 @@ pub struct MappedChunk {
     items: Items,
 }
 
-impl fmt::Debug for MappedChunk {
+impl<S> fmt::Debug for MappedChunk<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MappedChunk")
             .field("offset", &self.offset)
@@ -428,7 +459,7 @@ impl fmt::Debug for MappedChunk {
     }
 }
 
-impl MappedChunk {
+impl<S: MapSource> MappedChunk<S> {
     /// Where the chunk's block starts in the file.
     pub fn offset(&self) -> u64 {
         self.offset
@@ -456,23 +487,87 @@ impl MappedChunk {
 
     /// The chunk read in place, its head checked again (a CRC over the head). Every column but an events chunk's
     /// payloads read in place was checked when the chunk was opened; those payloads are checked by [Self::item].
-    /// Refused only when the head no longer reads: the file was changed under the mapping.
-    pub fn chunk(&self) -> Result<Chunk<'_>, MapError> {
+    /// Refused only when the head no longer reads, as the file was changed under the mapping, or when the source
+    /// doesn't have the bytes: the whole block is brought.
+    pub fn chunk(&self) -> Result<Chunk<'_>, MapError<S::Error>> {
+        if self.bring(0..self.block.len())? {
+            return self.parsed();
+        }
+        let whole = match self.whole.get() {
+            Some(whole) => whole,
+            None => {
+                let bytes = self.read(0..self.block.len())?;
+                self.whole.get_or_init(|| bytes)
+            }
+        };
+        self.chunk_of(whole)
+    }
+
+    /// The chunk on the mapping: its head and the columns checked at the open are here, other bytes may not be, and
+    /// the block's CRC, which is not checked, may read as anything.
+    fn parsed(&self) -> Result<Chunk<'_>, MapError<S::Error>> {
+        self.chunk_of(self.map.bytes(self.block.clone()).unwrap_or_default())
+    }
+
+    fn chunk_of<'b>(&self, bytes: &'b [u8]) -> Result<Chunk<'b>, MapError<S::Error>> {
         let refused = |error| MapError::Block {
             path: Arc::clone(&self.path),
             offset: self.offset,
             error,
         };
-        let bytes = self.map.bytes(self.block.clone()).unwrap_or_default();
         Block::read_unverified(bytes)
             .map_err(refused)?
             .chunk()
             .ok_or(refused(BlockError::NotChunk))
     }
 
+    /// Where the byte `at` of the block lies in the file.
+    fn in_file(&self, at: usize) -> u64 {
+        self.offset.saturating_add(crate::follow::wide(at))
+    }
+
+    /// `range` of the payload as a range of the block.
+    fn in_block(&self, range: &Range<usize>) -> Range<usize> {
+        let head = self.payload_at.saturating_sub(self.block.start);
+        head.saturating_add(range.start)..head.saturating_add(range.end)
+    }
+
+    /// See that the bytes `range` of the block are here: true when they lie in `map`, false when they are to be read
+    /// ([Self::read]).
+    fn bring(&self, range: Range<usize>) -> Result<bool, MapError<S::Error>> {
+        match &*self.map {
+            Backing::Owned(_) => Ok(true),
+            Backing::Map(_) => self
+                .source
+                .bring(self.in_file(range.start)..self.in_file(range.end))
+                .map_err(MapError::Fs),
+        }
+    }
+
+    /// The bytes `range` of the block, which lies within the sealed bytes, read past the mapping.
+    fn read(&self, range: Range<usize>) -> Result<Box<[u8]>, MapError<S::Error>> {
+        let mut bytes = vec![0; range.len()].into_boxed_slice();
+        self.source
+            .read_at(self.in_file(range.start), &mut bytes)
+            .map_err(MapError::Fs)?;
+        Ok(bytes)
+    }
+
+    /// The bytes `range` of the payload, their segments checked: a slice of `map`, or a copy where they are not in
+    /// the file; None past the payload.
+    fn checked(&self, range: Range<usize>) -> Result<Option<MappedBytes>, MapError<S::Error>> {
+        if self.check(range.clone())? {
+            let shifted = self.shift(range);
+            return Ok(shifted.and_then(|r| MappedBytes::of(&self.map, r)));
+        }
+        let bytes = self.read(self.in_block(&range))?;
+        let all = 0..bytes.len();
+        Ok(MappedBytes::of(&Arc::new(Backing::Owned(bytes)), all))
+    }
+
     /// The payload of item `i` (0 is [Self::first_item]), checking the segments it lies in that weren't checked yet.
-    /// Allocates nothing.
-    pub fn item(&self, i: usize) -> Result<MappedBytes, MapError> {
+    /// Allocates nothing, unless the bytes are not in the file mapped ([MapSource::bring]).
+    pub fn item(&self, i: usize) -> Result<MappedBytes, MapError<S::Error>> {
         let no_item = || MapError::NoItem {
             offset: self.offset,
             index: i,
@@ -485,8 +580,7 @@ impl MappedChunk {
             Items::Empty => (&self.map, self.payload_at..self.payload_at),
             Items::InPlace(places) => {
                 let r = places.get(i).ok_or_else(no_item)?;
-                self.check(r.clone())?;
-                (&self.map, self.shift(r.clone()).ok_or_else(no_item)?)
+                return self.checked(r.clone())?.ok_or_else(no_item);
             }
             Items::Decoded { bytes, places } => (bytes, places.get(i).ok_or_else(no_item)?.clone()),
         };
@@ -496,37 +590,43 @@ impl MappedChunk {
     /// The bytes of the first column of `kind` (and `param`), in place, after the segments they lie in are checked;
     /// None when the chunk has no such column. The [PAYLOAD_PADDING](ww_tape::chunk::PAYLOAD_PADDING) bytes after
     /// them are checked too, which a codec may load past a column's end.
-    pub fn column(&self, kind: ColumnKind, param: u16) -> Result<Option<MappedBytes>, MapError> {
-        let Some(c) = self.chunk()?.find(kind, param) else {
+    pub fn column(
+        &self,
+        kind: ColumnKind,
+        param: u16,
+    ) -> Result<Option<MappedBytes>, MapError<S::Error>> {
+        let Some(c) = self.parsed()?.find(kind, param) else {
             return Ok(None);
         };
         self.check(padded(&c, self.payload_len))?;
-        let range = c.offset..c.offset.saturating_add(c.bytes.len());
-        Ok(self
-            .shift(range)
-            .and_then(|r| MappedBytes::of(&self.map, r)))
+        self.checked(c.offset..c.offset.saturating_add(c.bytes.len()))
     }
 
-    /// `range` of the payload as a range of the mapping.
+    /// `range` of the payload as a range of `map`.
     fn shift(&self, range: Range<usize>) -> Option<Range<usize>> {
         Some(self.payload_at.checked_add(range.start)?..self.payload_at.checked_add(range.end)?)
     }
 
-    /// Check the segments `range` of the payload lies in, each once: [MapError::Segment] for the first bad one.
-    fn check(&self, range: Range<usize>) -> Result<(), MapError> {
+    /// Check the segments `range` of the payload lies in, each once: [MapError::Segment] for the first bad one. True
+    /// when they lie in `map`.
+    ///
+    /// The segments are brought first, all at once. One whose bytes don't come is not checked, and stays unknown.
+    fn check(&self, range: Range<usize>) -> Result<bool, MapError<S::Error>> {
         let Some(last_byte) = range.end.checked_sub(1).filter(|_| !range.is_empty()) else {
-            return Ok(());
+            return Ok(true);
         };
         // a segment is 4 KiB at least (SEGMENT_SHIFT_MIN)
         let first = range.start.checked_div(self.seg_len).unwrap_or(0);
         let last = last_byte.checked_div(self.seg_len).unwrap_or(0);
+        let whole = self.segment(first).start..self.segment(last).end;
+        let in_map = self.bring(self.in_block(&whole))?;
         for s in first..=last {
             let Some(state) = self.segments.state.get(s) else {
                 break;
             };
             let known = match state.load(Ordering::Acquire) {
                 UNKNOWN => {
-                    let good = self.segment_good(s);
+                    let good = self.segment_good(s, in_map)?;
                     self.counters.checked.fetch_add(1, Ordering::Relaxed);
                     if !good {
                         self.counters.bad.fetch_add(1, Ordering::Relaxed);
@@ -545,21 +645,29 @@ impl MappedChunk {
                 });
             }
         }
-        Ok(())
+        Ok(in_map)
     }
 
-    /// Whether segment `s` matches the CRC its head states.
-    fn segment_good(&self, s: usize) -> bool {
+    /// The bytes of segment `s` in the payload.
+    fn segment(&self, s: usize) -> Range<usize> {
         let start = s.saturating_mul(self.seg_len);
-        let end = start.saturating_add(self.seg_len).min(self.payload_len);
-        let bytes = self
-            .shift(start..end)
-            .and_then(|r| self.map.bytes(r))
-            .unwrap_or_default();
-        self.segments
-            .crcs
-            .get(s)
-            .is_some_and(|c| Crc32c.checksum(bytes) == *c)
+        start..start.saturating_add(self.seg_len).min(self.payload_len)
+    }
+
+    /// Whether segment `s`, which is here, matches the CRC its head states; an error when its bytes don't read.
+    fn segment_good(&self, s: usize, in_map: bool) -> Result<bool, MapError<S::Error>> {
+        let range = self.segment(s);
+        let own;
+        let bytes = if in_map {
+            self.shift(range)
+                .and_then(|r| self.map.bytes(r))
+                .unwrap_or_default()
+        } else {
+            own = self.read(self.in_block(&range))?;
+            &own
+        };
+        let crc = self.segments.crcs.get(s);
+        Ok(crc.is_some_and(|c| Crc32c.checksum(bytes) == *c))
     }
 }
 
@@ -573,30 +681,15 @@ fn padded(column: &Column<'_>, payload_len: usize) -> Range<usize> {
     column.offset..end
 }
 
-/// The file as last looked at: what tells a refresh whether to read it again.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-struct Seen {
-    len: u64,
-    modified: Option<SystemTime>,
-}
-
-impl Seen {
-    fn of(meta: &std::fs::Metadata) -> Self {
-        Self {
-            len: meta.len(),
-            modified: meta.modified().ok(),
-        }
-    }
-}
-
-/// A tape file mapped into memory, see the [module docs](self).
-pub struct MappedTape {
+/// A tape file mapped into memory, see the [module docs](self). `S` is what it maps.
+pub struct MappedTape<S: MapSource = FileSource> {
+    source: Arc<S>,
     path: Arc<Path>,
-    file: File,
-    /// The file mapped, which its path must still name
-    id: FileId,
-    reader: TapeReader<FileSource>,
-    seen: Seen,
+    /// The file mapped, whose place no other may take
+    id: S::Identity,
+    reader: TapeReader<S>,
+    /// The file as last looked at
+    seen: Look,
     sealed: u64,
     map: Option<Arc<Backing>>,
     mappings: u64,
@@ -607,7 +700,7 @@ pub struct MappedTape {
     refused: bool,
 }
 
-impl fmt::Debug for MappedTape {
+impl<S: MapSource> fmt::Debug for MappedTape<S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MappedTape")
             .field("path", &self.path)
@@ -620,29 +713,26 @@ impl MappedTape {
     /// The file at `path`, its pieces found and its sealed bytes mapped.
     pub fn open(path: &Path) -> Result<Self, MapError> {
         let src = FileSource::open(path).map_err(MapError::Fs)?;
-        let meta = src.metadata().map_err(MapError::Fs)?;
-        if !meta.is_file() {
+        if !src.metadata().map_err(MapError::Fs)?.is_file() {
             return Err(MapError::Fs(FsError::NotAFile(path.to_path_buf())));
         }
-        let path: Arc<Path> = Arc::from(path);
-        let file = src.try_clone_file().map_err(MapError::Fs)?;
-        let id = FileId::of_file(&file, &meta).map_err(|error| {
-            MapError::Fs(FsError::Io {
-                what: "reading the file's identity",
-                path: path.to_path_buf(),
-                error,
-            })
-        })?;
-        let reader = TapeReader::open(src).map_err(|error| MapError::Read {
-            path: Arc::clone(&path),
-            error,
-        })?;
+        Self::over(src)
+    }
+}
+
+impl<S: MapSource> MappedTape<S> {
+    /// The tape of `source`, its pieces found and its sealed bytes mapped.
+    pub fn over(source: S) -> Result<Self, MapError<S::Error>> {
+        let path: Arc<Path> = Arc::from(source.path());
+        let seen = source.look().map_err(MapError::Fs)?;
+        let id = source.identity().map_err(MapError::Fs)?;
+        let reader = open_again(&source, &path)?;
         let mut t = Self {
+            source: Arc::new(source),
             path,
-            file,
             id,
             reader,
-            seen: Seen::of(&meta),
+            seen,
             sealed: 0,
             map: None,
             mappings: 0,
@@ -651,8 +741,9 @@ impl MappedTape {
             head_buf: Vec::new(),
             refused: false,
         };
-        t.sealed = t.sealed_of()?;
-        t.grow_map()?;
+        let sealed = t.sealed_of(&t.reader)?;
+        t.grow_map(sealed)?;
+        t.sealed = sealed;
         Ok(t)
     }
 
@@ -661,7 +752,7 @@ impl MappedTape {
     }
 
     /// The reader of the file as the last open or refresh found it: its pieces, their index entries.
-    pub fn reader(&self) -> &TapeReader<FileSource> {
+    pub fn reader(&self) -> &TapeReader<S> {
         &self.reader
     }
 
@@ -682,7 +773,7 @@ impl MappedTape {
 
     /// Look at the file again: true when it grew and its pieces were read again, so chunks appended since are
     /// found. Refused, for good, when the file was replaced, cut or rewritten (the [module docs](self)).
-    pub fn refresh(&mut self) -> Result<bool, MapError> {
+    pub fn refresh(&mut self) -> Result<bool, MapError<S::Error>> {
         self.live()?;
         let r = self.look_again();
         if matches!(
@@ -694,16 +785,9 @@ impl MappedTape {
         r
     }
 
-    fn look_again(&mut self) -> Result<bool, MapError> {
-        let now = Seen::of(
-            &self
-                .file
-                .metadata()
-                .map_err(|e| self.io("reading the file's metadata", e))?,
-        );
-        let named =
-            FileId::of_path(&self.path).map_err(|e| self.io("looking at the file's name", e))?;
-        if named != self.id {
+    fn look_again(&mut self) -> Result<bool, MapError<S::Error>> {
+        let now = self.source.look().map_err(MapError::Fs)?;
+        if self.source.is_replaced(&self.id).map_err(MapError::Fs)? {
             return Err(MapError::Replaced {
                 path: Arc::clone(&self.path),
             });
@@ -718,28 +802,16 @@ impl MappedTape {
         if now == self.seen {
             return Ok(false);
         }
-        let src = FileSource::from_file(
-            self.file
-                .try_clone()
-                .map_err(|e| self.io("opening the file again", e))?,
-            &self.path,
-        );
-        let reader = TapeReader::open(src).map_err(|error| MapError::Read {
-            path: Arc::clone(&self.path),
-            error,
-        })?;
-        let before = core::mem::replace(&mut self.reader, reader);
-        let read = |error| MapError::Read {
-            path: Arc::clone(&self.path),
-            error,
-        };
-        for (i, p) in before.pieces().iter().enumerate() {
-            let q = self.reader.pieces().iter().position(|q| q.start == p.start);
+        // the tape takes the new reader only once all of this is known: a read that fails on the way changes nothing
+        let reader = open_again(&*self.source, &self.path)?;
+        let read = |error| self.read_error(error);
+        for (i, p) in self.reader.pieces().iter().enumerate() {
+            let q = reader.pieces().iter().position(|q| q.start == p.start);
             let same = match q {
                 Some(j) => {
-                    let q = self.reader.pieces().get(j);
+                    let q = reader.pieces().get(j);
                     q.is_some_and(|q| q.end >= p.end.min(self.sealed))
-                        && self.reader.head(j).map_err(read)? == before.head(i).map_err(read)?
+                        && reader.head(j).map_err(read)? == self.reader.head(i).map_err(read)?
                 }
                 None => false,
             };
@@ -750,23 +822,28 @@ impl MappedTape {
                 });
             }
         }
-        let sealed = self.sealed_of()?;
+        let sealed = self.sealed_of(&reader)?;
         if sealed < self.sealed {
             return Err(MapError::Rewritten {
                 path: Arc::clone(&self.path),
-                piece: before.pieces().last().map_or(0, |p| p.start),
+                piece: self.reader.pieces().last().map_or(0, |p| p.start),
             });
         }
+        self.grow_map(sealed)?;
+        self.reader = reader;
         self.seen = now;
         let grew = sealed > self.sealed;
         self.sealed = sealed;
-        self.grow_map()?;
         Ok(grew)
     }
 
     /// The chunk block of `entry` in piece `piece` of [Self::reader]: its head read and compared with the entry, then
     /// its columns but the in-place payloads checked through the mapping.
-    pub fn chunk(&mut self, piece: usize, entry: &IndexEntry) -> Result<MappedChunk, MapError> {
+    pub fn chunk(
+        &mut self,
+        piece: usize,
+        entry: &IndexEntry,
+    ) -> Result<MappedChunk<S>, MapError<S::Error>> {
         self.live()?;
         self.reader
             .read_chunk_head(piece, entry, &mut self.head_buf)
@@ -788,10 +865,17 @@ impl MappedTape {
     /// The chunk block at `offset` of the file, as [Self::chunk] opens it, for a caller that keeps chunk offsets of
     /// its own (an index of keyframes). Refused when no good chunk block starts there, or it reaches past the sealed
     /// bytes.
-    pub fn chunk_at(&mut self, offset: u64) -> Result<MappedChunk, MapError> {
+    pub fn chunk_at(&mut self, offset: u64) -> Result<MappedChunk<S>, MapError<S::Error>> {
         self.live()?;
         let at = self.mapped(offset, HEADER_LEN)?;
-        let header = self.bytes(at).unwrap_or_default();
+        let mut own = [0; HEADER_LEN];
+        let header = if self.bring(offset, 0..HEADER_LEN)? {
+            self.bytes(at).unwrap_or_default()
+        } else {
+            let read = self.source.read_at(offset, &mut own);
+            read.map_err(MapError::Fs)?;
+            &own
+        };
         let len = ww_tape::block_len(header).map_err(|error| MapError::Block {
             path: Arc::clone(&self.path),
             offset,
@@ -800,12 +884,61 @@ impl MappedTape {
         self.open_chunk(offset, len)
     }
 
-    fn open_chunk(&mut self, offset: u64, len: usize) -> Result<MappedChunk, MapError> {
+    /// See that the bytes `range` of the block at `offset` are here; whether they lie in the file mapped.
+    fn bring(&self, offset: u64, range: Range<usize>) -> Result<bool, MapError<S::Error>> {
+        let at = |n: usize| offset.saturating_add(crate::follow::wide(n));
+        self.source
+            .bring(at(range.start)..at(range.end))
+            .map_err(MapError::Fs)
+    }
+
+    fn open_chunk(
+        &mut self,
+        offset: u64,
+        len: usize,
+    ) -> Result<MappedChunk<S>, MapError<S::Error>> {
         let block = self.mapped(offset, len)?;
         let map = self.map.clone().ok_or_else(|| self.unsealed(offset))?;
+        if let Some(chunk) = self.chunk_on(offset, &map, block)? {
+            return Ok(chunk);
+        }
+        // what the open reads is here and not in the file: the block, which lies within the sealed bytes, is copied
+        let mut bytes = vec![0; len].into_boxed_slice();
+        let read = self.source.read_at(offset, &mut bytes);
+        read.map_err(MapError::Fs)?;
+        self.chunk_on(offset, &Arc::new(Backing::Owned(bytes)), 0..len)?
+            .ok_or_else(|| self.unsealed(offset))
+    }
+
+    /// The chunk block at `offset`, whose bytes are `block` of `map`; None when what is read of it here is not in the
+    /// file mapped.
+    fn chunk_on(
+        &mut self,
+        offset: u64,
+        map: &Arc<Backing>,
+        block: Range<usize>,
+    ) -> Result<Option<MappedChunk<S>>, MapError<S::Error>> {
+        let owned = matches!(**map, Backing::Owned(_));
+        let here = |range| {
+            if owned {
+                Ok(true)
+            } else {
+                self.bring(offset, range)
+            }
+        };
+        let prefix = block.len().min(CHUNK_HEAD_PREFIX);
+        if !here(0..prefix)? {
+            return Ok(None);
+        }
         let bytes = map
             .bytes(block.clone())
             .ok_or_else(|| self.unsealed(offset))?;
+        // a block that is no chunk is read whole to say what is wrong with it
+        let head_len = ChunkHead::head_len(bytes.get(..prefix).unwrap_or(bytes));
+        let head_len = head_len.unwrap_or(block.len());
+        if !here(0..head_len.min(block.len()))? {
+            return Ok(None);
+        }
         let refused = |error| MapError::Block {
             path: Arc::clone(&self.path),
             offset,
@@ -833,11 +966,13 @@ impl MappedTape {
         };
         let payload_at = block.start.saturating_add(chunk.payload_offset());
         let mut out = MappedChunk {
+            source: Arc::clone(&self.source),
             path: Arc::clone(&self.path),
             offset,
             head: chunk.head(),
-            map: Arc::clone(&map),
+            map: Arc::clone(map),
             block,
+            whole: OnceLock::new(),
             payload_at,
             payload_len: chunk.payload().len(),
             seg_len: chunk.segment_len(),
@@ -850,9 +985,20 @@ impl MappedTape {
                 && c.kind == ColumnKind::Payloads
                 && coder(c.codec).is_none()
         };
+        // asked for together, so that they come together
+        let all = chunk
+            .columns()
+            .filter(|c| !in_place(c))
+            .map(|c| padded(&c, out.payload_len))
+            .reduce(|a, b| a.start.min(b.start)..a.end.max(b.end));
+        if let Some(all) = all
+            && !out.bring(out.in_block(&all))?
+        {
+            return Ok(None);
+        }
         for c in chunk.columns() {
-            if !in_place(&c) {
-                out.check(padded(&c, out.payload_len))?;
+            if !in_place(&c) && !out.check(padded(&c, out.payload_len))? {
+                return Ok(None);
             }
         }
         if b.kind == BlockKind::Events {
@@ -862,11 +1008,11 @@ impl MappedTape {
                 error,
             })?;
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
     /// The range of the mapping holding `len` bytes from `offset`: [MapError::Unsealed] past the sealed bytes.
-    fn mapped(&self, offset: u64, len: usize) -> Result<Range<usize>, MapError> {
+    fn mapped(&self, offset: u64, len: usize) -> Result<Range<usize>, MapError<S::Error>> {
         let end = u64::try_from(len)
             .ok()
             .and_then(|l| offset.checked_add(l))
@@ -885,22 +1031,21 @@ impl MappedTape {
         self.map.as_ref()?.bytes(range)
     }
 
-    fn unsealed(&self, offset: u64) -> MapError {
+    fn unsealed(&self, offset: u64) -> MapError<S::Error> {
         MapError::Unsealed {
             path: Arc::clone(&self.path),
             offset,
         }
     }
 
-    fn io(&self, what: &'static str, error: io::Error) -> MapError {
-        MapError::Fs(FsError::Io {
-            what,
-            path: self.path.to_path_buf(),
+    fn read_error(&self, error: ReadError<S::Error>) -> MapError<S::Error> {
+        MapError::Read {
+            path: Arc::clone(&self.path),
             error,
-        })
+        }
     }
 
-    fn live(&self) -> Result<(), MapError> {
+    fn live(&self) -> Result<(), MapError<S::Error>> {
         if self.refused {
             return Err(MapError::Refused {
                 path: Arc::clone(&self.path),
@@ -909,10 +1054,10 @@ impl MappedTape {
         Ok(())
     }
 
-    /// The sealed bytes of the pieces the reader found: a piece followed by another, or closed, to its end; the last
+    /// The sealed bytes of the pieces `reader` found: a piece followed by another, or closed, to its end; the last
     /// piece, unclosed, to its last close or the end of the last block it lists, whichever is later.
-    fn sealed_of(&self) -> Result<u64, MapError> {
-        let pieces = self.reader.pieces();
+    fn sealed_of(&self, reader: &TapeReader<S>) -> Result<u64, MapError<S::Error>> {
+        let pieces = reader.pieces();
         let Some((last, before)) = pieces.split_last() else {
             return Ok(0);
         };
@@ -924,10 +1069,7 @@ impl MappedTape {
             sealed = sealed.max(end);
         }
         let i = pieces.len().saturating_sub(1);
-        let entries = self.reader.entries(i).map_err(|error| MapError::Read {
-            path: Arc::clone(&self.path),
-            error,
-        })?;
+        let entries = reader.entries(i).map_err(|e| self.read_error(e))?;
         for e in &entries {
             let end = last
                 .start
@@ -938,9 +1080,10 @@ impl MappedTape {
         Ok(sealed)
     }
 
-    /// Map the file anew when the sealed bytes outgrew the mapping, with the room the system's mapping takes.
-    fn grow_map(&mut self) -> Result<(), MapError> {
-        let need = usize::try_from(self.sealed)
+    /// Map the file anew when `sealed` bytes outgrow the mapping, with the room the system's mapping takes.
+    fn grow_map(&mut self, sealed: u64) -> Result<(), MapError<S::Error>> {
+        self.source.reserve(sealed).map_err(MapError::Fs)?;
+        let need = usize::try_from(sealed)
             .ok()
             .ok_or_else(|| self.map_error(io::ErrorKind::FileTooLarge.into()))?;
         let cap = match self.map.as_deref() {
@@ -950,18 +1093,29 @@ impl MappedTape {
         if need == 0 || need <= cap {
             return Ok(());
         }
-        let m = Mapping::new(&self.file, sys::room(need)).map_err(|e| self.map_error(e))?;
+        let m = Mapping::new(&*self.source, sys::room(need)).map_err(|e| self.map_error(e))?;
         self.map = Some(Arc::new(Backing::Map(m)));
         self.mappings = self.mappings.saturating_add(1);
         Ok(())
     }
 
-    fn map_error(&self, error: io::Error) -> MapError {
+    fn map_error(&self, error: io::Error) -> MapError<S::Error> {
         MapError::Map {
             path: Arc::clone(&self.path),
             error,
         }
     }
+}
+
+/// A reader of the bytes of `source` as they are now, called `path` in its error.
+fn open_again<S: MapSource>(
+    source: &S,
+    path: &Arc<Path>,
+) -> Result<TapeReader<S>, MapError<S::Error>> {
+    TapeReader::open(source.again().map_err(MapError::Fs)?).map_err(|error| MapError::Read {
+        path: Arc::clone(path),
+        error,
+    })
 }
 
 /// Where each item's payload lies in an events chunk whose payload columns' segments were checked (all but an
@@ -996,7 +1150,7 @@ fn items_of(chunk: &Chunk<'_>) -> Result<Items, PayloadsError> {
         places.push(start..bytes.len());
     }
     Ok(Items::Decoded {
-        bytes: Arc::new(Backing::Decoded(bytes.into_boxed_slice())),
+        bytes: Arc::new(Backing::Owned(bytes.into_boxed_slice())),
         places: places.into_boxed_slice(),
     })
 }

@@ -15,6 +15,8 @@ benchmarks, golden files and book pages.
 - `ww_tape_fs::positional` reads and writes a file at an offset (FS-6).
 - `ChainFollower::over` follows a chain through any `ChainFiles`; `LocalChain`, the file system, stays the default (READ-15).
 - `FollowError::Replaced` says that a followed file was replaced by one that does not go on from it (READ-15).
+- `MappedTape::over` maps any `MapSource`, which is asked for a range before its pages are read (READ-15).
+- `MapError::source_error` gives the error of bytes that did not come, which are never remembered as damage (READ-15).
 
 ## [0.34.1] - 2026-12-25
 

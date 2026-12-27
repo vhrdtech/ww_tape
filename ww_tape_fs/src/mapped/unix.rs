@@ -10,7 +10,7 @@ use super::MAP_ROOM_MIN;
 
 /// What a file is, whatever names it: its device and inode.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub(super) struct FileId {
+pub struct FileId {
     dev: u64,
     ino: u64,
 }
