@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- Takes exact_units 0.3.1; a crate that names exact_units beside `ww_tape` needs 0.3 too.
+
 ### Features
 
 - `ww_tape_remote` reads files of another machine as a `ByteSource`, over a `Transport` the application brings (READ-14).
@@ -22,10 +26,11 @@ benchmarks, golden files and book pages.
 
 ### Changed
 
-- Takes shrink_wrap 8081630 and checks its saved types with wire_weaver 0.26.0; written bytes stay the same.
+- Takes shrink_wrap 8c9e7c3 and checks its saved types with wire_weaver 0.27.0; written bytes stay the same.
 
 ### Fixes
 
+- A cut carries every key the writer admits; past 4029 blocks of 4 KiB it was refused, `CarryTooLong` (TRACK-8).
 - A follower hands out the blocks it held back when a seal rewrites them meanwhile, instead of an error (READ-6).
 
 ## [0.34.1] - 2026-12-25
@@ -60,7 +65,6 @@ benchmarks, golden files and book pages.
 
 ### Fixes
 
-- A cut carries every key the writer admits; past 4029 blocks of 4 KiB it was refused, `CarryTooLong` (TRACK-8).
 - A value written after a close reads before the next close: `read_value` called it absent (TRACK-10).
 
 ## [0.33.0] - 2026-12-23
