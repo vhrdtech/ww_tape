@@ -17,6 +17,8 @@ benchmarks, golden files and book pages.
 - `FollowError::Replaced` says that a followed file was replaced by one that does not go on from it (READ-15).
 - `MappedTape::over` maps any `MapSource`, which is asked for a range before its pages are read (READ-15).
 - `MapError::source_error` gives the error of bytes that did not come, which are never remembered as damage (READ-15).
+- `RemoteChain` follows a chain of another machine, a directory of pieces or one file (READ-15).
+- `MappedTape` over a `RemoteFile` maps its file in the cache and fetches what an item lacks (READ-15).
 
 ## [0.34.1] - 2026-12-25
 

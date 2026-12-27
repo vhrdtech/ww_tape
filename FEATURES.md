@@ -1025,12 +1025,26 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
 - A new length is shown once its bytes are here, and only the new bytes are fetched.
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.
-- A folder opens while the other machine is not reached, from the list of files kept in the cache; what was read
-  before still reads, at the length up to which it was read.
+- A folder opens while the other machine is not reached, from the list of files kept in the cache.
+- What was read before still reads then, at the length up to which it was read.
 - Lives in: `ww_tape_remote`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
 - Docs: [Tapes on another machine](docs/remote.md).
-- Open: followers and mapped reads over a remote source.
+
+### ✅ READ-15 follow-and-map-remote
+
+- `ChainFollower` reads a chain through the trait `ChainFiles`; `LocalChain`, the file system, is the default.
+- `ww_tape_remote::RemoteChain` is a chain of another machine: a directory of pieces or one file, woken by what comes.
+- A file replaced while it is followed (a resume, a seal) is read on when it holds the last block handed out.
+- Else the follower says `FollowError::Replaced`.
+- Bytes on their way are waited for and lose no block, those held back for a later one included.
+- `MappedTape` maps any `MapSource` and asks it for a range before it touches the pages; a `RemoteFile` maps its file
+  in the cache.
+- A part not here is waited for or told as `NotHere`, and never remembered as damage.
+- A part the cache doesn't keep is copied from memory; an item held keeps its file in the cache.
+- Lives in: `ww_tape_fs::follow`, `ww_tape_fs::mapped`, `ww_tape_remote`.
+- Tested: `follow_files.rs`, `ww_tape_tests/tests/it/remote/` (`follow.rs`, `mapped.rs`, `book.rs`).
+- Docs: [Following it](docs/remote.md#following-it), [Items in place](docs/remote.md#items-in-place).
 
 ## Files and locks (`FS`)
 
@@ -1082,10 +1096,10 @@ Everything that names a path, in the crate `ww_tape_fs`.
 
 ### ✅ FS-6 block-cache-on-disk
 
-- `ww_tape_remote::BlockCache` keeps blocks of 256 KiB in a sparse file per file and generation, with a BLAKE3 hash and
-  a length per block in a side file.
-- A block is here only where its hash says so, so a crash between the two files, a cut or a changed byte is a block to
-  fetch again, never zeros.
+- `ww_tape_remote::BlockCache` keeps blocks of 256 KiB in a sparse file per file and generation. A side file
+  holds a BLAKE3 hash and a length per block.
+- A block is here only where its hash says so. After a crash between the two files, a cut or a changed byte it is
+  fetched again, never read as zeros.
 - One limit per folder counts the blocks kept. The file used longest ago goes first, a replaced one before it, and an
   open one never.
 - Several processes share a folder: one keeps the blocks of a file, the others read what is there.

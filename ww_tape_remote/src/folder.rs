@@ -2,6 +2,7 @@
 
 use core::num::NonZeroUsize;
 use core::ops::Range;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::time::Duration;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
@@ -111,6 +112,14 @@ pub(crate) struct OpenFile {
     pub(crate) generation: Generation,
     entry: Entry,
     pub(crate) shared: Arc<Shared>,
+}
+
+impl OpenFile {
+    /// The cache's file of its blocks.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn blocks(&self) -> &std::fs::File {
+        self.entry.blocks()
+    }
 }
 
 impl Drop for OpenFile {
@@ -259,6 +268,14 @@ impl RemoteFolder {
         self.shared.lock().link_error()
     }
 
+    pub(crate) fn shared(&self) -> &Arc<Shared> {
+        &self.shared
+    }
+
+    pub(crate) fn threads(&self) -> &Arc<Threads> {
+        &self.threads
+    }
+
     /// What the folder did so far.
     pub fn stats(&self) -> RemoteStats {
         self.shared.lock().stats
@@ -393,6 +410,20 @@ impl Shared {
         self.wait_while(at_most, |s| s.arrivals == seen).arrivals != seen
     }
 
+    /// A number that grows with everything a reader may wait for.
+    pub(crate) fn arrivals(&self) -> u64 {
+        self.lock().arrivals
+    }
+
+    /// [Self::arrivals] once it is no longer `seen`, or as it is after `at_most` or once `ended` is set, with the
+    /// lock taken after that ([Self::with]).
+    pub(crate) fn wait_arrival_or(&self, seen: u64, at_most: Duration, ended: &AtomicBool) -> u64 {
+        self.wait_while(at_most, |s| {
+            s.arrivals == seen && !ended.load(Ordering::Relaxed)
+        })
+        .arrivals
+    }
+
     // reading what is here
 
     /// Copy `part` of `file` into `buf`, whose range it names; false when its bytes are not here. It reads the
@@ -429,6 +460,51 @@ impl Shared {
                 .is_some_and(|bytes| from(&bytes, to)),
             Place::Missing => false,
         }
+    }
+
+    /// Whether the bytes of `part` lie in the cache's file of `file`, checked; false when they are here in memory
+    /// alone, None when they are not here.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn is_on_disk(&self, file: &OpenFile, part: &Part) -> Option<bool> {
+        let need = wide(part.within.end);
+        // as in copy: a cut taken in after this may put a hole where the look says a block is
+        let cuts = file.entry.cuts();
+        let sole = file.entry.is_writer();
+        let (place, in_memory) = {
+            let state = self.lock();
+            (
+                state.on_disk(file.no, part.block, need, sole),
+                state.in_memory(file.no, part.block, need).is_some(),
+            )
+        };
+        let on_disk = match place {
+            Place::Disk => true,
+            Place::Unknown => self
+                .load(file, part.block)
+                .is_some_and(|bytes| wide(bytes.len()) >= need),
+            Place::Memory(_) | Place::Missing => false,
+        };
+        if on_disk && file.entry.cuts() == cuts {
+            return Some(true);
+        }
+        in_memory.then_some(false)
+    }
+
+    /// Make the cache's file of `file` at least `len` long, for a mapping of that length.
+    #[cfg(any(unix, windows))]
+    pub(crate) fn reserve(&self, file: &OpenFile, len: u64) -> Result<(), RemoteError> {
+        while let Stored::Cut(reached) = file.entry.extend(len)? {
+            self.start_over(file, reached);
+        }
+        Ok(())
+    }
+
+    /// Take in that `file` was cut, as [Stored::Cut] says.
+    fn start_over(&self, file: &OpenFile, reached: u64) {
+        self.with(|s| {
+            s.forget_all(file.no);
+            file.entry.start_over(reached);
+        });
     }
 
     /// Whether the bytes of `part` are here: a block the cache may have is checked against its hash.
@@ -611,11 +687,10 @@ impl Shared {
             let cuts = file.entry.cuts();
             let stored = file.entry.store(block, on_disk, bytes);
             on_disk = 0;
+            if let Stored::Cut(reached) = stored {
+                self.start_over(file, reached);
+            }
             self.with(|s| {
-                if let Stored::Cut(reached) = stored {
-                    s.forget_all(file.no);
-                    file.entry.start_over(reached);
-                }
                 let kept = stored == Stored::Kept && file.entry.cuts() == cuts;
                 if !kept {
                     s.stats.not_kept = s.stats.not_kept.saturating_add(1);
