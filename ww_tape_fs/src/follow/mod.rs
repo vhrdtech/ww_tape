@@ -223,8 +223,8 @@ pub enum FollowError {
     /// The run of blocks belonging with a block after them ([FLAG_WITH_NEXT]) that starts at `offset` goes on past
     /// [RUN_BLOCKS_MAX] blocks, longer than any writer makes (damage): the follower reads no further.
     RunTooLong { offset: u64 },
-    /// The file of piece `piece` was replaced by one that doesn't go on from what was read: nothing more is handed
-    /// out. A new follower reads the new file from its start.
+    /// The file of piece `piece` was replaced or changed so that it no longer holds a block read before: nothing more
+    /// is handed out. A new follower reads the new file from its start.
     Replaced { piece: u64 },
 }
 
@@ -244,7 +244,10 @@ impl core::fmt::Display for FollowError {
                 "the run of blocks belonging with a block after them at byte {offset} is longer than {RUN_BLOCKS_MAX} blocks"
             ),
             Self::Replaced { piece } => {
-                write!(f, "the file of piece {piece} was replaced by another")
+                write!(
+                    f,
+                    "the file of piece {piece} no longer holds what was read of it"
+                )
             }
         }
     }
@@ -285,6 +288,8 @@ pub struct ChainFollower<F: ChainFiles = LocalChain> {
     ready: VecDeque<Ready>,
     /// The piece file held blocks are read again from, by its piece
     again: Option<(u64, F::File)>,
+    /// A file opened whose check waits for bytes on their way: dropped, it would take back what it asked for
+    unchecked: Option<(u64, F::File)>,
     /// The last block read is the tail of a close that names no next piece.
     closed: bool,
     /// Why the last walk stopped short of the end of its file.
@@ -334,6 +339,7 @@ impl<F: ChainFiles> ChainFollower<F> {
             defs: Definitions::new(),
             ready: VecDeque::new(),
             again: None,
+            unchecked: None,
             closed: false,
             stopped: None,
             owner: None,
@@ -374,7 +380,7 @@ impl<F: ChainFiles> ChainFollower<F> {
         if self.ready.is_empty()
             && let Err(e) = self.read_more()
             // the blocks before bytes that did not come yet go first; the next read meets the error again
-            && !(may_come(&e) && !self.ready.is_empty())
+            && (self.ready.is_empty() || !may_come(&e))
         {
             return Err(e);
         }
@@ -507,7 +513,10 @@ impl<F: ChainFiles> ChainFollower<F> {
 
     /// Open piece `piece` to read on from the point, and see that what was read before the point is in it.
     fn open(&mut self, piece: u64) -> Result<F::File, FollowError> {
-        let file = self.files.open(piece)?;
+        let file = match self.unchecked.take() {
+            Some((p, f)) if p == piece && !f.is_replaced() => f,
+            _ => self.files.open(piece)?,
+        };
         if self.point.offset() == 0 {
             return Ok(file);
         }
@@ -515,21 +524,11 @@ impl<F: ChainFiles> ChainFollower<F> {
             Last::Reader => self.last = Last::Unknown,
             Last::Unknown => return Err(FollowError::Replaced { piece }),
             Last::Block(last) => {
-                let there = match read_block(&file, last) {
-                    Err(FollowError::Io(e))
-                        if matches!(
-                            e.kind(),
-                            ErrorKind::InvalidData | ErrorKind::UnexpectedEof
-                        ) =>
-                    {
-                        return Err(FollowError::Replaced { piece });
+                if let Err(e) = read_same(&file, piece, last) {
+                    if may_come(&e) {
+                        self.unchecked = Some((piece, file));
                     }
-                    read => read?,
-                };
-                // not its CRC: a seal writes a new one over the same block
-                let there = Held::of(last.offset, &there);
-                if (there.seq, there.session) != (last.seq, last.session) {
-                    return Err(FollowError::Replaced { piece });
+                    return Err(e);
                 }
             }
         }
@@ -710,7 +709,7 @@ impl<F: ChainFiles> ChainFollower<F> {
                     block,
                 },
                 Err(e) => {
-                    if may_come(&e) {
+                    if may_come(&e) || matches!(e, FollowError::Replaced { .. }) {
                         self.ready.push_front(Ready::Again { piece, held });
                     }
                     return Err(e);
@@ -739,13 +738,13 @@ impl<F: ChainFiles> ChainFollower<F> {
         }
     }
 
-    /// The held block `held` of piece `piece`, read again: an error when other bytes lie there now.
+    /// The held block `held` of piece `piece`, read again: an error when another block lies there now.
     fn read_again(&mut self, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
         let file = match self.again.take() {
-            Some((p, f)) if p == piece => f,
+            Some((p, f)) if p == piece && !f.is_replaced() => f,
             _ => self.files.open(piece)?,
         };
-        let r = read_held(&file, held);
+        let r = read_same(&file, piece, held);
         self.again = Some((piece, file));
         r
     }
@@ -789,8 +788,6 @@ struct Held {
     len: usize,
     /// Whether it is a block of a group of puts ([FLAG_GROUP])
     group: bool,
-    /// Its CRC, the last 4 bytes: bytes read again with another are not this block
-    crc: [u8; 4],
     /// Its number in its session: with the session, which block it is, also after a seal
     seq: u64,
     session: SessionTag,
@@ -798,45 +795,32 @@ struct Held {
 
 impl Held {
     fn of(offset: u64, block: &BlockBuf) -> Self {
-        let bytes = block.bytes();
-        let mut crc = [0u8; 4];
-        if let Some(tail) = bytes.len().checked_sub(4).and_then(|at| bytes.get(at..)) {
-            crc.copy_from_slice(tail);
-        }
         Self {
             offset,
-            len: bytes.len(),
+            len: block.bytes().len(),
             group: block.block().flags & FLAG_GROUP != 0,
-            crc,
             seq: block.block().seq,
             session: block.block().session,
         }
     }
 }
 
-/// The block `held` of `file`, read again: an error when other bytes lie there now (damage, or a writer that wrote
-/// there since).
-fn read_held<F: FollowedFile>(file: &F, held: Held) -> Result<BlockBuf, FollowError> {
-    let block = read_block(file, held)?;
-    if Held::of(held.offset, &block).crc != held.crc {
-        return Err(invalid(format!(
-            "the block held at byte {} changed",
-            held.offset
-        )));
-    }
-    Ok(block)
-}
-
-/// The block of `file` that lies where `held` does.
-fn read_block<F: FollowedFile>(file: &F, held: Held) -> Result<BlockBuf, FollowError> {
+/// The block `held` of `file`, the file of piece `piece`, read again: [FollowError::Replaced] when another block lies
+/// there now, or none.
+///
+/// Its session and seq say which block it is. Its CRC doesn't: a seal writes the same block with other checks.
+fn read_same<F: FollowedFile>(file: &F, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
     let mut bytes = vec![0u8; held.len];
-    ReadFrom::new(file, held.offset).read_exact(&mut bytes)?;
+    match ReadFrom::new(file, held.offset).read_exact(&mut bytes) {
+        Err(e) if e.kind() == ErrorKind::UnexpectedEof => {
+            return Err(FollowError::Replaced { piece });
+        }
+        read => read?,
+    }
     BlockBuf::new(bytes)
-        .map_err(|e| invalid(format!("the block held at byte {}: {e}", held.offset)))
-}
-
-fn invalid(what: String) -> FollowError {
-    FollowError::Io(std::io::Error::new(ErrorKind::InvalidData, what))
+        .ok()
+        .filter(|b| (b.block().seq, b.block().session) == (held.seq, held.session))
+        .ok_or(FollowError::Replaced { piece })
 }
 
 /// Whether a resume after a crash right after `block` takes it back ([TapeWriter::resume_on]): puts that belong with
