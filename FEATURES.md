@@ -1027,6 +1027,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.
 - Lives in: `ww_tape_remote`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `book.rs`), over a home in memory.
+- Docs: [Tapes on another machine](docs/remote.md).
 - Missing: followers and mapped reads over a remote source; a start while the other machine is not reached.
 
 ## Files and locks (`FS`)
@@ -1089,6 +1090,7 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - `ww_tape_fs::positional` holds the reads and writes at an offset that the cache shares with `FileSink`.
 - Lives in: `ww_tape_remote::cache`, `ww_tape_fs::positional`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`cache.rs`, `crashes.rs`, `eviction.rs`).
+- Docs: [What is on the disk](docs/remote.md#what-is-on-the-disk).
 - Missing: on Windows the block file is not marked sparse, so it may take more disk than the limit.
 
 ## Codecs (`CODEC`)
