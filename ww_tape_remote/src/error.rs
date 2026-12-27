@@ -23,7 +23,7 @@ pub enum RemoteError {
         link: Option<TransportError>,
     },
     /// The home gives no bytes of this file: [TransportError::Gone] or [TransportError::Refused]. When a folder is
-    /// opened, any reason why the home didn't list its files.
+    /// opened, a home that refuses to list its files; for a file, also a home that has not listed them yet.
     Transport(TransportError),
     /// The read ends at `end`, past the file's length `len`.
     PastEnd { end: u64, len: u64 },

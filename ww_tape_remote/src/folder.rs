@@ -140,6 +140,7 @@ pub(crate) struct Threads(Arc<Shared>);
 impl Drop for Threads {
     fn drop(&mut self) {
         self.0.with(|s| s.stop = true);
+        self.0.keep_list();
     }
 }
 
@@ -155,18 +156,34 @@ pub struct RemoteFolder {
 
 impl RemoteFolder {
     /// Ask the home for its files and start to read them. It waits for the home's first answer.
+    ///
+    /// When the home is not reached, the folder opens with the files the cache last kept a list of, or with none, and
+    /// goes on asking: [Self::link_error] says why, and [News::Listed] comes with the home's first listing. What was
+    /// read before still reads. Such a file has the length up to which it was read, which grows as usual once the home
+    /// is back.
     pub fn open(
         transport: impl Transport,
         cache: &BlockCache,
         options: RemoteOptions,
     ) -> Result<Self, RemoteError> {
-        let listing = checked(guarded(|| transport.list()))?;
+        let retry_after = options.retry_after;
+        let state = match checked(guarded(|| transport.list())) {
+            Ok(listing) => State::new(listing),
+            // the home answered, and will not or can't give a list
+            Err(error) if !error.passes() || matches!(error, TransportError::Listing(_)) => {
+                return Err(error.into());
+            }
+            Err(error) => {
+                let kept = cache.kept_listing(&options.scope)?;
+                State::unlisted(kept.unwrap_or_default(), error, next_try(retry_after))
+            }
+        };
         let workers = options.in_flight_max.get();
         let shared = Arc::new(Shared {
             transport: Box::new(transport),
             cache: cache.clone(),
             options,
-            state: Mutex::new(State::new(listing)),
+            state: Mutex::new(state),
             work: Condvar::new(),
             arrived: Condvar::new(),
         });
@@ -179,7 +196,7 @@ impl RemoteFolder {
         Ok(Self { shared, threads })
     }
 
-    /// The home's files as it last listed them.
+    /// The home's files as it last listed them, also before this folder was opened ([Self::open]).
     pub fn listing(&self) -> Arc<Listing> {
         self.shared.lock().listing.clone()
     }
@@ -194,33 +211,38 @@ impl RemoteFolder {
 
     /// The file `name` as the home has it now, read as `reading` says.
     ///
-    /// It opens the file's place in the cache and fetches nothing.
+    /// It opens the file's place in the cache and fetches nothing. While the home has not listed its files yet, a name
+    /// the cache knows nothing of is a [RemoteError::Transport] with the reason, not a [RemoteError::NotListed].
     ///
     /// # Panics
     ///
     /// When `reading` holds a [View] of another folder.
     pub fn file(&self, name: &str, reading: Reading) -> Result<RemoteFile, RemoteError> {
         let listing = self.listing();
-        let listed = listing
-            .file(name)
-            .ok_or_else(|| RemoteError::NotListed(name.to_owned()))?;
-        let there = self.shared.with(|s| s.open_file(name, &listed.generation));
-        let open = match there {
-            Some(open) => open,
-            None => {
-                let shared = &self.shared;
-                let scope = &shared.options.scope;
-                let fresh = Arc::new(OpenFile {
-                    no: shared.with(State::number),
-                    name: name.to_owned(),
-                    generation: listed.generation.clone(),
-                    entry: shared.cache.entry(scope, name, &listed.generation)?,
-                    shared: shared.clone(),
-                });
-                shared.with(|s| s.add(&fresh, listed.len, listed.closed))
-            }
+        let listed = listing.file(name).ok_or_else(|| self.not_listed(name))?;
+        let shared = &self.shared;
+        let there = shared.with(|s| s.open_file(name, &listed.generation));
+        let open = if let Some(open) = there {
+            open
+        } else {
+            let scope = &shared.options.scope;
+            let fresh = Arc::new(OpenFile {
+                no: shared.with(State::number),
+                name: name.to_owned(),
+                generation: listed.generation.clone(),
+                entry: shared.cache.entry(scope, name, &listed.generation)?,
+                shared: shared.clone(),
+            });
+            shared.with(|s| s.add(&fresh, listed.len, listed.closed))
         };
         Ok(RemoteFile::new(open, self.threads.clone(), reading))
+    }
+
+    fn not_listed(&self, name: &str) -> RemoteError {
+        match self.shared.lock().why_unlisted() {
+            Some(error) => RemoteError::Transport(error.clone()),
+            None => RemoteError::NotListed(name.to_owned()),
+        }
     }
 
     /// A new view: who asks in [Reading::Present].
@@ -293,6 +315,19 @@ fn checked(listing: Result<Listing, TransportError>) -> Result<Listing, Transpor
     Ok(listing)
 }
 
+/// When a transport may be asked again after a failure now.
+fn next_try(retry_after: Duration) -> Instant {
+    let now = Instant::now();
+    now.checked_add(retry_after).unwrap_or(now)
+}
+
+/// What a fetching thread does next.
+enum Work {
+    Fetch(Job),
+    /// Keep the list of files, which changed.
+    KeepList,
+}
+
 /// Neighbouring blocks fetched in one request.
 struct Request {
     blocks: Range<u64>,
@@ -322,7 +357,9 @@ impl Shared {
         self.work.notify_all();
         self.arrived.notify_all();
         if let Some(tell) = &self.options.on_news {
-            news.iter().for_each(|n| tell(n));
+            for n in &news {
+                tell(n);
+            }
         }
         out
     }
@@ -423,6 +460,11 @@ impl Shared {
                 if sole && file.entry.cuts() == cuts {
                     state.set_here(file.no, block, wide(bytes.len()));
                 }
+                let list_waits = state.list_waits();
+                drop(state);
+                if list_waits {
+                    self.work.notify_all();
+                }
                 return Some(bytes);
             }
             Loaded::Damaged => {
@@ -441,24 +483,37 @@ impl Shared {
 
     /// A fetching thread.
     fn work(&self) {
-        while let Some(job) = self.next_job() {
-            self.fetch_job(&job);
+        while let Some(work) = self.next_work() {
+            match work {
+                Work::Fetch(job) => self.fetch_job(&job),
+                Work::KeepList => self.keep_list(),
+            }
         }
     }
 
-    /// The next blocks to fetch, waited for; None at the end.
-    fn next_job(&self) -> Option<Job> {
+    /// Keep the list of files in the cache, when it changed. A disk that refuses costs only an open while the home is
+    /// not reached, and the next change tries again.
+    fn keep_list(&self) {
+        let newest = || self.lock().take_list();
+        self.cache.keep_listing(&self.options.scope, newest).ok();
+    }
+
+    /// What to do next, waited for; None at the end.
+    fn next_work(&self) -> Option<Work> {
         let blocks_max = (self.options.request_len_max.get() / BLOCK).max(1);
         let mut state = self.lock();
         loop {
             if state.stop {
                 return None;
             }
+            if state.list_waits() {
+                return Some(Work::KeepList);
+            }
             let pause = state.pause(Instant::now());
             if pause.is_none()
                 && let Some(job) = state.take_job(blocks_max)
             {
-                return Some(job);
+                return Some(Work::Fetch(job));
             }
             #[expect(clippy::expect_used, reason = "as in lock")]
             let woken = match pause {
@@ -495,7 +550,7 @@ impl Shared {
                     self.keep(file, request, &bytes);
                 }
                 Err(error) => {
-                    let until = self.next_try();
+                    let until = next_try(self.options.retry_after);
                     self.with(|s| s.failed(file.no, request.blocks, error, until));
                 }
             }
@@ -570,17 +625,11 @@ impl Shared {
         }
     }
 
-    /// When the transport may be asked again after a failure now.
-    fn next_try(&self) -> Instant {
-        let now = Instant::now();
-        now.checked_add(self.options.retry_after).unwrap_or(now)
-    }
-
     // the home
 
     /// The thread that hears of changes.
     fn watch(&self) {
-        let mut anew = false;
+        let mut anew = self.lock().why_unlisted().is_some();
         loop {
             let (stop, seen) = {
                 let state = self.lock();
@@ -601,7 +650,7 @@ impl Shared {
                 Ok(Some(listing)) => self.with(|s| s.listed(listing)),
                 Ok(None) => self.with(State::link_up),
                 Err(error) => {
-                    let until = self.next_try();
+                    let until = next_try(self.options.retry_after);
                     self.with(|s| s.link_down(error, until));
                     drop(self.wait_while(self.options.retry_after, |_| true));
                 }

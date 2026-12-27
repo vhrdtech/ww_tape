@@ -12,7 +12,7 @@ use ww_tape_remote::{
     RemoteOptions, Transport, TransportError,
 };
 
-use super::{same, scratch, tape};
+use super::{remove, same, scratch, tape};
 
 /// The calls the page's transport makes to the other machine; here they read a folder of this one.
 struct Connection {
@@ -98,14 +98,15 @@ fn the_page_reads_a_tape_of_another_machine() {
     let lane = folder.view();
     let drawn = file.reading(Reading::Present(lane));
     let mut head = [0; 4096];
-    match ww_tape::ByteSource::read_at(&drawn, 0, &mut head) {
-        Ok(()) => {} // draw it
-        // draw a placeholder: the bytes are on their way
-        Err(RemoteError::NotHere { .. }) => {}
+    let picture = match ww_tape::ByteSource::read_at(&drawn, 0, &mut head) {
+        Ok(()) => "the tape",
+        // the bytes are on their way
+        Err(RemoteError::NotHere { .. }) => "a placeholder",
         Err(error) => panic!("{error}"),
-    }
+    };
     // --8<-- [end:present]
+    assert_eq!(picture, "the tape");
     same(&head, &bytes[..head.len()], "the head, which verify read");
     std::fs::remove_dir_all(home).unwrap();
-    std::fs::remove_dir_all(cache_dir).unwrap();
+    remove(cache_dir);
 }

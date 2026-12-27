@@ -8,8 +8,8 @@ use ww_tape_fs::positional::{read_file_at, write_file_at};
 
 use super::home::Home;
 use super::{
-    BLOCK, WAIT, entries, open, options, read_all, read_block, same, scratch, small, wait_closed,
-    wait_free,
+    BLOCK, WAIT, entries, open, options, read_all, read_block, remove, same, scratch, small,
+    wait_closed, wait_free,
 };
 
 /// Bytes of the head of `hashes` and of each record after it.
@@ -116,7 +116,7 @@ fn damage_at_any_block_is_fetched_again() {
             assert_eq!(read_and_close(&home, &dir, &bytes, &what), 0, "{what}");
         }
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A cache cut at any block while the file is open and every block was checked: a block past the cut is fetched
@@ -138,7 +138,7 @@ fn a_cut_while_open_never_reads_as_zeros() {
             let what = format!("cut at block {block}, read {k}");
             same(&read_all(&file).unwrap(), &bytes, &what);
         }
-        std::fs::remove_dir_all(dir).unwrap();
+        remove(dir);
     }
 }
 
@@ -155,7 +155,7 @@ fn a_second_window_reads_what_is_here() {
     assert_eq!(folder.stats().fetched.get(), bytes.len() as u64);
     drop(first);
     same(&read_all(&second).unwrap(), &bytes, "the second alone");
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// Two programs with one cache, as two folders opened on it are: the second reads what the first kept, keeps nothing
@@ -193,7 +193,7 @@ fn a_second_program_keeps_nothing_until_the_first_is_gone() {
     assert_eq!(second.stats().not_kept, 1);
     assert_eq!(cache.usage().unwrap().kept.get(), 3 * BLOCK);
     same(&read_all(&two).unwrap(), &bytes, "the whole");
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A program that doesn't keep the blocks checks them at each read: a hole made after it first read them, and covered
@@ -213,7 +213,7 @@ fn a_second_program_never_reads_a_hole_as_zeros() {
     damage(&entries(&dir)[0], 1, len, Damage::Hole);
     same(&read_all(&two).unwrap(), &bytes, "over a hole");
     assert_eq!(second.stats().fetched.get(), len - BLOCK);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// The same name in another scope, and another file of the same bytes' length, never share a block.
@@ -240,7 +240,7 @@ fn scopes_and_names_have_places_of_their_own() {
         same(&read(&second, "a"), &other, "two's a");
     }
     assert_eq!(entries(&dir).len(), 3);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// An empty file has nothing to fetch.
@@ -252,6 +252,6 @@ fn an_empty_file_reads() {
     let file = folder.file("a", WAIT).unwrap();
     assert_eq!(file.size().unwrap(), 0);
     file.read_at(0, &mut []).unwrap();
-    assert!(home.asked().is_empty());
-    std::fs::remove_dir_all(dir).unwrap();
+    assert_eq!(home.asked(), []);
+    remove(dir);
 }

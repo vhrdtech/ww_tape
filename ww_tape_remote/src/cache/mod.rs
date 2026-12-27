@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! folder.lock      held for each change of the folder: an open, a block kept, an eviction
+//! list-<64 hex digits>  the files of one scope as last listed ([list])
 //! totals           the bytes kept and the next use number
 //! <64 hex digits>/ one generation of one file, named by a hash of who has it, its name and its generation
 //!     blocks       the file's bytes at their own offsets, sparse
@@ -20,6 +21,7 @@
 //! open files are left, the block isn't kept. Uses are numbered, so no clock decides the order.
 
 pub(crate) mod entry;
+pub(crate) mod list;
 
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -123,12 +125,15 @@ impl BlockCache {
         Ok(use_of(&self.hold()?.scan()?))
     }
 
-    /// Remove every file that nobody has open, and say what is left.
+    /// Remove every file that nobody has open and the lists of files, and say what is left.
+    ///
+    /// A folder open now keeps its list again at the next change.
     pub fn clear(&self) -> Result<CacheUse, CacheError> {
         let held = self.hold()?;
         for found in held.scan()? {
-            held.remove(&found.dir)?;
+            remove(&held, &found.dir)?;
         }
+        list::remove_lists(&held)?;
         let left = held.scan()?;
         held.set_totals(totals_of(&left))?;
         Ok(use_of(&left))
@@ -287,7 +292,7 @@ impl Held<'_> {
             if totals.kept.saturating_add(more) <= self.cache.limit {
                 break;
             }
-            if self.remove(&file.dir)? {
+            if remove(self, &file.dir)? {
                 totals.kept = totals.kept.saturating_sub(file.kept);
             }
         }
@@ -316,19 +321,19 @@ impl Held<'_> {
         self.set_totals(totals)?;
         Ok(true)
     }
+}
 
-    /// Remove the file in `dir` unless someone has it open; whether it is gone.
-    fn remove(&self, dir: &Path) -> Result<bool, CacheError> {
-        let path = dir.join(entry::OPEN_LOCK);
-        let lock = open_or_create(&path)?;
-        if !try_alone(&lock, &path)? {
-            return Ok(false);
-        }
-        // closed before the folder goes, as Windows asks; an open waits for the folder's lock, held here
-        drop(lock);
-        // a file that can't be removed stays counted, and the next one is tried
-        Ok(std::fs::remove_dir_all(dir).is_ok())
+/// Remove the file in `dir` of the folder `_held` unless someone has it open; whether it is gone.
+fn remove(_held: &Held<'_>, dir: &Path) -> Result<bool, CacheError> {
+    let path = dir.join(entry::OPEN_LOCK);
+    let lock = open_or_create(&path)?;
+    if !try_alone(&lock, &path)? {
+        return Ok(false);
     }
+    // closed before the folder goes, as Windows asks; an open waits for the folder's lock, held here
+    drop(lock);
+    // a file that can't be removed stays counted, and the next one is tried
+    Ok(std::fs::remove_dir_all(dir).is_ok())
 }
 
 /// The file of the cache in `dir`, with the bytes its records count. One that doesn't read counts what did.

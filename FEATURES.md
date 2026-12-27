@@ -1016,7 +1016,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
   head read once.
 - Docs: [Reading](docs/reading.md), [Reading by position](docs/format.md#reading-by-position).
 
-### 🚧 READ-14 remote-file-source
+### ✅ READ-14 remote-file-source
 
 - `ww_tape_remote::RemoteFile` is a `ByteSource` over a file of another machine, through a `Transport` the application
   implements: list, wait for a change, fetch a range. The crate names no network and no async runtime.
@@ -1025,10 +1025,12 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
 - A new length is shown once its bytes are here, and only the new bytes are fetched.
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.
+- A folder opens while the other machine is not reached, from the list of files kept in the cache; what was read
+  before still reads, at the length up to which it was read.
 - Lives in: `ww_tape_remote`.
-- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `book.rs`), over a home in memory.
+- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
 - Docs: [Tapes on another machine](docs/remote.md).
-- Missing: followers and mapped reads over a remote source; a start while the other machine is not reached.
+- Open: followers and mapped reads over a remote source.
 
 ## Files and locks (`FS`)
 
@@ -1078,7 +1080,7 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - Tested: `piece_labels.rs`.
 - Refs: logweaver's pieces per day (CAP-22), eventfull's piece files.
 
-### 🚧 FS-6 block-cache-on-disk
+### ✅ FS-6 block-cache-on-disk
 
 - `ww_tape_remote::BlockCache` keeps blocks of 256 KiB in a sparse file per file and generation, with a BLAKE3 hash and
   a length per block in a side file.
@@ -1091,7 +1093,7 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - Lives in: `ww_tape_remote::cache`, `ww_tape_fs::positional`.
 - Tested: `ww_tape_tests/tests/it/remote/` (`cache.rs`, `crashes.rs`, `eviction.rs`).
 - Docs: [What is on the disk](docs/remote.md#what-is-on-the-disk).
-- Missing: on Windows the block file is not marked sparse, so it may take more disk than the limit.
+- Open: on Windows the block file is not marked sparse, so it may take more disk than the limit.
 
 ## Codecs (`CODEC`)
 

@@ -12,7 +12,8 @@ use ww_tape_remote::{
 
 use super::home::{Fault, Home};
 use super::{
-    BLOCK, WAIT, block_range, open, options, read_all, read_block, same, scratch, small, tape,
+    BLOCK, WAIT, block_range, open, options, read_all, read_block, remove, same, scratch, small,
+    tape,
 };
 
 /// The tape in `src` reads as the one in `bytes`: its pieces, their blocks and their hashes.
@@ -77,7 +78,7 @@ fn a_tape_is_the_file_at_any_order_of_arrival() {
         same(&read_all(&present).unwrap(), bytes, "the whole");
         same_tape(present, bytes);
         assert_eq!(folder.stats().fetched.get(), len, "each byte came once");
-        std::fs::remove_dir_all(dir).unwrap();
+        remove(dir);
     }
 }
 
@@ -99,7 +100,7 @@ fn a_tape_opens_through_waiting_reads() {
         "the whole",
     );
     assert_eq!(folder.stats().fetched.get(), bytes.len() as u64);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A fetch that fails twice at any block costs only the tries. A short or a long answer counts as a failure.
@@ -117,7 +118,7 @@ fn a_failure_at_any_block_never_gives_a_wrong_byte() {
             let what = format!("{fault:?} at block {block}");
             same(&read_all(&file).unwrap(), &bytes, &what);
             assert_eq!(folder.stats().fetched.get(), len, "{what}");
-            std::fs::remove_dir_all(dir).unwrap();
+            remove(dir);
         }
     }
 }
@@ -158,7 +159,7 @@ fn a_home_that_gives_no_more_is_told_at_once() {
             home.touch();
             folder.wait_listing(seen, super::LONG);
             same(&read_all(&file).unwrap(), &bytes, "after the next listing");
-            std::fs::remove_dir_all(dir).unwrap();
+            remove(dir);
         }
     }
 }
@@ -193,7 +194,7 @@ fn a_transport_that_stops_at_any_block_ends_at_the_deadline() {
         }
         home.open_gate();
         same(&read_all(&file).unwrap(), &bytes, "once it goes on");
-        std::fs::remove_dir_all(dir).unwrap();
+        remove(dir);
     }
 }
 
@@ -233,7 +234,7 @@ fn a_present_read_never_waits() {
         same(&reader.join().unwrap(), &bytes, "the waiting reader");
         same(&read_all(&file).unwrap(), &bytes, "the present one");
     });
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// The newest ask goes first, and what no view wants any more is not fetched.
@@ -251,7 +252,7 @@ fn what_is_shown_now_goes_first() {
             !file
                 .ask(view, block_range(block, bytes.len() as u64))
                 .unwrap()
-        )
+        );
     };
     ask(&renewed, 0);
     home.wait_asked(1);
@@ -266,7 +267,7 @@ fn what_is_shown_now_goes_first() {
     read_block(&file.reading(WAIT), 2).unwrap();
     let blocks: Vec<u64> = home.asked().iter().map(|r| r.start / BLOCK).collect();
     assert_eq!(blocks, [0, 3, 2]);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// Neighbours go in one request, up to the length set.
@@ -286,7 +287,7 @@ fn neighbours_go_in_one_request() {
     let file = folder.file("a", WAIT).unwrap();
     same(&read_all(&file).unwrap(), &bytes, "the whole");
     assert_eq!(home.asked(), [0..3 * BLOCK, 3 * BLOCK..bytes.len() as u64]);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A deadline that passes while the home is not reached says why. Once it is reached again, reads go on by
@@ -335,7 +336,7 @@ fn a_lost_link_is_told_and_comes_back() {
     let told = told.lock().unwrap();
     assert!(told.contains(&News::Arrived("a".to_owned())), "{told:?}");
     drop(told);
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A read past the end and a name the home doesn't list are errors of their own.
@@ -356,7 +357,7 @@ fn a_read_past_the_end_is_refused() {
         folder.file("b", WAIT).map(drop),
         Err(RemoteError::NotListed(name)) if name == "b"
     ));
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }
 
 /// A listing past a cap, or with a name twice, is refused before anything is made of it.
@@ -399,5 +400,5 @@ fn a_listing_past_the_caps_is_refused() {
             "{refused:?}"
         );
     }
-    std::fs::remove_dir_all(dir).unwrap();
+    remove(dir);
 }

@@ -9,6 +9,7 @@ mod crashes;
 mod eviction;
 mod growth;
 mod home;
+mod offline;
 mod reads;
 
 use std::num::NonZeroUsize;
@@ -104,6 +105,14 @@ fn same(got: &[u8], want: &[u8], what: &str) {
     assert_eq!(got.len(), want.len(), "{what}: length");
     let differs = got.iter().zip(want).position(|(a, b)| a != b);
     assert_eq!(differs, None, "{what}: the first byte that differs");
+}
+
+/// Remove a test's scratch folder. A folder still open keeps its list of files on a thread of its own, so the
+/// directory is taken from under its name first: nothing is created in it while it is removed.
+fn remove(dir: PathBuf) {
+    let gone = dir.with_extension("gone");
+    std::fs::rename(&dir, &gone).unwrap();
+    std::fs::remove_dir_all(&gone).unwrap();
 }
 
 /// The folders of the cache's files.

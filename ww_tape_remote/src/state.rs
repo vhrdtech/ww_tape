@@ -9,8 +9,9 @@ use std::sync::{Arc, Weak};
 use std::time::Instant;
 
 use crate::blocks::{BLOCK, len_in, wide};
+use crate::cache::list::ReadHere;
 use crate::folder::{FileStatus, News, OpenFile, RemoteStats, Standing};
-use crate::transport::{Generation, Listing, TransportError};
+use crate::transport::{Generation, ListedFile, Listing, TransportError};
 
 /// The most blocks held in memory because the cache doesn't keep them, 32 MiB: those of a file another process keeps,
 /// or of a cache with no room. The blocks a waiting reader is about to take come on top.
@@ -111,6 +112,12 @@ pub(crate) struct State {
     /// The blocks in memory that nobody waits for and the cache lacks, the oldest first.
     spare: VecDeque<Key>,
     pub(crate) listing: Arc<Listing>,
+    /// The home has not listed its files yet, for this reason: `listing` is the one kept in the cache.
+    unlisted: Option<TransportError>,
+    /// The files whose end is in the cache, as they were shown.
+    read_here: ReadHere,
+    /// The list kept in the cache is older than `listing` or `read_here`.
+    list_changed: bool,
     down: Option<Down>,
     numbers: u64,
     /// Grows with everything a waiting reader may wait for.
@@ -123,6 +130,7 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// The home listed its files as `listing`.
     pub(crate) fn new(listing: Listing) -> Self {
         Self {
             files: BTreeMap::new(),
@@ -131,12 +139,74 @@ impl State {
             memory: BTreeMap::new(),
             spare: VecDeque::new(),
             listing: Arc::new(listing),
+            unlisted: None,
+            read_here: ReadHere::new(),
+            list_changed: true,
             down: None,
             numbers: 0,
             arrivals: 0,
             stats: RemoteStats::default(),
             news: Vec::new(),
             stop: false,
+        }
+    }
+
+    /// The home is not reached because of `error`, and `listing` is what the cache kept.
+    pub(crate) fn unlisted(listing: Listing, error: TransportError, until: Instant) -> Self {
+        Self {
+            unlisted: Some(error.clone()),
+            down: Some(Down { error, until }),
+            ..Self::new(listing)
+        }
+    }
+
+    /// Why the home has not listed its files since the folder was opened; None once it has.
+    pub(crate) fn why_unlisted(&self) -> Option<&TransportError> {
+        self.unlisted.as_ref()
+    }
+
+    /// Whether the list of files is to be kept anew.
+    pub(crate) fn list_waits(&self) -> bool {
+        self.list_changed && self.unlisted.is_none()
+    }
+
+    /// The list of files to keep, when it changed since it was last taken.
+    pub(crate) fn take_list(&mut self) -> Option<(Arc<Listing>, ReadHere)> {
+        if !self.list_waits() {
+            return None;
+        }
+        self.list_changed = false;
+        Some((self.listing.clone(), self.read_here.clone()))
+    }
+
+    /// Note file `no` as it is shown, when its last bytes are in the cache: a tape is opened from its end, so this is
+    /// how it opens while the home is not reached.
+    fn note_end(&mut self, no: FileNo) {
+        let Some(file) = self.files.get(&no) else {
+            return;
+        };
+        let FileStatus {
+            len,
+            closed,
+            standing,
+        } = file.status;
+        let block = len.saturating_sub(1) / BLOCK;
+        let here = match file.known.get(&block) {
+            Some(Known::Here(there)) => *there >= len_in(block, len),
+            _ => false,
+        };
+        if !here || standing != Standing::Current {
+            return;
+        }
+        let read = ListedFile {
+            name: file.name.clone(),
+            generation: file.generation.clone(),
+            len,
+            closed,
+        };
+        if self.read_here.get(&file.name) != Some(&read) {
+            self.read_here.insert(file.name.clone(), read);
+            self.list_changed = true;
         }
     }
 
@@ -247,6 +317,7 @@ impl State {
                 *known = Known::Here(len);
             }
         }
+        self.note_end(no);
     }
 
     /// A reader found nothing on the disk. What a request learned meanwhile stands.
@@ -513,9 +584,13 @@ impl State {
     /// The home's files are now those of `listing`, which was checked.
     pub(crate) fn listed(&mut self, listing: Listing) {
         self.link_up();
+        self.unlisted = None;
+        self.list_changed = true;
         self.listing = Arc::new(listing);
         self.news.push(News::Listed);
         let listing = self.listing.clone();
+        self.read_here
+            .retain(|name, _| listing.file(name).is_some());
         let open: Vec<FileNo> = self.files.keys().copied().collect();
         for no in open {
             self.compare(no, &listing);
@@ -582,6 +657,7 @@ impl State {
                 file.growth = None;
                 self.news.push(News::Changed(file.name.clone()));
                 self.arrived_something();
+                self.note_end(no);
                 // the home may have gone on meanwhile
                 continue;
             }

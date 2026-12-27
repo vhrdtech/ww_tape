@@ -4,7 +4,8 @@ use std::path::Path;
 
 use super::home::Home;
 use super::{
-    BLOCK, WAIT, entries, open, options, read_all, read_block, same, scratch, small, wait_closed,
+    BLOCK, WAIT, entries, open, options, read_all, read_block, remove, same, scratch, small,
+    wait_closed,
 };
 
 /// The two files of an entry.
@@ -40,7 +41,9 @@ fn torn(before: &[u8], after: &[u8]) -> [Vec<u8>; 4] {
     let mut half = after[..middle].to_vec();
     half.extend(before.iter().skip(middle));
     let mut zeros = after.to_vec();
-    changed.iter().for_each(|&k| zeros[k] = 0);
+    for k in changed {
+        zeros[k] = 0;
+    }
     [before.to_vec(), after.to_vec(), half, zeros]
 }
 
@@ -87,7 +90,7 @@ fn a_crash_while_any_block_is_kept_never_gives_a_wrong_byte() {
         let before = keep_first(&home, &dir, block);
         let after = keep_first(&home, &dir, block + 1);
         every_crash_reads(&dir, &home, &before, &after, &bytes);
-        std::fs::remove_dir_all(dir).unwrap();
+        remove(dir);
     }
 }
 
@@ -109,6 +112,6 @@ fn a_crash_while_a_block_grows_never_gives_a_wrong_byte() {
             "only the new bytes"
         );
         every_crash_reads(&dir, &home, &before, &after, &bytes[..grown as usize]);
-        std::fs::remove_dir_all(dir).unwrap();
+        remove(dir);
     }
 }

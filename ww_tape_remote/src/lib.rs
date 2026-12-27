@@ -22,6 +22,8 @@
 //! - **A replaced file stays what it was.** It is a new [Generation] with a place of its own in the cache; the old one
 //!   reads on as far as it is here ([Standing::Replaced]).
 //! - **An error of the link is no damage** ([RemoteError]).
+//! - **What was read before reads without the home**, also in a folder opened while it is not reached
+//!   ([RemoteFolder::open]): the cache keeps the list of files too.
 //!
 //! # Order
 //!

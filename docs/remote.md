@@ -71,6 +71,14 @@ never goes. When open files fill the whole limit, new parts stay in memory, up t
 Two programs may share one folder. When both open the same file, one of them keeps new parts, and the other reads what
 is there.
 
+## When the other machine is not reached
+
+The cache also keeps the list of files that the home gave last. An application may therefore start while the network
+is down, and every part that a reader saw before still reads. A file opens at the length up to which it was read
+here. [`RemoteFolder::link_error`] says why the home is not reached.
+
+The crate keeps asking for the list. When the home answers, the files grow to their new length by themselves.
+
 ## A file that grows
 
 A file at the home may still grow. The crate fetches the new bytes first and shows the new length afterwards. A reader
