@@ -50,7 +50,7 @@ fn a_growth_is_shown_once_its_bytes_are_here() {
     let mut new = home.asked().split_off(asked);
     new.sort_by_key(|r| r.start);
     assert_eq!(new, [from..2 * BLOCK, 2 * BLOCK..3 * BLOCK, 3 * BLOCK..to]);
-    remove(dir);
+    remove(&dir);
 }
 
 /// A close with no new bytes is shown and fetches nothing.
@@ -68,7 +68,7 @@ fn a_close_alone_is_shown() {
     let status = next(&file, &seen);
     assert_eq!((status.len, status.closed), (seen.len, true));
     assert_eq!(home.asked(), []);
-    remove(dir);
+    remove(&dir);
 }
 
 /// A growth of more blocks than are asked for at once is shown as one.
@@ -87,7 +87,7 @@ fn a_long_growth_is_shown_as_one() {
     home.shut();
     let present = file.reading(Reading::Present(folder.view()));
     same(&read_all(&present).unwrap(), &bytes, "all of it");
-    remove(dir);
+    remove(&dir);
 }
 
 /// A tape that grows reads as the file at every length shown, through failures at each of them, up to its close.
@@ -122,7 +122,7 @@ fn a_growing_tape_is_the_file_at_every_length() {
     assert!(seen.closed);
     same_tape(file, bytes);
     assert_eq!(folder.stats().fetched.get(), bytes.len() as u64);
-    remove(dir);
+    remove(&dir);
 }
 
 /// An unclosed tape reads as the bytes so far do.
@@ -155,7 +155,7 @@ fn a_growth_missed_while_the_link_was_down_comes() {
         &bytes,
         "after the link came back",
     );
-    remove(dir);
+    remove(&dir);
 }
 
 /// A home that says a file is shorter than it was is not believed: a byte once final stays.
@@ -172,7 +172,7 @@ fn a_file_never_gets_shorter() {
     folder.wait_listing(seen, LONG);
     assert_eq!(file.status(), status);
     same(&read_all(&file).unwrap(), &bytes, "after");
-    remove(dir);
+    remove(&dir);
 }
 
 /// A replaced file is another one: the old one reads on as far as it is here and never gives a new byte, and the name
@@ -209,7 +209,7 @@ fn a_replaced_file_stays_what_it_was() {
     );
     same(&read_block(&file, 1).unwrap(), &block(&old, 1), "still");
     assert_eq!(entries(&dir).len(), 2);
-    remove(dir);
+    remove(&dir);
 }
 
 /// A file removed at the home reads on as far as it is here.
@@ -229,5 +229,5 @@ fn a_removed_file_reads_on() {
         folder.file("a", WAIT).map(drop),
         Err(RemoteError::NotListed(_))
     ));
-    remove(dir);
+    remove(&dir);
 }

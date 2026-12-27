@@ -45,9 +45,9 @@ fn to_bytes<'a>(files: impl Iterator<Item = (&'a ListedFile, bool)>) -> Vec<u8> 
     for (file, read) in files {
         count = count.saturating_add(1);
         let numbers = [file.len, u64::from(file.closed), u64::from(read)];
-        numbers
-            .iter()
-            .for_each(|n| body.extend_from_slice(&n.to_le_bytes()));
+        for n in &numbers {
+            body.extend_from_slice(&n.to_le_bytes());
+        }
         for field in [file.name.as_bytes(), file.generation.as_bytes()] {
             body.extend_from_slice(&wide(field.len()).to_le_bytes());
             body.extend_from_slice(field);

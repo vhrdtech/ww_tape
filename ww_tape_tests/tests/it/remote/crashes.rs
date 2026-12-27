@@ -90,7 +90,7 @@ fn a_crash_while_any_block_is_kept_never_gives_a_wrong_byte() {
         let before = keep_first(&home, &dir, block);
         let after = keep_first(&home, &dir, block + 1);
         every_crash_reads(&dir, &home, &before, &after, &bytes);
-        remove(dir);
+        remove(&dir);
     }
 }
 
@@ -112,6 +112,6 @@ fn a_crash_while_a_block_grows_never_gives_a_wrong_byte() {
             "only the new bytes"
         );
         every_crash_reads(&dir, &home, &before, &after, &bytes[..grown as usize]);
-        remove(dir);
+        remove(&dir);
     }
 }

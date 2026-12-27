@@ -40,7 +40,9 @@ fn noise(seed: u8, len: u64) -> Vec<u8> {
         .update(&[seed])
         .finalize_xof()
         .fill(&mut out);
-    out.iter_mut().for_each(|b| *b |= 1);
+    for b in &mut out {
+        *b |= 1;
+    }
     out
 }
 
@@ -109,9 +111,9 @@ fn same(got: &[u8], want: &[u8], what: &str) {
 
 /// Remove a test's scratch folder. A folder still open keeps its list of files on a thread of its own, so the
 /// directory is taken from under its name first: nothing is created in it while it is removed.
-fn remove(dir: PathBuf) {
+fn remove(dir: &Path) {
     let gone = dir.with_extension("gone");
-    std::fs::rename(&dir, &gone).unwrap();
+    std::fs::rename(dir, &gone).unwrap();
     std::fs::remove_dir_all(&gone).unwrap();
 }
 

@@ -64,7 +64,7 @@ fn what_was_read_before_opens_without_the_home() {
     same(&read_all(&unread.reading(WAIT)).unwrap(), &other, "b");
     let unknown = folder.file("c", WAIT).map(drop);
     assert!(matches!(unknown, Err(RemoteError::NotListed(_))));
-    remove(dir);
+    remove(&dir);
 }
 
 /// A file that grew at the home since it was read opens at the length it was read at, whose end is here, and grows
@@ -96,7 +96,7 @@ fn a_file_opens_at_the_length_it_was_read_at() {
     let status = file.wait_status(&seen, LONG);
     assert_eq!((status.len, status.closed), (to, true));
     same(&read_all(&file).unwrap(), &bytes[..to as usize], "as it is");
-    remove(dir);
+    remove(&dir);
 }
 
 /// A growth followed here is kept with the list too, not only what an open found.
@@ -119,7 +119,7 @@ fn a_length_that_grew_here_is_kept() {
     let file = folder.file("a", WAIT).unwrap();
     assert!(file.status().closed);
     same(&read_all(&file).unwrap(), &bytes, "after");
-    remove(dir);
+    remove(&dir);
 }
 
 /// A file replaced at the home and not looked at since opens as the one that was read, and says so once the home is
@@ -156,7 +156,7 @@ fn a_replaced_file_opens_as_it_was_read() {
         &new,
         "the new one without the home",
     );
-    remove(dir);
+    remove(&dir);
 }
 
 /// With nothing kept a folder opens empty and waits for the home. Another scope's list is nothing kept.
@@ -183,7 +183,7 @@ fn a_folder_with_nothing_kept_opens_empty() {
         "a",
     );
     assert_eq!(file.size().unwrap(), bytes.len() as u64);
-    remove(dir);
+    remove(&dir);
 }
 
 /// A damaged list is none, and a clear leaves none.
@@ -220,5 +220,5 @@ fn a_damaged_or_cleared_list_is_not_opened() {
         }
         assert_eq!(open(&home, &dir, options(1)).listing().files, []);
     }
-    remove(dir);
+    remove(&dir);
 }

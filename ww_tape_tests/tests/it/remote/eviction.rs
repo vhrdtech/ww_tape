@@ -47,7 +47,7 @@ fn the_file_used_longest_ago_goes_first() {
     assert_eq!(read("a"), 0, "still kept");
     assert_eq!(read("c"), 0, "kept");
     assert_eq!(read("b"), 2 * BLOCK, "evicted before");
-    remove(dir);
+    remove(&dir);
 }
 
 /// The blocks kept stay under the limit after every read, whatever the order, and every read is right.
@@ -62,7 +62,7 @@ fn the_folder_stays_under_its_limit() {
         assert!(kept <= 5 * BLOCK, "{kept} bytes after read {k}");
         assert!(kept >= 2 * BLOCK, "the file just read is kept");
     }
-    remove(dir);
+    remove(&dir);
 }
 
 /// An open file is never evicted. With no room left a block is not kept, and reads all the same.
@@ -91,7 +91,7 @@ fn an_open_file_is_never_evicted() {
         0,
         "kept in the place of a"
     );
-    remove(dir);
+    remove(&dir);
 }
 
 /// The bytes of a replaced file go before those of any file still at the home.
@@ -114,7 +114,7 @@ fn a_replaced_file_goes_first() {
         0,
         "used longer ago than a"
     );
-    remove(dir);
+    remove(&dir);
 }
 
 /// A cache opened with a smaller limit is brought under it, and a clear leaves only what is open.
@@ -135,5 +135,5 @@ fn a_smaller_limit_and_a_clear_free_the_disk() {
     let before = folder.stats().fetched.get();
     same(&read_all(&open).unwrap(), &bytes_of("c"), "c");
     assert_eq!(folder.stats().fetched.get(), before, "it was open");
-    remove(dir);
+    remove(&dir);
 }

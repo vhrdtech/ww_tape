@@ -108,5 +108,5 @@ fn the_page_reads_a_tape_of_another_machine() {
     assert_eq!(picture, "the tape");
     same(&head, &bytes[..head.len()], "the head, which verify read");
     std::fs::remove_dir_all(home).unwrap();
-    remove(cache_dir);
+    remove(&cache_dir);
 }
