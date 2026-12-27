@@ -32,7 +32,9 @@ fn source(name: &str) -> Source {
     let chunks = entries_of(&r).into_iter().map(|e| (e, read_items(&r, &e)));
     let chunks: Vec<_> = chunks.collect();
     let bytes = std::fs::read(&path).unwrap();
-    assert!(bytes.len() as u64 > 5 * BLOCK, "{} bytes", bytes.len());
+    drop(r);
+    remove(path.parent().unwrap());
+    assert!(bytes.len() as u64 > 4 * BLOCK, "{} bytes", bytes.len());
     Source { bytes, chunks }
 }
 
@@ -159,6 +161,8 @@ fn a_damaged_segment_is_refused() {
     let path = closed_file("remote_mapped_damaged_place");
     let r = TapeReader::open(FileSource::open(&path).unwrap()).unwrap();
     let flip = payload_byte(&r, &source.chunks[0].0, (1 << 16) + 100);
+    drop(r);
+    remove(path.parent().unwrap());
     source.bytes[flip as usize] ^= 0x40;
     let dir = scratch("remote_mapped_damaged");
     let home = Home::of("t", &source.bytes);

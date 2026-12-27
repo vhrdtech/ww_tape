@@ -296,6 +296,8 @@ fn a_following_reader_sees_appended_chunks() {
     assert!(m.refresh().unwrap());
     assert!(m.reader().pieces()[0].is_closed());
     assert_eq!(m.sealed(), std::fs::metadata(&path).unwrap().len());
+    drop((m, early));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 #[test]
