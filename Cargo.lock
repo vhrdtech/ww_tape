@@ -1665,6 +1665,7 @@ dependencies = [
  "ww_tape_fs",
  "ww_tape_golden",
  "ww_tape_mux",
+ "ww_tape_remote",
  "ww_tape_summary",
  "ww_tape_testalloc",
 ]
