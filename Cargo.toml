@@ -62,6 +62,8 @@ libc = { version = "0.2", default-features = false }
 libm = { version = "0.2", default-features = false, features = ["arch"] }
 # exact: ww_tape lz4 payload columns must compress to the same bytes (ww_tape_codecs/src/lz4.rs)
 lz4_flex = { version = "=0.14.0", default-features = false, features = ["safe-decode", "checked-decode"] }
+# ww_tape's memory sinks: anonymous memory mapped outside the allocator's heap, through a safe call; only libc below it
+memmap2 = { version = "0.9", default-features = false }
 # example_ethernet's triage: the chunks of a piece decoded in parallel; never a dependency of a ww_tape library
 rayon = { version = "1.10", default-features = false }
 # ww_tape_fs on unix: a file sink's flock, the file system type of its file (fstatfs) and the mapped read's mmap
