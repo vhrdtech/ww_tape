@@ -472,6 +472,17 @@ impl<T: PieceStore> PieceChain<T> {
         self.cut
     }
 
+    /// Cut by `cut` from the next chunk or call of puts on: a store that moves from memory to a file while it is
+    /// written changes the size of its pieces so.
+    ///
+    /// Nothing is written and nothing is cut here. The limits of `cut` count for the whole piece being written, what
+    /// it holds already included, so a piece past them is cut before the next chunk or call of puts. An
+    /// [interval](CutPolicy::interval) counts from the start of that piece, or from its resume. A tape in memory keeps
+    /// the room it reserved for that piece; the next one reserves its room by `cut`.
+    pub fn set_cut_policy(&mut self, cut: CutPolicy) {
+        self.cut = cut;
+    }
+
     /// Sequence number of the piece being written.
     pub fn seq(&self) -> u64 {
         self.seq

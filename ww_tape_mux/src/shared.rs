@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
-    ChainPiece, CloseReason, ColumnSpec, Definitions, DescribeError, ItemHash, PieceStore,
-    PiecesLeft, TrackFacts, TrackNum, WriteError,
+    ChainPiece, CloseReason, ColumnSpec, CutPolicy, Definitions, DescribeError, ItemHash,
+    PieceStore, PiecesLeft, TrackFacts, TrackNum, WriteError,
 };
 
 use crate::MuxStats;
@@ -156,9 +156,14 @@ pub(crate) enum Work<T: PieceStore> {
     Stop,
 }
 
-/// A call on the chain itself, in line with the units: a cut, a removal, a call on its store, a flush.
+/// A call on the chain itself, in line with the units: a cut, another cut policy, a removal, a call on its store, a flush.
 pub(crate) enum Control<T: PieceStore> {
     Cut {
+        reply: Done<T::Error>,
+    },
+    /// Another policy for the cuts from now on ([ww_tape::PieceChain::set_cut_policy]).
+    CutPolicy {
+        cut: CutPolicy,
         reply: Done<T::Error>,
     },
     /// Closed pieces removed on purpose ([ww_tape::PieceChain::remove]).

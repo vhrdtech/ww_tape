@@ -6,6 +6,15 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `PieceChain::set_cut_policy` and `TapeMux::set_cut_policy` change when a chain being written cuts (WRITE-1, MUX-1).
+
+### Changed
+
+- Pieces in memory take little more memory than their bytes, however long a chain drops its oldest (WRITE-5).
+- `ww_tape` with `std` depends on `memmap2`, except on WASM (WRITE-5).
+
 ## [0.35.0] - 2026-12-27
 
 ### Breaking

@@ -10,16 +10,13 @@
 
 use alloc::vec::Vec;
 
+use super::extent::Extent;
 use crate::reader::wide;
 
 /// Smallest extent added when the last one is full, and the unit of every extent's size: a huge page of x86-64
 /// and aarch64. An extent of whole huge pages lets the kernel back it with them, a page fault per 2 MiB, not per
 /// 4 KiB.
 pub(super) const EXTENT_MIN: usize = 2 << 20;
-
-/// What an extent's size leaves for the allocator's own header, so that the mapping with it is whole huge pages:
-/// one page, which covers glibc's header on its mmap path.
-const EXTENT_HEADROOM: usize = 4 << 10;
 
 /// Largest extent added when the last one is full and no hint asked for more: what an extent may leave unused.
 pub(super) const EXTENT_MAX: usize = 64 << 20;
@@ -39,7 +36,7 @@ pub(super) struct Segments {
     front: u64,
     /// The extents in order, each with its offset; contiguous from `front`. Only the last one grows, within its
     /// capacity.
-    extents: Vec<(u64, Vec<u8>)>,
+    extents: Vec<(u64, Extent)>,
     /// Where pieces start after `front`, ascending: the places [Self::drop_front] may cut at.
     bounds: Vec<u64>,
 }
@@ -73,26 +70,18 @@ impl Segments {
 
     pub(super) fn append(&mut self, mut bytes: &[u8]) {
         while !bytes.is_empty() {
-            let spare = self
-                .open_extent()
-                .map_or(0, |v| v.capacity().saturating_sub(v.len()));
-            if spare == 0 {
+            let filled = self.open_extent().map_or(0, |e| e.fill(bytes));
+            if filled == 0 {
                 self.add_extent(self.extent_len(bytes.len()));
                 continue;
             }
-            let (now, rest) = bytes.split_at(spare.min(bytes.len()));
-            if let Some(v) = self.open_extent() {
-                v.extend_from_slice(now);
-            }
-            bytes = rest;
+            bytes = bytes.get(filled..).unwrap_or_default();
         }
     }
 
     /// Room for `bytes` more in the last extent: when it is short, a new one at least that large.
     pub(super) fn reserve(&mut self, bytes: usize) {
-        let spare = self
-            .open_extent()
-            .map_or(0, |v| v.capacity().saturating_sub(v.len()));
+        let spare = self.open_extent().map_or(0, |e| e.spare());
         if spare < bytes {
             self.add_extent(self.extent_len(bytes));
         }
@@ -165,14 +154,14 @@ impl Segments {
             .saturating_sub(1);
         let mut at = offset;
         let mut out = buf;
-        for (start, bytes) in self.extents.get(first..).unwrap_or_default() {
+        for (start, extent) in self.extents.get(first..).unwrap_or_default() {
             if out.is_empty() {
                 break;
             }
             let skip = at.checked_sub(*start).ok_or(SegmentError::OutOfRange)?;
             let from = usize::try_from(skip)
                 .ok()
-                .and_then(|s| bytes.get(s..))
+                .and_then(|s| extent.bytes().get(s..))
                 .ok_or(SegmentError::OutOfRange)?;
             let n = from.len().min(out.len());
             let (head, rest) = out.split_at_mut(n);
@@ -188,7 +177,7 @@ impl Segments {
     }
 
     /// The last extent, which appends go on in.
-    fn open_extent(&mut self) -> Option<&mut Vec<u8>> {
+    fn open_extent(&mut self) -> Option<&mut Extent> {
         self.extents.last_mut().map(|(_, v)| v)
     }
 
@@ -196,15 +185,14 @@ impl Segments {
     /// [EXTENT_MAX], or `bytes` when more, in whole [EXTENT_MIN]s.
     fn extent_len(&self, bytes: usize) -> usize {
         let held = usize::try_from(self.held()).unwrap_or(usize::MAX);
-        round_up(
-            held.clamp(EXTENT_MIN - EXTENT_HEADROOM, EXTENT_MAX - EXTENT_HEADROOM)
-                .max(bytes),
-        )
+        round_up(held.clamp(EXTENT_MIN, EXTENT_MAX).max(bytes))
     }
 
     fn add_extent(&mut self, cap: usize) {
         let at = self.len();
-        self.extents.push((at, Vec::with_capacity(cap)));
+        // a tape that holds little may be a small piece, which never fills its extent
+        let sparse = cap <= EXTENT_MIN && self.held() < wide(EXTENT_MIN);
+        self.extents.push((at, Extent::with_capacity(cap, sparse)));
     }
 
     /// `at` within [Self::front] and [Self::len].
@@ -219,19 +207,14 @@ impl Segments {
     }
 
     /// End of an extent at `at`.
-    fn end_of(at: u64, bytes: &[u8]) -> u64 {
-        at.saturating_add(wide(bytes.len()))
+    fn end_of(at: u64, extent: &Extent) -> u64 {
+        at.saturating_add(wide(extent.len()))
     }
 }
 
-/// `n` and [EXTENT_HEADROOM] rounded up to a multiple of [EXTENT_MIN], less the headroom; `n` itself past
-/// `usize::MAX`.
+/// `n` rounded up to a multiple of [EXTENT_MIN]; `n` itself past `usize::MAX`.
 fn round_up(n: usize) -> usize {
-    n.saturating_add(EXTENT_HEADROOM)
-        .div_ceil(EXTENT_MIN)
-        .checked_mul(EXTENT_MIN)
-        .and_then(|m| m.checked_sub(EXTENT_HEADROOM))
-        .unwrap_or(n)
+    n.div_ceil(EXTENT_MIN).checked_mul(EXTENT_MIN).unwrap_or(n)
 }
 
 #[cfg(test)]
@@ -274,22 +257,21 @@ mod tests {
         let mut s = Segments::default();
         let chunk = vec![7u8; EXTENT_MIN / 2 + 1];
         s.append(&chunk);
-        let first = s.extents[0].1.as_ptr();
+        let first = s.extents[0].1.bytes().as_ptr();
         for _ in 0..8 {
             s.append(&chunk);
         }
-        assert_eq!(s.extents[0].1.as_ptr(), first, "the first extent stayed");
+        assert_eq!(
+            s.extents[0].1.bytes().as_ptr(),
+            first,
+            "the first extent stayed"
+        );
         assert!(s.extents.len() > 1, "{} extents", s.extents.len());
         assert_eq!(s.held(), 9 * chunk.len() as u64);
         assert!(bytes(&s).iter().all(|b| *b == 7));
-        // every extent is whole huge pages less the headroom
-        for (_, v) in &s.extents {
-            assert_eq!(
-                (v.capacity() + EXTENT_HEADROOM) % EXTENT_MIN,
-                0,
-                "{}",
-                v.capacity()
-            );
+        // every extent is whole huge pages
+        for (_, e) in &s.extents {
+            assert_eq!((e.len() + e.spare()) % EXTENT_MIN, 0);
         }
     }
 

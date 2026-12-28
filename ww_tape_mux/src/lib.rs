@@ -126,9 +126,9 @@ use std::time::Duration;
 use exact_units::Bytes;
 use ww_tape::index::IndexEntry;
 use ww_tape::{
-    ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, Definitions, Describe, ItemHash,
-    MapSegment, OwnerId, PieceChain, PieceStore, Resumed, TrackNum, TrackSpec, TrackStart,
-    TypedItem,
+    ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, CutPolicy, Definitions, Describe,
+    ItemHash, MapSegment, OwnerId, PieceChain, PieceStore, Resumed, TrackNum, TrackSpec,
+    TrackStart, TypedItem,
 };
 
 pub use bytes::BytesHandle;
@@ -629,6 +629,22 @@ where
         self.shared
             .control_async(Work::Control(Control::Cut { reply: tx }), rx)
             .await?
+    }
+
+    /// Cut by `cut` once every unit sent before is placed ([PieceChain::set_cut_policy]): the units sent after go by
+    /// it. Nothing is written, and nothing is cut by this call.
+    ///
+    /// The writing thread cuts by age ([ww_tape::CutPolicy::interval]) without a unit too, at its next
+    /// [tick](MuxOptions::tick).
+    pub fn set_cut_policy(&self, cut: CutPolicy) -> Result<(), MuxError<T::Error>> {
+        block_on(self.set_cut_policy_async(cut))
+    }
+
+    /// [Self::set_cut_policy] as a future.
+    pub async fn set_cut_policy_async(&self, cut: CutPolicy) -> Result<(), MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::CutPolicy { cut, reply: tx });
+        self.shared.control_async(work, rx).await?
     }
 
     /// Remove the closed pieces of sequence numbers `seqs` from the store, on purpose, once every unit sent before is

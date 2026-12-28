@@ -20,6 +20,8 @@ use crate::reader::ByteSource;
 use crate::writer::WriteError;
 
 #[cfg(feature = "std")]
+mod extent;
+#[cfg(feature = "std")]
 mod mem;
 #[cfg(feature = "std")]
 mod segments;

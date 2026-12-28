@@ -768,6 +768,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "motor_sim"
 version = "0.2.5"
 source = "git+https://github.com/vhrdtech/motor_sim#19d453e486f2912ce38e88595a8f29e3c5b928ab"
@@ -1482,6 +1491,7 @@ dependencies = [
  "exact_units",
  "js-sys",
  "lz4_flex",
+ "memmap2",
  "shrink_wrap",
  "web-time",
  "wire_weaver_evolution",
