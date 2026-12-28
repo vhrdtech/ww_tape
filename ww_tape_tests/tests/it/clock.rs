@@ -14,10 +14,10 @@ use crate::pieces::{chunk, column};
 
 /// A clock the test moves by hand.
 #[derive(Clone, Default)]
-struct HandClock(Arc<AtomicU64>);
+pub(crate) struct HandClock(Arc<AtomicU64>);
 
 impl HandClock {
-    fn advance(&self, ms: u64) {
+    pub(crate) fn advance(&self, ms: u64) {
         self.0.fetch_add(ms, Ordering::SeqCst);
     }
 }

@@ -627,10 +627,11 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
   or age.
 - The cut comes before a chunk or a call of puts, never leaves a piece empty and always makes progress, however large
   the carry.
+- `PieceChain::set_cut_policy` changes the limits of a chain being written; it writes nothing and cuts nothing itself.
 - Each piece names the one before by its id and content hash.
 - A chain check reports gaps, broken links, an open end and a lost first piece (`ChainReport`).
 - Lives in: `ww_tape::piece` (`PieceChain`, `ChainReport`).
-- Tested: `chains.rs`, `pieces.rs`, `cut_progress.rs`.
+- Tested: `chains.rs`, `pieces.rs`, `cut_progress.rs`, `cut_policy.rs`.
 - Docs: [Anatomy of a piece](docs/anatomy.md), [Pieces and chains](docs/pieces.md).
 
 ### ✅ WRITE-2 resume-after-crash · `v0.5`
@@ -796,11 +797,12 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - A `TapeMux` owns a chain and its definitions on a writing thread; producers on other threads send through handles.
 - `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and
   `StateHandle` puts on change.
+- `TapeMux::set_cut_policy` changes when the chain cuts, for the units sent after it.
 - All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts.
 - The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle.
 - A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
 - Lives in: `ww_tape_mux` (`TapeMux`, `handle`, `queue`, `thread`), `ww_tape_fs::mux`.
-- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`.
+- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`, `cut_policy.rs`.
 - Docs: [Writing from many threads](docs/writing_thread.md).
 
 ### ✅ MUX-2 typed-handles-encode

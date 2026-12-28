@@ -80,6 +80,10 @@ is cut too.
 A piece of puts lists an index entry of 120 bytes for each small block, so the final index counts toward `bytes`. The
 chain also cuts before a write that the piece's index has no room left for. [`PieceChain::cut_now`] cuts at once.
 
+[`PieceChain::set_cut_policy`] and [`TapeMux::set_cut_policy`] change the policy while the chain is written, such as
+when a recording kept in memory in small pieces moves to a file. The change writes nothing and cuts nothing. The next
+check goes by the new limits, which count what the piece holds already.
+
 A cut by age makes the file's bytes depend on the clock. The drive's recorder counts chunks instead, as many as 15
 minutes of the run make:
 
