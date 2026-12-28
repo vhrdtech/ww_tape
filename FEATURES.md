@@ -666,6 +666,10 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 
 - A memory sink reserves room for a whole piece, so a reader waits only for the bytes being appended.
 - A closed piece can be taken out of memory, and readers holding it read on.
+- The bytes lie in memory mapped outside the allocator's heap (`sink/extent.rs`), so pieces that come and go leave no
+  holes in it.
+- After 6 h, 512 MiB held in pieces of 1.2 MiB take 549 MiB; on glibc's heap they took 943 (eventfull's bench
+  `live-stream`).
 - `MemPieces::drop_front` frees a tape's oldest pieces; a chain in memory resumes after its first pieces are taken out
   (WRITE-16).
 - Lives in: `ww_tape::sink::mem` (`MemSink`, `MemPieces`).

@@ -6,6 +6,11 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Changed
+
+- Pieces in memory take little more memory than their bytes, however long a chain drops its oldest (WRITE-5).
+- `ww_tape` with `std` depends on `memmap2`, except on WASM (WRITE-5).
+
 ## [0.35.0] - 2026-12-27
 
 ### Breaking
