@@ -6,7 +6,8 @@
 //! A resumed mux rebuilds the trees of the piece the crash tore before it writes anything ([Trees::rebuild]): each
 //! chunk the piece kept is read back and its leaves computed again, as its handle computed them, into the trees as
 //! they grew. The summary blocks the piece kept are not deferred again, those the crash lost are, in the order they
-//! were made; so the piece goes on as it would have without the crash.
+//! were made; so the piece goes on as it would have without the crash. A tree is ended
+//! where the piece kept blocks of its end.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,12 +16,14 @@ use ww_tape::chunk::ChunkHead;
 use ww_tape::index::IndexEntry;
 use ww_tape::{
     Block, BlockKind, Definitions, Describe, FromFile, ItemNum, MAX_BLOCK_LEN, PieceChain,
-    PieceStore, Ratio64, SampleShape, Slot, TapeSink, TileCoords, TrackId, TrackNum, WriteError,
+    PieceStore, Ratio64, SampleShape, Slot, TapeSink, TileCoords, TrackNum, WriteError,
 };
 use ww_tape_summary::{
     BuildError, EventFields, EventTree, ItemRun, SeriesLeaf, SeriesStart, SeriesSummarySpec,
     SeriesTree,
 };
+
+use crate::kept::{Kept, Key};
 
 /// The leaves of one chunk's items, as its handle computed them.
 #[expect(
@@ -111,48 +114,13 @@ pub(crate) enum Added {
     Refused,
 }
 
-/// A summary block by what it covers: its track, tile, tree, level and items. A piece holds one block of each.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Covers {
-    track_id: TrackId,
-    number: TrackNum,
-    tile: TileCoords,
-    /// The block's tree is a series': else an event tree
-    series: bool,
-    level: u8,
-    first_item: u64,
-    count: u64,
-}
-
-impl Covers {
-    fn of_block(block: &[u8]) -> Option<Self> {
-        let h = Block::read(block).ok()?.summary_head()?;
-        Some(Self {
-            track_id: h.track_id,
-            number: h.track_number,
-            tile: h.tile,
-            series: h.tree == ww_tape_summary::Tree::Series,
-            level: h.level,
-            first_item: h.first_item.get(),
-            count: h.items,
-        })
-    }
-
-    fn key(&self) -> Key {
-        (self.number, self.tile)
-    }
-}
-
-/// A tree's track and tile: a series and an events track have one tree, a grid one per tile.
-type Key = (TrackNum, TileCoords);
-
 /// The summary trees of the piece being written, one per track, or per tile of a grid, with leaves in it.
 pub(crate) struct Trees {
     /// The piece the trees are of
     seq: u64,
     trees: BTreeMap<Key, Tree>,
     /// Summary blocks of the piece a resume kept: placed before the crash, not deferred again
-    kept: BTreeSet<Covers>,
+    kept: Kept,
     /// Trees a resume rebuilt of which the piece kept no block: the mux may not have built them (a track written
     /// without summaries), dropped when their track's next chunk comes without a summary
     unconfirmed: BTreeSet<Key>,
@@ -165,7 +133,7 @@ impl Trees {
         Self {
             seq,
             trees: BTreeMap::new(),
-            kept: BTreeSet::new(),
+            kept: Kept::default(),
             unconfirmed: BTreeSet::new(),
             plain: BTreeSet::new(),
         }
@@ -184,13 +152,13 @@ impl Trees {
         self.seq = chain.seq();
         let mut buf = Vec::new();
         // a kept block is known by its head: a tile's coordinates are in it, an entry a scan made has no tile number
-        self.kept = BTreeSet::new();
+        self.kept = Kept::default();
         for e in entries.iter().filter(|e| e.kind.is_summary()) {
-            if let Some(c) = read_block(chain.writer()?.sink(), e, &mut buf)
+            if read_block(chain.writer()?.sink(), e, &mut buf)
                 .map_err(ww_tape::sink::sink_err("reading a kept summary block back"))?
-                .and_then(|()| Covers::of_block(&buf))
+                .is_some()
             {
-                self.kept.insert(c);
+                self.kept.note(&buf);
             }
         }
         let mut refused = 0u64;
@@ -205,11 +173,16 @@ impl Trees {
             else {
                 continue;
             };
+            self.end_as_kept(chain, defs, (head.track_number, head.tile))?;
             if let Added::Refused = self.add(chain, defs, &head, summary)? {
                 refused = refused.saturating_add(1);
             }
         }
-        let kept_of: BTreeSet<Key> = self.kept.iter().map(Covers::key).collect();
+        let rebuilt: Vec<Key> = self.trees.keys().copied().collect();
+        for key in rebuilt {
+            self.end_as_kept(chain, defs, key)?;
+        }
+        let kept_of = self.kept.keys();
         self.unconfirmed = self
             .trees
             .keys()
@@ -217,6 +190,26 @@ impl Trees {
             .copied()
             .collect();
         Ok(refused)
+    }
+
+    /// End the tree `key` where the writer before ended it, stopped before its piece was closed: what comes next goes
+    /// into a tree of its own, as after a close, and the blocks lost of the end are deferred.
+    fn end_as_kept<T: PieceStore>(
+        &mut self,
+        chain: &mut PieceChain<T>,
+        defs: &Definitions,
+        key: Key,
+    ) -> Result<(), WriteError<T::Error>> {
+        if self
+            .trees
+            .get(&key)
+            .is_some_and(|t| self.kept.is_ended(key, t.next_item()))
+            && let Some(mut tree) = self.trees.remove(&key)
+            && let Ok(blocks) = tree.finish()
+        {
+            self.defer(chain, defs, blocks)?;
+        }
+        Ok(())
     }
 
     /// A handle of `track` that writes no summaries is made: the tree a resume rebuilt of it, whatever the piece
@@ -248,8 +241,7 @@ impl Trees {
         blocks: Vec<Vec<u8>>,
     ) -> Result<(), WriteError<T::Error>> {
         for b in blocks {
-            let kept =
-                !self.kept.is_empty() && Covers::of_block(&b).is_some_and(|c| self.kept.remove(&c));
+            let kept = self.kept.take(&b);
             if !kept {
                 chain.defer_block(defs, b)?;
             }

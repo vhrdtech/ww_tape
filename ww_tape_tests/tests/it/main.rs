@@ -73,6 +73,7 @@ mod mux_leaves;
 mod mux_multi;
 mod mux_placing;
 mod mux_resume;
+mod mux_trees;
 mod old_versions;
 mod open_reads;
 mod order;

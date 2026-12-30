@@ -816,8 +816,10 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - The writing thread joins the leaves into one summary tree per track and piece.
 - A resumed mux rebuilds the trees of the torn piece from its kept chunks.
 - The chain then ends with the bytes of a run without the crash.
+- A tree whose piece was torn while it ended stays ended: later items go into a tree of their own.
 - Lives in: `ww_tape_mux::events`, `ww_tape_mux::grid`, `ww_tape_mux::summaries`.
-- Tested: `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `series_flags.rs`; bench `handles`.
+- Tested: `mux_handles.rs`, `split_tests.rs`, `placed.rs`, `mux_resume.rs`, `mux_trees.rs`, `series_flags.rs`; bench
+  `handles`.
 - Docs: [Typed handles encode on their own thread](docs/writing_thread.md#typed-handles-encode-on-their-own-thread).
 - Open: a resumed chain's track starts come from the caller (`EventsOptions::first_item`), not yet from the mux.
 
