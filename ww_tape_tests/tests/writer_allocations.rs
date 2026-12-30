@@ -298,13 +298,14 @@ fn a_put_through_a_chain_cut_by_bytes_allocates_little() {
     );
 }
 
-/// The first copies a chain counts before each call allocate nothing, also when some are due: a put of an 8 KiB item
-/// leaves the layout, the producer, the clock and the track's definition 4 KiB behind.
+/// The first copies a chain counts before each call allocate nothing, also when some are due: the second
+/// of two puts of an 8 KiB item leaves the layout, the producer, the clock and the track's definition 4 KiB behind.
 #[test]
 fn counting_the_first_copies_due_allocates_nothing() {
     let (defs, _, state) = definitions();
     let mut c = chain();
     c.put(&defs, state, 0, &[0x5a; 8192]).unwrap();
+    c.put(&defs, state, 1, &[0x5b; 8192]).unwrap();
     let w = c.writer().unwrap();
     let (due, heap) = thread_heap_of(|| black_box(w.first_copies_len(&defs)));
     assert!(due > 0, "the case: first copies due");

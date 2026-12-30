@@ -39,6 +39,7 @@ mod doc_links;
 mod durable;
 mod embedded;
 mod files;
+mod first_copy;
 mod follow;
 mod follow_files;
 mod gap_resume;

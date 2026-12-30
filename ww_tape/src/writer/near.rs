@@ -6,9 +6,10 @@
 //!   that went from item A to B and back to A needs A written again, though A lies close behind.
 //! - **Copies on use.** A put of the same item close behind still writes it, as a copy, while fewer than
 //!   1 + [StatePolicy::copies](crate::StatePolicy) records of it lie in the piece and the newest lies far enough
-//!   behind: [NearPolicy::copy_first] for the first copy, [NearPolicy::copy_spacing] for each one after it.
+//!   behind: [NearPolicy::copy_first] for the first copy, counted from the end of the block holding the record, and
+//!   [NearPolicy::copy_spacing] for each one after it.
 //! - **First copies swept.** The first copy needs no use. A call that writes a run first writes the first copy of
-//!   each definition and plain state item whose one record lies [NearPolicy::copy_first] behind
+//!   each definition and plain state item the block of whose one record ends [NearPolicy::copy_first] behind
 //!   ([Near::first_copies]): a quiet track's carried definition gets it too. A keyed record is copied on use only.
 //! - **Twice at once.** A definition a track asks to have written twice
 //!   ([TrackDef::defined_twice](crate::TrackDef::defined_twice)) is written while fewer than two records of it lie in
@@ -27,6 +28,7 @@
 //! blocks to several consumers ([Near] per consumer, positions in that consumer's stream) decides by the same rule.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::ops::Range;
 
 use crate::state::{ItemHash, Slot};
 use exact_units::units::Item;
@@ -35,8 +37,10 @@ use exact_units::{Bytes, Count};
 /// Bytes between records of an item before a use writes a copy after the first ([NearPolicy::copy_spacing]): 1 MiB,
 /// past the damage around one place (a block or two).
 pub const COPY_SPACING: Bytes<u64> = Bytes::new(1 << 20);
-/// Bytes from an item's first record in a piece to its first copy ([NearPolicy::copy_first]): 4 KiB, one sector of
-/// a disk or card, so the first 4 KiB of a piece lost leave a copy of each definition.
+/// Bytes from an item's first record in a piece to its first copy ([NearPolicy::copy_first]): 4 KiB.
+///
+/// That is one sector of a disk or card. They count from the end of the block holding the record, so any one sector lost
+/// leaves a record of each definition, however long it is.
 pub const COPY_FIRST: Bytes<u64> = Bytes::new(4 << 10);
 /// Slots a writer remembers by default ([NearPolicy::memory_max]).
 pub const MEMORY_MAX: Count<Item, u64> = Count::new(1 << 18);
@@ -46,7 +50,8 @@ pub const MEMORY_MAX: Count<Item, u64> = Count::new(1 << 18);
 /// policy the piece was written with.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct NearPolicy {
-    /// Bytes from the first record of an item to where its first copy is written ([COPY_FIRST]).
+    /// Bytes from the end of the block holding the first record of an item to where its first copy is written
+    /// ([COPY_FIRST]): no stretch of as many bytes holds parts of both.
     pub copy_first: Bytes<u64>,
     /// Bytes from the newest record of an item to where a use writes each copy after the first ([COPY_SPACING]).
     pub copy_spacing: Bytes<u64>,
@@ -74,6 +79,8 @@ struct Written {
     hash: Option<ItemHash>,
     /// Where the block holding it starts in the piece
     at: u64,
+    /// Where that block ends
+    end: u64,
     /// Records of this item in the slot in the piece, the newest included
     records: u32,
 }
@@ -85,7 +92,7 @@ pub struct Rule {
     pub near: Bytes<u32>,
     /// Copies after the first record ([StatePolicy::copies](crate::StatePolicy)).
     pub copies: Count<Item, u8>,
-    /// Bytes from the first record to where the first copy is written ([NearPolicy::copy_first]).
+    /// Bytes from the end of the first record's block to where the first copy is written ([NearPolicy::copy_first]).
     pub first: Bytes<u64>,
     /// Bytes from the newest record to where a use writes each copy after the first ([NearPolicy::copy_spacing]).
     pub spacing: Bytes<u64>,
@@ -105,6 +112,17 @@ pub(crate) struct Before {
     pub(crate) records: u32,
 }
 
+impl Before {
+    fn written(&self) -> Written {
+        Written {
+            hash: Some(self.hash),
+            at: self.at,
+            end: self.at.saturating_add(u64::from(self.len)),
+            records: self.records,
+        }
+    }
+}
+
 /// The state records of a piece a writer remembers, see the [module docs](self).
 #[derive(Clone, Debug, Default)]
 pub struct Near {
@@ -113,7 +131,7 @@ pub struct Near {
     slots: BTreeMap<Slot, Written>,
     /// The slots remembered by where their newest record lies, oldest first
     by_age: BTreeSet<(u64, Slot)>,
-    /// The slots of definitions and plain state items of at most two records, by where the newest lies: those whose
+    /// The slots of definitions and plain state items of at most two records, by where the newest's block ends: those whose
     /// first copy may be due ([Self::first_copies])
     unswept: BTreeSet<(u64, Slot)>,
 }
@@ -168,32 +186,22 @@ impl Near {
         for (slot, b) in there {
             self.before.remove(&slot);
             if held.contains(&(slot, b.hash)) {
-                self.remember(
-                    slot,
-                    Written {
-                        hash: Some(b.hash),
-                        at,
-                        records: b.records,
-                    },
-                    false,
-                    policy,
-                );
+                self.remember(slot, b.written(), false, policy);
             }
         }
     }
 
-    /// Whether a put of the item `hash` in `slot` writes it, with the next block at `pos` in the piece: not when the
-    /// slot's newest record is that item at most `rule.near` behind, unless it is due a copy.
-    pub fn writes(&self, slot: &Slot, hash: ItemHash, pos: u64, rule: Rule) -> bool {
-        let Some(w) = self.slots.get(slot) else {
-            return true;
-        };
-        let behind = pos.saturating_sub(w.at);
-        let at_once = rule.twice && w.records < 2;
-        w.hash != Some(hash)
-            || behind > u64::from(rule.near.get())
-            || Self::copy(w, behind, rule)
-            || at_once
+    /// Whether a put of the item `hash` in `slot` writes it, the call's blocks of puts taking the bytes `puts` of the
+    /// piece: not when the slot's newest record is that item at most `rule.near` behind their end, unless it is due a
+    /// copy.
+    ///
+    /// A copy is due by where they start: it may lie there, however long the items put with it are.
+    pub fn writes(&self, slot: &Slot, hash: ItemHash, puts: Range<u64>, rule: Rule) -> bool {
+        self.writes_new(slot, hash, puts.end, rule)
+            || self
+                .slots
+                .get(slot)
+                .is_some_and(|w| Self::copy(w, puts.start, rule))
     }
 
     /// [Self::writes] but never for a copy spaced apart: the item written only where it isn't the newest record of
@@ -206,21 +214,21 @@ impl Near {
         w.hash != Some(hash) || behind > u64::from(rule.near.get()) || (rule.twice && w.records < 2)
     }
 
-    /// Whether a copy of `w`'s item is due `behind` bytes after it: fewer records than the copies `rule` asks, and
-    /// the first copy [Rule::first] behind, each later one [Rule::spacing].
-    fn copy(w: &Written, behind: u64, rule: Rule) -> bool {
+    /// Whether a copy of `w`'s item is due at `pos`: fewer records than the copies `rule` asks, and the first copy
+    /// [Rule::first] past the end of its block, each later one [Rule::spacing] past its start.
+    fn copy(w: &Written, pos: u64, rule: Rule) -> bool {
         let twice = u32::from(rule.twice);
         let copies = u32::from(rule.copies.get()).saturating_add(twice);
         let spaced = w.records.saturating_sub(twice.saturating_add(1));
-        let spacing = if spaced == 0 {
-            rule.first
+        let (from, spacing) = if spaced == 0 {
+            (w.end, rule.first)
         } else {
-            rule.spacing
+            (w.at, rule.spacing)
         };
-        w.records <= copies && behind >= spacing.get()
+        w.records <= copies && from.saturating_add(spacing.get()) <= pos
     }
 
-    /// The slots whose newest record lies at least `first` bytes behind `pos` that may be due their first copy, the
+    /// The slots whose newest record's block ends at least `first` bytes behind `pos` that may be due their first copy, the
     /// oldest first, into `out` (cleared first). [Self::first_copy_due] decides each.
     pub fn first_copies(&self, pos: u64, first: Bytes<u64>, out: &mut alloc::vec::Vec<Slot>) {
         out.clear();
@@ -236,7 +244,7 @@ impl Near {
     ) -> impl Iterator<Item = Slot> + '_ {
         self.unswept
             .iter()
-            .take_while(move |(at, _)| at.saturating_add(first.get()) <= pos)
+            .take_while(move |(end, _)| end.saturating_add(first.get()) <= pos)
             .map(|(_, s)| *s)
     }
 
@@ -275,32 +283,35 @@ impl Near {
         if !first {
             return Some(false);
         }
-        Some(Self::copy(w, pos.saturating_sub(w.at), rule))
+        Some(Self::copy(w, pos, rule))
     }
 
     /// Take `slot`, past its first copy, out of [Self::first_copies].
     pub fn swept(&mut self, slot: &Slot) {
         if let Some(w) = self.slots.get(slot) {
-            let at = w.at;
-            self.unswept.remove(&(at, *slot));
+            let end = w.end;
+            self.unswept.remove(&(end, *slot));
         }
     }
 
-    /// Note a record of item `hash` in `slot` written in the block at `offset` (None: the block is damaged and the
-    /// item unknown); `policy` caps the memory.
-    pub fn wrote(&mut self, slot: Slot, hash: Option<ItemHash>, offset: u64, policy: &NearPolicy) {
-        let before = self.before.remove(&slot).map(|b| Written {
-            hash: Some(b.hash),
-            at: b.at,
-            records: b.records,
-        });
+    /// Note a record of item `hash` in `slot` written in the block that takes the bytes `block` of the piece (None: the
+    /// block is damaged and the item unknown); `policy` caps the memory.
+    pub fn wrote(
+        &mut self,
+        slot: Slot,
+        hash: Option<ItemHash>,
+        block: Range<u64>,
+        policy: &NearPolicy,
+    ) {
+        let before = self.before.remove(&slot).map(|b| b.written());
         let records = match self.slots.get(&slot).copied().or(before) {
             Some(o) if hash.is_some() && o.hash == hash => o.records.saturating_add(1),
             _ => 1,
         };
         let written = Written {
             hash,
-            at: offset,
+            at: block.start,
+            end: block.end,
             records,
         };
         let sweep = hash.is_some() && records <= 2 && swept(&slot);
@@ -310,32 +321,40 @@ impl Near {
     /// Hold `written` as the newest record of `slot`, due its first copy without a use when `sweep`; `policy` caps
     /// the memory.
     fn remember(&mut self, slot: Slot, written: Written, sweep: bool, policy: &NearPolicy) {
-        let offset = written.at;
+        let Written { at, end, .. } = written;
         let old = self.slots.insert(slot, written);
         if let Some(o) = old {
             self.by_age.remove(&(o.at, slot));
-            self.unswept.remove(&(o.at, slot));
+            self.unswept.remove(&(o.end, slot));
         }
         if !matches!(slot, Slot::Layout | Slot::Producer) {
-            self.by_age.insert((offset, slot));
+            self.by_age.insert((at, slot));
         }
         if sweep {
-            self.unswept.insert((offset, slot));
+            self.unswept.insert((end, slot));
         }
         while self.by_age.len() > crate::cap_usize(policy.memory_max.get()).max(1) {
-            let Some((at, oldest)) = self.by_age.pop_first() else {
+            let Some((_, oldest)) = self.by_age.pop_first() else {
                 break;
             };
-            self.slots.remove(&oldest);
-            self.unswept.remove(&(at, oldest));
+            if let Some(w) = self.slots.remove(&oldest) {
+                self.unswept.remove(&(w.end, oldest));
+            }
         }
     }
 
     /// [Self::wrote] for a record of a group of puts: it gets no first copy without a use, which would stand
     /// outside its group and outlive a damaged group's drop.
-    pub fn wrote_in_group(&mut self, slot: Slot, hash: ItemHash, offset: u64, policy: &NearPolicy) {
-        self.wrote(slot, Some(hash), offset, policy);
-        self.unswept.remove(&(offset, slot));
+    pub fn wrote_in_group(
+        &mut self,
+        slot: Slot,
+        hash: ItemHash,
+        block: Range<u64>,
+        policy: &NearPolicy,
+    ) {
+        let end = block.end;
+        self.wrote(slot, Some(hash), block, policy);
+        self.unswept.remove(&(end, slot));
     }
 
     /// Records of the item `hash` in `slot` the piece holds, the newest of the slot among them; 0 when the slot's
@@ -371,8 +390,42 @@ mod tests {
         twice: false,
     };
 
+    /// A record in a block at `offset`, its length left out of account.
     fn wrote(n: &mut Near, slot: Slot, item: &[u8], offset: u64, p: &NearPolicy) {
-        n.wrote(slot, Some(ItemHash::of(item)), offset, p);
+        n.wrote(slot, Some(ItemHash::of(item)), offset..offset, p);
+    }
+
+    /// The first copy counts from the end of the block that holds the first record, later ones from the start.
+    #[test]
+    fn the_first_copy_counts_from_the_end_of_the_block() {
+        let p = NearPolicy::default();
+        let rule = Rule {
+            copies: Count::new(2),
+            first: Bytes::new(4),
+            spacing: Bytes::new(10),
+            ..RULE
+        };
+        let s = Slot::Clock {
+            number: crate::ClockNum::new(1),
+        };
+        let a = ItemHash::of(b"A");
+        let mut n = Near::default();
+        n.wrote(s, Some(a), 0..60, &p);
+        let mut out = alloc::vec::Vec::new();
+        n.first_copies(63, rule.first, &mut out);
+        assert!(
+            out.is_empty() && !n.writes(&s, a, 63..63, rule),
+            "3 bytes past the block"
+        );
+        n.first_copies(64, rule.first, &mut out);
+        assert_eq!(out, [s]);
+        assert_eq!(n.first_copy_due(&s, a, 64, rule), Some(true));
+        assert!(n.writes(&s, a, 64..64, rule));
+        n.wrote(s, Some(a), 64..124, &p);
+        assert_eq!(n.first_copy_due(&s, a, 200, rule), Some(false));
+        n.first_copies(1 << 20, rule.first, &mut out);
+        assert!(out.is_empty(), "swept once");
+        assert!(!n.writes(&s, a, 73..73, rule) && n.writes(&s, a, 74..74, rule));
     }
 
     #[test]
@@ -383,10 +436,10 @@ mod tests {
             track: TrackNum::new(3),
         };
         wrote(&mut n, s, b"A", 0, &p);
-        assert!(!n.writes(&s, ItemHash::of(b"A"), 100, RULE));
+        assert!(!n.writes(&s, ItemHash::of(b"A"), 100..100, RULE));
         wrote(&mut n, s, b"B", 100, &p);
-        assert!(n.writes(&s, ItemHash::of(b"A"), 200, RULE));
-        assert!(n.writes(&s, ItemHash::of(b"B"), 2000, RULE));
+        assert!(n.writes(&s, ItemHash::of(b"A"), 200..200, RULE));
+        assert!(n.writes(&s, ItemHash::of(b"B"), 2000..2000, RULE));
     }
 
     #[test]
@@ -402,15 +455,15 @@ mod tests {
         };
         let a = ItemHash::of(b"A");
         wrote(&mut n, s, b"A", 0, &p);
-        assert!(!n.writes(&s, a, 9, rule));
-        assert!(n.writes(&s, a, 10, rule));
+        assert!(!n.writes(&s, a, 9..9, rule));
+        assert!(n.writes(&s, a, 10..10, rule));
         wrote(&mut n, s, b"A", 10, &p);
-        assert!(!n.writes(&s, a, 19, rule));
-        assert!(n.writes(&s, a, 20, rule));
+        assert!(!n.writes(&s, a, 19..19, rule));
+        assert!(n.writes(&s, a, 20..20, rule));
         wrote(&mut n, s, b"A", 20, &p);
         // three records lie in the piece: no more copies, only past near
-        assert!(!n.writes(&s, a, 500, rule));
-        assert!(n.writes(&s, a, 1021, rule));
+        assert!(!n.writes(&s, a, 500..500, rule));
+        assert!(n.writes(&s, a, 1021..1021, rule));
     }
 
     #[test]
@@ -426,11 +479,11 @@ mod tests {
         let s = Slot::Producer;
         let a = ItemHash::of(b"A");
         wrote(&mut n, s, b"A", 0, &p);
-        assert!(!n.writes(&s, a, 3, rule));
-        assert!(n.writes(&s, a, 4, rule));
+        assert!(!n.writes(&s, a, 3..3, rule));
+        assert!(n.writes(&s, a, 4..4, rule));
         wrote(&mut n, s, b"A", 4, &p);
-        assert!(!n.writes(&s, a, 13, rule));
-        assert!(n.writes(&s, a, 14, rule));
+        assert!(!n.writes(&s, a, 13..13, rule));
+        assert!(n.writes(&s, a, 14..14, rule));
     }
 
     #[test]
@@ -454,7 +507,7 @@ mod tests {
         };
         wrote(&mut n, t, b"A", 0, &p);
         wrote(&mut n, k, b"K", 0, &p);
-        n.wrote_in_group(g, ItemHash::of(b"G"), 0, &p);
+        n.wrote_in_group(g, ItemHash::of(b"G"), 0..0, &p);
         let mut out = alloc::vec::Vec::new();
         n.first_copies(3, Bytes::new(4), &mut out);
         assert!(out.is_empty(), "not yet 4 bytes behind");
@@ -492,13 +545,13 @@ mod tests {
         let a = ItemHash::of(b"A");
         // one record, written by a put of a track that doesn't ask for it twice: the next put writes it again
         wrote(&mut n, s, b"A", 0, &p);
-        assert!(n.writes(&s, a, 1, rule));
+        assert!(n.writes(&s, a, 1..1, rule));
         wrote(&mut n, s, b"A", 1, &p);
-        assert!(!n.writes(&s, a, 10, rule));
+        assert!(!n.writes(&s, a, 10..10, rule));
         // the two at once, then one copy spaced apart
-        assert!(n.writes(&s, a, 11, rule));
+        assert!(n.writes(&s, a, 11..11, rule));
         wrote(&mut n, s, b"A", 11, &p);
-        assert!(!n.writes(&s, a, 500, rule));
+        assert!(!n.writes(&s, a, 500..500, rule));
     }
 
     #[test]
@@ -509,8 +562,8 @@ mod tests {
             track: TrackNum::new(3),
         };
         wrote(&mut n, s, b"A", 0, &p);
-        n.wrote(s, None, 50, &p);
-        assert!(n.writes(&s, ItemHash::of(b"A"), 60, RULE));
+        n.wrote(s, None, 50..60, &p);
+        assert!(n.writes(&s, ItemHash::of(b"A"), 60..60, RULE));
     }
 
     #[test]
@@ -537,7 +590,7 @@ mod tests {
                 track: TrackNum::new(1)
             },
             ItemHash::of(b"x"),
-            3,
+            3..3,
             RULE
         ));
         assert!(!n.writes(
@@ -545,7 +598,7 @@ mod tests {
                 track: TrackNum::new(3)
             },
             ItemHash::of(b"x"),
-            3,
+            3..3,
             RULE
         ));
     }

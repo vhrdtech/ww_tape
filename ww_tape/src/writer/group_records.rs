@@ -6,6 +6,7 @@
 //! group without a start after the damage, up to the first block not marked [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT).
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use crate::ClockTime;
 use crate::group_marks::{Link, Marks, link};
@@ -16,8 +17,8 @@ pub(crate) struct Held {
     pub(crate) slot: Slot,
     pub(crate) at: Option<ClockTime>,
     pub(crate) item: Vec<u8>,
-    /// Where its block starts
-    pub(crate) block_at: u64,
+    /// The bytes of the piece its block takes
+    pub(crate) block: Range<u64>,
 }
 
 /// What a writer does with the state records of a block ([GroupRecords::begin]).
@@ -107,13 +108,19 @@ impl GroupRecords {
         out
     }
 
-    /// Hold the state record `item` in `slot` at `at`, of the block at `block_at`, until its group ends whole.
-    pub(crate) fn hold(&mut self, slot: Slot, at: Option<ClockTime>, item: &[u8], block_at: u64) {
+    /// Hold the state record `item` in `slot` at `at`, of the block that takes the bytes `block`, until its group ends whole.
+    pub(crate) fn hold(
+        &mut self,
+        slot: Slot,
+        at: Option<ClockTime>,
+        item: &[u8],
+        block: Range<u64>,
+    ) {
         self.held.push(Held {
             slot,
             at,
             item: item.to_vec(),
-            block_at,
+            block,
         });
     }
 
@@ -163,10 +170,10 @@ mod tests {
         assert_eq!(g.begin(puts(0)).take, Take::Now);
         assert!(g.end().is_empty());
         assert_eq!(g.begin(puts(FIRST)).take, Take::Hold);
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         assert!(g.end().is_empty());
         assert_eq!(g.begin(puts(FLAG_GROUP)).take, Take::Hold);
-        g.hold(T, None, b"b", 0);
+        g.hold(T, None, b"b", 0..0);
         assert_eq!(g.end().len(), 2);
     }
 
@@ -174,7 +181,7 @@ mod tests {
     fn a_block_of_no_puts_ends_a_marked_group_whole() {
         let mut g = GroupRecords::default();
         g.begin(puts(FIRST));
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         g.end();
         let b = g.begin(None);
         assert_eq!((b.take, b.whole.len(), b.voided.len()), (Take::Now, 1, 0));
@@ -184,7 +191,7 @@ mod tests {
     fn damage_voids_the_group_up_to_its_end() {
         let mut g = GroupRecords::default();
         g.begin(puts(FIRST));
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         g.end();
         assert_eq!(g.damage().len(), 1);
         assert_eq!(g.begin(puts(FLAG_GROUP | FLAG_WITH_NEXT)).take, Take::Void);
@@ -196,7 +203,7 @@ mod tests {
             g.begin(puts(FLAG_GROUP | FLAG_GROUP_START)).take,
             Take::Hold
         );
-        g.hold(T, None, b"c", 0);
+        g.hold(T, None, b"c", 0..0);
         assert_eq!(g.end().len(), 1);
     }
 
@@ -204,7 +211,7 @@ mod tests {
     fn a_block_of_puts_outside_an_open_group_voids_it() {
         let mut g = GroupRecords::default();
         g.begin(puts(FIRST));
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         g.end();
         let b = g.begin(puts(FLAG_WITH_NEXT));
         assert_eq!((b.take, b.voided.len()), (Take::Now, 1));
@@ -218,7 +225,7 @@ mod tests {
     fn a_start_tears_an_open_group() {
         let mut g = GroupRecords::default();
         g.begin(puts(FIRST));
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         g.end();
         let b = g.begin(puts(FLAG_GROUP | FLAG_GROUP_START));
         assert_eq!((b.take, b.voided.len()), (Take::Hold, 1));
@@ -228,7 +235,7 @@ mod tests {
     fn a_group_open_at_the_end_is_voided() {
         let mut g = GroupRecords::default();
         g.begin(puts(FIRST));
-        g.hold(T, None, b"a", 0);
+        g.hold(T, None, b"a", 0..0);
         g.end();
         assert_eq!(g.finish().len(), 1);
     }

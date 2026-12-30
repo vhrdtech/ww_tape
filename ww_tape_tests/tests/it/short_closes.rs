@@ -283,9 +283,31 @@ fn a_piece_of_0_32_0_is_read_and_written_on() {
 }
 
 /// The version byte is what keeps an earlier reader from taking a short close's rows for all of them.
+///
+/// The writer makes no copies: the golden pins short closes, and where copies lie is no format. `first_copy.rs` pins that
+/// by its rule.
 #[test]
 fn golden_short_closes() {
-    let bytes = closed_again(&defs(), 2);
+    let never = exact_units::Bytes::new(u64::MAX);
+    let near = ww_tape::NearPolicy {
+        copy_first: never,
+        copy_spacing: never,
+        ..ww_tape::NearPolicy::default()
+    };
+    let defs = defs();
+    let mut w = begin();
+    w.set_near_policy(near);
+    for t in 1..=TRACKS {
+        record(&mut w, &defs, t, 0);
+    }
+    let bytes = (1..=2).fold(close(w), |bytes, t| {
+        let mut sink = MemSink::new();
+        sink.write_all(&bytes).unwrap();
+        let options = WriterOptions { near, ..options() };
+        let mut w = TapeWriter::resume_on(sink, options).unwrap().0;
+        record(&mut w, &defs, t, i64::from(t));
+        close(w)
+    });
     for (at, close) in closes(&bytes) {
         let version = bytes[usize::try_from(at).unwrap() + 4];
         let want = close
@@ -293,7 +315,28 @@ fn golden_short_closes() {
             .map_or(ww_tape::VERSION, |_| SHORT_CLOSE_VERSION);
         assert_eq!(version, want);
     }
-    crate::reclose::golden(&bytes, "short-closes");
+    crate::reclose::golden(&bytes, "short-closes-no-copies");
+}
+
+/// The golden of 0.35.0, its first copies 4 KiB from the start of the first record's block, reads whole and gives what a
+/// piece written now gives.
+#[test]
+fn the_golden_of_0_35_0_reads_whole() {
+    let path = crate::reclose::golden_dir().join("v2-w2.1-short-closes.hex");
+    let text = std::fs::read_to_string(path).unwrap();
+    let old = ww_tape_golden::blocks(&text, b"");
+    let r = TapeReader::open(&old[..]).unwrap();
+    assert!(r.verify(0).unwrap().holds);
+    let now = closed_again(&defs(), 2);
+    assert_ne!(old, now, "the copies lie elsewhere now");
+    let given = |bytes: &[u8]| {
+        let r = TapeReader::open(bytes).unwrap();
+        let at = r.definitions_at(0, u64::MAX).unwrap();
+        assert!(at.is_whole());
+        let items: Vec<_> = at.items.into_iter().map(|(s, k)| (s, k.item)).collect();
+        (items, records_of(&in_force(bytes).1))
+    };
+    assert_eq!(given(&old), given(&now));
 }
 
 /// A writer on a sink that counts its syncs, and the count.

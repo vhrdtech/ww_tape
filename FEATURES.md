@@ -405,7 +405,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - A base that doesn't read is told (`PieceInfo::rows_lost`); the blocks still read.
 - Lives in: `ww_tape::piece::rows`, `ww_tape::piece` (`ShortClose`), `ww_tape::reader`, `ww_tape::writer`.
 - Tested: `short_closes.rs` (bytes per append, reads per open, a damaged base, a crash at any byte, a piece of
-  0.32.0), `piece::rows::tests`, golden file `v2-short-closes.hex`; fuzz targets `tape-reclose`, `tape-index-hostile`.
+  0.32.0), `piece::rows::tests`, golden files `v2-short-closes.hex`, `v2-w2.1-short-closes-no-copies.hex`; fuzz targets `tape-reclose`, `tape-index-hostile`.
 - Docs: [Short closes](docs/format.md#short-closes).
 
 ## Tracks, clocks and definitions (`TRACK`)
@@ -561,15 +561,17 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 ### ✅ TRACK-12 first-copies-4kib
 
 - Every definition and plain state item first written in a piece gets a copy `NearPolicy::copy_first` (4 KiB) on,
-  without waiting for a use.
+  without waiting for a use. The distance counts from the end of the block that holds the first record.
+- Any one sector lost so leaves a record of each definition, however long it is.
 - The next call that writes a run writes it; the layout and the producer get theirs the same way.
 - Losing a piece's first 4 KiB so loses no definition, and a raw-media walk reads past gaps without
   `OpenOptions::layout`.
+- A use brings a copy by where its call starts, so a long item put with it brings none early.
 - Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2.
 - Keyed items and group records get copies at uses only.
-- A piece that ends within 4 KiB of its first data holds each definition once.
+- A piece holds a definition once when it ends within 4 KiB of the end of its block.
 - Lives in: `ww_tape::writer::near` (`NearPolicy`), `ww_tape::describe` (`StatePolicy`).
-- Tested: `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Tested: `first_copy.rs`, `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
 - Docs: [Puts and copies](docs/format.md#puts-and-copies),
   [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost).
 

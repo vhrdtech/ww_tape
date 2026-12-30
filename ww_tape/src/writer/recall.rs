@@ -9,6 +9,7 @@
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::near::Before;
 use super::{Candidate, TapeWriter, resume};
@@ -22,8 +23,8 @@ use crate::{Block, FromFile, MAX_BLOCK_LEN};
 pub(super) struct Unread {
     /// Where the close record in force starts in the piece
     pub(super) close_at: u64,
-    /// The layout and the producer read after the piece head, by slot: their hash and where they lie
-    pub(super) head: BTreeMap<Slot, (ItemHash, u64)>,
+    /// The layout and the producer read after the piece head, by slot: their hash and the bytes of their block
+    pub(super) head: BTreeMap<Slot, (ItemHash, Range<u64>)>,
 }
 
 impl<S: TapeSink> TapeWriter<S> {

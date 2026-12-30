@@ -44,6 +44,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 use core::time::Duration;
 
 use crate::clock::ClockRef;
@@ -1378,7 +1379,7 @@ impl<S: TapeSink> TapeWriter<S> {
     }
 
     /// Which of `cands` a put writes: each whose slot's newest record isn't the same item within its `near` of
-    /// where the next block goes after the blocks written for the chosen ones, or is due a copy there; so a record
+    /// where the next block goes after the blocks written for the chosen ones, or is due a copy where they start; so a record
     /// skipped lies within `near` of the data or item that follows. Choosing one moves that place on and may choose
     /// more: repeated until nothing changes, at most once per candidate.
     fn choose(&self, cands: &[Candidate<'_>]) -> Result<Vec<bool>, WriteError<S::Error>> {
@@ -1398,14 +1399,13 @@ impl<S: TapeSink> TapeWriter<S> {
         chosen.clear();
         chosen.resize(cands.len(), false);
         loop {
-            let end = self
-                .offset()
-                .saturating_add(wide(self.chosen_len(cands, chosen)?));
+            let start = self.offset();
+            let end = start.saturating_add(wide(self.chosen_len(cands, chosen)?));
             let mut more = false;
             for (c, pick) in cands.iter().zip(chosen.iter_mut()) {
                 let rule = self.rule_now(c);
                 let writes = if copies {
-                    self.near.writes(&c.slot, c.hash, end, rule)
+                    self.near.writes(&c.slot, c.hash, start..end, rule)
                 } else {
                     self.near.writes_new(&c.slot, c.hash, end, rule)
                 };
@@ -1898,7 +1898,7 @@ impl<S: TapeSink> TapeWriter<S> {
 
     /// Find the first copies due where the next block goes ([near::Near::first_copies]) as candidates, into
     /// [Self::sweep]: each definition `defs` holds, the layout, the producer and each plain state item whose one
-    /// record lies [NearPolicy::copy_first] behind, still the newest of its slot. A call finds them right before its
+    /// record's block ends [NearPolicy::copy_first] behind, still the newest of its slot. A call finds them right before its
     /// run, so a resume after blocks the call placed first decides as the writer did.
     fn find_first_copies(&mut self, defs: &Definitions) {
         let mut past = core::mem::take(&mut self.sweep_slots);
@@ -2601,7 +2601,7 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         let at = self.bytes;
         self.bytes = bytes;
-        let tracks = self.learn(block, at, tally);
+        let tracks = self.learn(block, at..bytes, tally);
         self.count_head_run(kind, block);
         // counts against thresholds: past u64::MAX they stay due
         self.blocks = self.blocks.saturating_add(1);
@@ -2629,7 +2629,7 @@ impl<S: TapeSink> TapeWriter<S> {
 
     /// Take what the block `block` placed at `at` says ([Self::learn_records]), the state records of a group of puts
     /// once the group is whole ([group_records]).
-    fn learn(&mut self, block: &[u8], at: u64, tally: bool) -> Vec<TrackNum> {
+    fn learn(&mut self, block: &[u8], at: Range<u64>, tally: bool) -> Vec<TrackNum> {
         let marks = crate::Block::read_trusted(block)
             .ok()
             .filter(|b| b.kind.holds_records())
@@ -2637,12 +2637,12 @@ impl<S: TapeSink> TapeWriter<S> {
         let begin = self.group_records.begin(marks);
         self.void_records(begin.voided);
         for h in begin.whole {
-            self.take_record(h.slot, h.at, &h.item, h.block_at, true);
+            self.take_record(h.slot, h.at, &h.item, h.block, true);
         }
         let grouped = marks.is_some_and(|m| m.group);
         let tracks = self.learn_records(block, at, (tally, grouped), begin.take);
         for h in self.group_records.end() {
-            self.take_record(h.slot, h.at, &h.item, h.block_at, true);
+            self.take_record(h.slot, h.at, &h.item, h.block, true);
         }
         tracks
     }
@@ -2654,7 +2654,7 @@ impl<S: TapeSink> TapeWriter<S> {
     fn learn_records(
         &mut self,
         block: &[u8],
-        at: u64,
+        at: Range<u64>,
         (tally, grouped): (bool, bool),
         take: group_records::Take,
     ) -> Vec<TrackNum> {
@@ -2704,8 +2704,12 @@ impl<S: TapeSink> TapeWriter<S> {
                     .define(t.number, &crate::open::TrackFacts::of(&t));
             }
             match take {
-                group_records::Take::Now => self.take_record(slot, r.at, r.item, at, grouped),
-                group_records::Take::Hold => self.group_records.hold(slot, r.at, r.item, at),
+                group_records::Take::Now => {
+                    self.take_record(slot, r.at, r.item, at.clone(), grouped);
+                }
+                group_records::Take::Hold => {
+                    self.group_records.hold(slot, r.at, r.item, at.clone());
+                }
                 group_records::Take::Void => {
                     if let Slot::Keyed { track, .. } = slot {
                         self.doubt_keys(track);
@@ -2718,7 +2722,7 @@ impl<S: TapeSink> TapeWriter<S> {
         tracks
     }
 
-    /// Take the state record `item` in `slot` at `at`, of the block placed at `block_at`: noted as lying there
+    /// Take the state record `item` in `slot` at `at`, of the block that takes the bytes `block`: noted as lying there
     /// ([near]), a state track's item as in force, a keyed one's key into the next cut's carry. A keyed record of a
     /// track whose definition the writer never read leaves the keys of every track it doesn't know in doubt. A
     /// record of a group (`grouped`) gets no first copy without a use ([near::Near::wrote_in_group]).
@@ -2727,7 +2731,7 @@ impl<S: TapeSink> TapeWriter<S> {
         slot: Slot,
         at: Option<ClockTime>,
         item: &[u8],
-        block_at: u64,
+        block: Range<u64>,
         grouped: bool,
     ) {
         match slot {
@@ -2750,10 +2754,9 @@ impl<S: TapeSink> TapeWriter<S> {
         let hash = ItemHash::of(item);
         if grouped {
             self.near
-                .wrote_in_group(slot, hash, block_at, &self.near_policy);
+                .wrote_in_group(slot, hash, block, &self.near_policy);
         } else {
-            self.near
-                .wrote(slot, Some(hash), block_at, &self.near_policy);
+            self.near.wrote(slot, Some(hash), block, &self.near_policy);
         }
     }
 

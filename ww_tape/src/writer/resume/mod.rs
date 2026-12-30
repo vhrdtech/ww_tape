@@ -78,6 +78,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::ops::Range;
 
 use super::{InputError, ResumeError, TapeWriter, WriteError, WriterOptions};
 use crate::index::{IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural};
@@ -824,8 +825,8 @@ struct Found<'a> {
 struct Named {
     layout: Option<crate::Layout>,
     producer: Option<String>,
-    /// The slot, item hash and block offset of each of them
-    read: BTreeMap<Slot, (ItemHash, u64)>,
+    /// The slot, item hash and block of each of them
+    read: BTreeMap<Slot, (ItemHash, Range<u64>)>,
     /// The numbers the track and clock definitions read give
     numbers: crate::Numbers,
     /// A block or bytes lie past the piece head
@@ -914,7 +915,13 @@ impl Named {
                     }
                     _ => continue,
                 };
-            self.read.insert(slot, (ItemHash::of(r.item), step.at));
+            self.read.insert(
+                slot,
+                (
+                    ItemHash::of(r.item),
+                    step.at..step.at.saturating_add(step.len),
+                ),
+            );
         }
         Ok(())
     }
@@ -1463,7 +1470,12 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         // a state record in it: its slot's newest record is here, its item unknown
         for s in entries.iter().filter_map(IndexEntry::state) {
-            self.near.wrote(s.slot, None, e.offset, &self.near_policy);
+            self.near.wrote(
+                s.slot,
+                None,
+                e.offset..e.offset.saturating_add(u64::from(e.len)),
+                &self.near_policy,
+            );
             if let crate::state::Slot::State { track } = s.slot {
                 self.kept.forget(track);
                 if let Some(key) = self.indexer.key_of(track, None) {

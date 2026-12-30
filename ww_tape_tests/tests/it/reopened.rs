@@ -74,9 +74,9 @@ fn an_append_adds_no_definition_again() {
     let (defs, slot) = bundled();
     let tapes = closed_each(&defs, 40);
     let added: Vec<usize> = tapes.windows(2).map(|w| w[1].len() - w[0].len()).collect();
-    // the first append writes the copies due once the first ones lie behind
-    let later = &added[1..];
-    assert!(later.iter().all(|n| *n < LEN), "bytes added: {added:?}");
+    // one append writes the bundle's copy, once a sector lies between
+    let (copy, later): (Vec<usize>, Vec<usize>) = added.iter().partition(|n| **n >= LEN);
+    assert_eq!(copy.len(), 1, "bytes added: {added:?}");
     assert_eq!(later.iter().max(), later.iter().min(), "{added:?}");
     let last = tapes.last().unwrap();
     let at = writes(last, slot);

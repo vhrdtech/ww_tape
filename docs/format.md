@@ -955,7 +955,7 @@ distance is measured to where the data lands.
 For example, a writer puts a track's definition before every block of the track's data.
 
 With the default policy, the writer writes the definition at the first block. It writes a first copy once 4 KiB lie
-behind that record. A second copy follows at a use at least 1 MiB after the first.
+behind that record's block. A second copy follows at a use at least 1 MiB after the first.
 
 After that, the writer writes the definition again whenever its newest record lies more than 32 MiB behind.
 
@@ -969,13 +969,20 @@ The writer puts definitions the same way before every block of data.
 A put of an item that lies near behind still writes it as a **copy** while two conditions hold:
 
 - fewer than `1 + copies` records of it lie in the piece;
-- the newest lies far enough behind: `NearPolicy::copy_first` (4 KiB) for the first copy, `NearPolicy::copy_spacing`
-  (1 MiB) for each copy after it.
+- the newest lies far enough behind the start of the call's blocks of puts.
+
+| Copy | Distance | Counted from |
+|---|---|---|
+| the first | `NearPolicy::copy_first` (4 KiB) | the end of the block of the first record |
+| each later one | `NearPolicy::copy_spacing` (1 MiB) | the start of the block of the newest record |
+
+No 4 KiB in a row so hold parts of the first record and of its copy. A damaged sector leaves one of them, however long
+the definition is.
 
 The first copy needs no use. A writer call that writes a run ([Marking blocks of puts](#marking-blocks-of-puts)) first
 writes each first copy that is due. A definition or plain state item is due one when its slot holds a single record of
-it in the piece. That record must be the slot's newest and lie at least `copy_first` behind. `defer_block` writes no run
-and so no such copy.
+it in the piece. That record must be the slot's newest, and its block must end at least `copy_first` behind.
+`defer_block` writes no run and so no such copy.
 
 The copies go into the call's blocks of puts, ordered by where their record lies, then by slot. A call adds only as
 many as its run has room for under `RUN_BLOCKS_MAX`. It keeps `FIRST_COPY_RUN_RESERVE` (64) blocks for its own puts and
@@ -997,7 +1004,7 @@ slot costs one more write, never a wrong read.
 
 #### 5.1.1 Definitions written twice at once {#definitions-written-twice-at-once}
 
-A first copy comes 4 KiB after its record and its call's blocks. A piece that ends sooner holds each definition once.
+A first copy comes 4 KiB after the end of its record's block. A piece that ends sooner holds each definition once.
 One damaged block then loses a track's definition, and with it the track. A track whose `defined_twice` is true avoids
 this. The writer writes every definition the track needs twice: its clock chain, its bundles and its own definition.
 
@@ -1021,7 +1028,7 @@ Take a track defined twice whose first block of records follows the head's layou
 Only the first record of a definition in a piece gets a copy. A clock may lie once in the piece already, put for a track
 that asked for nothing. The first use by a track that asked then writes it once more. The copies of `copies` come on
 top, counted past those two records, the first of them `copy_first` after the record written twice. Such a definition so
-lies three times in the piece 4 KiB after its first record.
+lies three times in the piece 4 KiB after the second.
 
 Each record takes its own state entry. A cut carries such a definition twice too. Its block of carried definitions
 belongs to the run that the piece head's puts start, and its copy follows that run.
@@ -3304,7 +3311,7 @@ The writer's policies (`WriterOptions`, `PieceChain`'s `ChainOptions`):
 | `IndexPolicy::bytes` | 4 MiB (`DEFAULT_CHECKPOINT_BYTES`) | the bytes of blocks after which the next checkpoint falls; 0: never |
 | `IndexPolicy::interval` | None | a checkpoint also once the one before is this long ago; the bytes then depend on the clock |
 | `IndexPolicy::state_entries_max` | 1 Mi entries (`STATE_ENTRIES_MAX`) | the state entries one piece lists ([State entries](#state-entries)) |
-| `NearPolicy::copy_first` | 4 KiB (`COPY_FIRST`) | the bytes from an item's first record in a piece to its first copy, written without a use |
+| `NearPolicy::copy_first` | 4 KiB (`COPY_FIRST`) | the bytes from the end of the block of an item's first record in a piece to its first copy, written without a use |
 | `NearPolicy::copy_spacing` | 1 MiB (`COPY_SPACING`) | the bytes from an item's newest record to where a use writes each copy after the first |
 | `NearPolicy::memory_max` | 262,144 slots (`MEMORY_MAX`) | the slots whose newest record the writer remembers |
 | `NearPolicy::kept_bytes_max` | 64 MiB (`KEPT_BYTES_MAX`) | the bytes of newest state items the writer keeps for a cut to carry |

@@ -6,6 +6,10 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `writer::near::Near`: `wrote` and `wrote_in_group` take the block's bytes, `writes` those of the call's puts (TRACK-12).
+
 ### Features
 
 - `PieceChain::set_cut_policy` and `TapeMux::set_cut_policy` change when a chain being written cuts (WRITE-1, MUX-1).
@@ -19,6 +23,8 @@ benchmarks, golden files and book pages.
 - Items sent after a crash inside a piece's end are never summarised twice (MUX-2).
 - A file sink's drop ends its lock also while a child started by `posix_spawn` has not run its `exec` (FS-1).
 - `TapeWriter::set_near_policy` within a piece holds for the copies of its layout and producer too (TRACK-12).
+- A definition's first copy lies 4 KiB past the first record's end; one sector could cost both (TRACK-12).
+- A long item put with a use no longer brings the copies of definitions right behind them (TRACK-12).
 
 ### Changed
 

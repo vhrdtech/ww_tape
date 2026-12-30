@@ -40,8 +40,10 @@ blocks are lost:
 - the chunk of frames of that second.
 
 Each definition comes from its newest record that reads. The writer gives every definition and every plain [[state
-item]] a first [[state copy]] 4 KiB after its first record, without waiting for a use ([`NearPolicy::copy_first`]). The
-layout and the producer's name get theirs the same way. These copies lie past the lost bytes, so every definition of the
+item]] a first [[state copy]] without waiting for a use ([`NearPolicy::copy_first`]). It lies 4 KiB after the block of
+the first record. The layout and the producer's name get theirs the same way.
+
+These copies lie past the lost bytes, so every definition of the
 drive is found again, the layout and the producer among them. A [[reader]] scanning past the newest [[checkpoint]] takes
 its gap rules from the layout's copy.
 
@@ -108,7 +110,7 @@ Some damage costs more than one [[segment]]. These limits follow from the design
 
 ### Definitions held once
 
-A piece that ends less than 4 KiB after a definition's first record holds that definition once. One bad sector there can
+A piece that ends less than 4 KiB after the block of a definition's first record holds that definition once. One bad sector there can
 take it. Chunks then still place themselves by track id, item number and tick. Without clock rates and item types, a
 reader cannot turn ticks into seconds or bytes into values.
 

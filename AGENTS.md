@@ -87,8 +87,8 @@ just book-refs            # vz prep: checks docs/glossary.toml, indexes the code
 
 - Golden files (`golden/v{VERSION}*.hex` of `ww_tape` and `ww_tape_summary`) and a determinism test pin the bytes of
   every block kind. The same input gives the same bytes.
-- A change of what any input writes is a format change: a breaking CHANGELOG entry, `just tape-golden-update` in the
-  same commit. The update refuses a golden the latest `v*` tag holds: raise `VERSION`, and it writes new goldens.
+- A change of what a reader accepts is a format change: raise `VERSION`, a breaking CHANGELOG entry, new goldens by
+  `just tape-golden-update` (it keeps released ones). Where copies lie and how large blocks are is the writer's choice.
 - A compatible change raises `WIRE`'s revision instead (`v2-w2.1-*.hex`). Older goldens stay: tests read or refuse them.
 - Readers take damaged or hostile bytes. A number read from a block is a `FromFile<T>` (READ-2).
 - Such a number reaches a length, an allocation or a loop only through a named cap or a length already known. The

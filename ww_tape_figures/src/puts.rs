@@ -24,7 +24,7 @@ const NEAR: u32 = 8 * 1024;
 const COPY_FIRST: Bytes<u64> = Bytes::new(2 * 1024);
 /// Blocks of data written, and the bytes of each one's record.
 const BLOCKS: u32 = 26;
-const RECORD: usize = 900;
+const RECORD: usize = 930;
 
 /// What a block written by the run holds.
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]

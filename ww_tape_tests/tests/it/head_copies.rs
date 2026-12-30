@@ -311,23 +311,23 @@ fn a_raw_walk_takes_the_gap_rules_at_the_copy() {
 }
 
 /// A piece whose state entries are full writes no copy: the call that would carry it is never refused for it, and the
-/// piece holds the layout and the producer once, the clock and the track twice.
+/// piece holds the layout and the producer twice, the clock and the track once.
 #[test]
 fn a_full_piece_skips_the_copy_and_refuses_nothing() {
-    // the layout, the producer, the clock and track 9, and the first copies of those two: no room for the copies of
-    // the layout and the producer, nor for the second copies
+    // the layout, the producer, the clock and track 9, and the first copies of the first two, whose block ends first: no
+    // room for those of the clock and the track, nor for the second copies
     let full = IndexPolicy {
         state_entries_max: exact_units::Count::new(6),
         ..IndexPolicy::default()
     };
     let bytes = piece_with(1024, Layout::UNALIGNED, 100, true, full);
     for slot in [Slot::Layout, Slot::Producer] {
-        assert_eq!(writes_of(&bytes, slot).len(), 1, "{slot:?}");
+        assert_eq!(writes_of(&bytes, slot).len(), 2, "{slot:?}");
     }
     let track = Slot::Track {
         number: TrackNum::new(9),
     };
-    assert_eq!(writes_of(&bytes, track).len(), 2);
+    assert_eq!(writes_of(&bytes, track).len(), 1);
     let r = TapeReader::open(&bytes[..]).unwrap();
     let data = record_blocks(&bytes).iter().filter(|b| !b.repeat).count();
     assert_eq!(data, 100, "every block of data written");

@@ -50,7 +50,7 @@ The [[writer]] compares the item, by its hash, with the newest record of its [[s
 than near behind, the put writes nothing. Otherwise the put writes the item again, so a [[reader]] at this place finds
 it close behind.
 
-The first copy needs no use. Once an item's only record lies 4 KiB behind, the next call that writes a block of data
+The first copy needs no use. Once the block of an item's only record ends 4 KiB behind, the next call that writes a block of data
 first writes that copy ([`NearPolicy::copy_first`]). A track whose data has stopped thus still gets a copy of its item
 past the first sector of the piece. Each later copy comes at a use, [`NearPolicy::copy_spacing`] after the newest
 record.
