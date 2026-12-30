@@ -11,6 +11,8 @@
 //!   `exec` (the file is opened close-on-exec) or exits. A fork handler ([fork]) points each locked descriptor of
 //!   the child at `/dev/null` instead, opened to read only: the child holds no lock, and a write it makes through a
 //!   writer it inherited fails.
+//! - A child of `posix_spawn` (most of `std::process::Command`) runs no fork handler and has the descriptor until its
+//!   `exec`. So a sink unlocks the file before it closes it, which holds for every copy of the descriptor.
 //! - On Windows the file is opened sharing reads and deletes but not writes, so a second open to write is refused
 //!   by the file system, also on a network share. A lock there ([File::try_lock]) would keep readers out too. A
 //!   child gets no handle unless the parent passes it.
@@ -204,10 +206,16 @@ impl Locked {
 
 #[cfg(unix)]
 impl Drop for Locked {
-    /// Give the registration back while the descriptor still names this file: once it is closed, its number may
-    /// name a file opened by someone else.
+    /// Let the lock go and give the registration back while the descriptor still names this file: once it is closed,
+    /// its number may name a file opened by someone else.
+    ///
+    /// The close alone lets the lock go only with the last copy of the descriptor, and a child that `posix_spawn`
+    /// started has one until its `exec`. An unlock holds for all copies. In a forked child the descriptor names
+    /// `/dev/null`, so its drop unlocks nothing of the parent's.
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
+        // refused only for a file that has no locks: the close is left then
+        _ = rustix::fs::flock(&self.file, rustix::fs::FlockOperation::Unlock);
         fork::release(self.file.as_raw_fd());
     }
 }

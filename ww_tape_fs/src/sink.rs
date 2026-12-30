@@ -664,6 +664,86 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A child started by `posix_spawn`, as `std::process::Command` starts most, runs no fork handler and has the
+    /// lock's descriptor until its `exec`. The drop of the writer lets the lock go all the same. Two FIFOs hold the
+    /// child in between: it opens the first to say that it is there, and waits for the other end of the second.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "posix_spawn with file actions, mkfifo and waitpid have no safe binding"
+    )]
+    fn a_child_before_its_exec_holds_no_lock_of_a_dropped_writer() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = std::env::temp_dir().join(format!("ww_tape_sink_spawn_{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = |name: &str| {
+            let path = dir.join(name);
+            let c = CString::new(path.as_os_str().as_bytes()).unwrap();
+            // SAFETY: a string that ends in NUL
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+            (path, c)
+        };
+        let ((there, there_c), (go, go_c)) = (fifo("there"), fifo("go"));
+        let path = dir.join("a.wwt");
+        let sink = FileSink::create(&path).unwrap();
+        // posix_spawn returns only after the child's exec
+        let spawned = std::thread::spawn(move || {
+            let program = c"/proc/self/exe";
+            let args = [
+                program.as_ptr().cast_mut(),
+                c"--list".as_ptr().cast_mut(),
+                core::ptr::null_mut(),
+            ];
+            let env = [core::ptr::null_mut()];
+            let mut child = 0;
+            // SAFETY: the actions are initialised before their use and destroyed once; every string ends in NUL,
+            // both arrays in a null pointer, and all outlive the calls
+            unsafe {
+                let mut actions = core::mem::zeroed::<libc::posix_spawn_file_actions_t>();
+                assert_eq!(libc::posix_spawn_file_actions_init(&raw mut actions), 0);
+                for (fd, path, how) in [
+                    (0, &there_c, libc::O_RDONLY),
+                    (0, &go_c, libc::O_RDONLY),
+                    (1, &CString::from(c"/dev/null"), libc::O_WRONLY),
+                ] {
+                    let added = libc::posix_spawn_file_actions_addopen(
+                        &raw mut actions,
+                        fd,
+                        path.as_ptr(),
+                        how,
+                        0,
+                    );
+                    assert_eq!(added, 0);
+                }
+                let (args, env) = (args.as_ptr(), env.as_ptr());
+                let r = libc::posix_spawn(
+                    &raw mut child,
+                    program.as_ptr(),
+                    &raw const actions,
+                    core::ptr::null(),
+                    args,
+                    env,
+                );
+                libc::posix_spawn_file_actions_destroy(&raw mut actions);
+                assert_eq!(r, 0);
+                libc::waitpid(child, core::ptr::null_mut(), 0);
+            }
+        });
+        let to = |path: &Path| std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        // returns once the child opens the other end
+        let there = to(&there);
+        drop(sink);
+        let again = FileSink::reopen(&path);
+        drop((there, to(&go)));
+        spawned.join().unwrap();
+        assert!(matches!(again, Ok(Some(_))), "{:?}", again.err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A file on a network or user-space file system (a fake NFS type here) gets a warning naming it; writing goes
     /// on. A local one gets none.
     #[cfg(any(target_os = "linux", target_os = "android"))]

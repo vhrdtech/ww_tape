@@ -68,6 +68,8 @@ lock, so a crash leaves nothing behind.
 - A child process forked while a writer holds the lock would share the open file, and the lock with it, until its
   `exec`. A fork handler (`pthread_atfork`) points the child's copy at `/dev/null` instead. The parent's `fork`
   returns only after the child let go, so a resume right after a writer is dropped never fails because of a child.
+- A child started by `posix_spawn` runs no fork handler and has a copy of the descriptor until its `exec`. A sink
+  unlocks the file before it closes it, which ends the lock for every copy.
 - On Windows, the writer opens the file sharing reads but not writes. A second writer's open fails, also on a network
   share. Readers open the file as usual.
 - One file has one lock, whatever name reaches it: a link and a hard link lock the same file.

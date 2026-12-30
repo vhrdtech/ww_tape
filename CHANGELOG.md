@@ -17,6 +17,7 @@ benchmarks, golden files and book pages.
 - A cut after a resume carries the state item in force, never an older one or none (TRACK-5).
 - `keys_at` and a resume read a large group of puts in time linear in its blocks and records (WRITE-17, TRACK-8).
 - Items sent after a crash inside a piece's end are never summarised twice (MUX-2).
+- A file sink's drop ends its lock also while a child started by `posix_spawn` has not run its `exec` (FS-1).
 - `TapeWriter::set_near_policy` within a piece holds for the copies of its layout and producer too (TRACK-12).
 
 ### Changed

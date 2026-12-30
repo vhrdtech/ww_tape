@@ -1087,7 +1087,7 @@ Everything that names a path, in the crate `ww_tape_fs`.
 - A new file is created exclusively under its final name, then the file and its directory are synced.
 - A sync policy syncs data by block count or time; a failed write or sync ends the file without a retry.
 - A file sink holds the kernel's lock on its open file, so a second writer is refused and a crash leaves nothing
-  behind.
+  behind. A child started meanwhile keeps no lock once the sink is dropped.
 - A file on a network or user-space file system gets a typed warning (`FsWarning`), and writing goes on.
 - Lives in: `ww_tape_fs::sink` (`FileSink`, `FilePieces`, `FileSource`), `ww_tape_fs::lock`, `ww_tape_fs::writer`,
   `ww_tape_fs::chain`.
