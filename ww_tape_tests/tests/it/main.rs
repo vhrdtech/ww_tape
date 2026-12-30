@@ -77,6 +77,7 @@ mod old_versions;
 mod open_reads;
 mod order;
 mod order_clock;
+mod order_state;
 mod pages;
 mod payload_check;
 mod piece_labels;

@@ -212,10 +212,10 @@ fn a_piece_closed_once_has_one_close_and_no_append_head() {
 }
 
 /// A small xorshift generator: the model test's choices, the same each run.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
-    fn below(&mut self, n: u64) -> u64 {
+    pub(crate) fn below(&mut self, n: u64) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;

@@ -150,6 +150,9 @@ Each column of the table is a track on that clock. A column with a number in eve
 --8<-- "ww_tape_tests/tests/it/book_pages.rs:order_clock"
 ```
 
+A [[state track]] may be on an order clock too, keyed or not. A store of edits can so count its edits: the tick is the
+edit's number, and [`TapeReader::state_at_tick`] finds the state in force after an edit.
+
 No [[clock map]] can name an order clock, because no rate relates a row to a second. The writer refuses such a map, and
 it refuses a rate too. A table that has a time in one of its columns can use that time as its clock instead.
 

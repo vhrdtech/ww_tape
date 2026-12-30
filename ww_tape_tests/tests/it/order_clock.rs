@@ -22,7 +22,7 @@ use ww_tape_mux::{MuxError, MuxOptions, TapeMux};
 const OWNER: OwnerId = OwnerId([0x0d; 32]);
 
 /// The clock that counts the table's rows.
-fn rows() -> ClockSpec<'static> {
+pub(crate) fn rows() -> ClockSpec<'static> {
     ClockSpec::order(clock_key(0x0d, &[], 0), "rows")
 }
 
@@ -39,7 +39,11 @@ fn time_clock(key: u64, origin: ClockOrigin) -> ClockSpec<'static> {
 }
 
 /// A column of the table on `clock`: a series of `period` rows a sample, or text with None.
-fn column(clock: ClockNum, name: &'static str, period: Option<Ratio64>) -> TrackSpec<'static> {
+pub(crate) fn column(
+    clock: ClockNum,
+    name: &'static str,
+    period: Option<Ratio64>,
+) -> TrackSpec<'static> {
     TrackSpec {
         key: track_key(0x0d, &[Segment::Name(name)]),
         clock,
@@ -207,7 +211,7 @@ impl Cells {
     }
 }
 
-fn options(tapes: PieceTapes) -> ChainOptions {
+pub(crate) fn options(tapes: PieceTapes) -> ChainOptions {
     ChainOptions {
         tapes,
         writer: WriterOptions {
@@ -221,7 +225,7 @@ fn options(tapes: PieceTapes) -> ChainOptions {
 }
 
 /// The bytes of the tapes in `mem`, by key.
-fn tapes(mem: &MemPieces) -> Vec<Vec<u8>> {
+pub(crate) fn tapes(mem: &MemPieces) -> Vec<Vec<u8>> {
     (0..)
         .map_while(|k| mem.get(&k).unwrap())
         .map(|t| t.to_vec().unwrap())

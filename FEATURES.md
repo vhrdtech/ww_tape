@@ -612,9 +612,10 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - `ClockDef::time_rate` and `time_resolution` give `None` for it, and for an origin the reader doesn't know.
 - A clock map, an epoch link or a track of map segments that names one is refused, by a writer and by a reader.
 - A series on it has its period in places: 1 for a column with a number in every row.
+- State tracks, keyed or not, work on it as on any clock: groups, copies, cuts, resumes and lookups by tick.
 - A reader of wire `w2.0` is not refused such a tape: it sees an unknown origin and a rate of 1.
 - Lives in: `ww_tape::describe` (`ClockOrigin`, `ClockSpec`, `ClockDef`), `ww_tape::open` (`check_order`).
-- Tested: `order_clock.rs`, `old_versions.rs`; `golden/v2-w2.1-order.hex`; fuzz targets `tape-records-hostile`, `tape-reader`.
+- Tested: `order_clock.rs`, `order_state.rs`, `old_versions.rs`; `golden/v2-w2.1-order.hex`; fuzz targets `tape-records-hostile`, `tape-reader`.
 - Docs: [Order clocks](docs/format.md#order-clocks), [Rows without a time](docs/clocks.md#rows-without-a-time).
 - Refs: TRACK-7 (the clock owner, on the same wire revision).
 
