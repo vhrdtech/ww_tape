@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use exact_units::Bytes;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
     ChainPiece, CloseReason, ColumnSpec, CutPolicy, Definitions, DescribeError, ItemHash,
@@ -137,7 +136,7 @@ pub(crate) enum Work<T: PieceStore> {
     /// The most bytes of a track's summary blocks, for its trees started later.
     SummaryBlocks {
         track: TrackNum,
-        bytes: Bytes<u32>,
+        bytes: crate::SummaryBlockBytes,
         reply: ReplyTx<()>,
     },
     /// A track's definition, encoded.

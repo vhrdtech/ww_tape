@@ -148,6 +148,7 @@ pub use leaves::{Leaves, SampleLeaves};
 pub use placing::{Placement, Placing, Unplaced};
 pub use progress::{Progress, ProgressWatch, TrackProgress, WaitPast};
 pub use shared::{RETURNED_BUFFERS_MAX, RelayMode};
+pub use summaries::SummaryBlockBytes;
 
 use reply::reply;
 use shared::{Control, LeftIn, Shared, Work};
@@ -540,8 +541,9 @@ where
     /// Keep the summary blocks of track `track` within `bytes`, for its summary trees started from now on.
     ///
     /// The default is [SERIES_BLOCK_BYTES](ww_tape_summary::SERIES_BLOCK_BYTES) for a series or a grid and
-    /// [EVENT_BLOCK_BYTES](ww_tape_summary::EVENT_BLOCK_BYTES) for events. Larger blocks make fewer index entries, which
-    /// the writer holds until the piece ends. The size is no part of the format: readers take blocks of any size.
+    /// [EVENT_BLOCK_BYTES](ww_tape_summary::EVENT_BLOCK_BYTES) for events, at every level. Larger blocks make fewer index
+    /// entries, which the writer holds until the piece ends, and nearly all are of level 0. The size is no part of the
+    /// format: readers take blocks of any size.
     ///
     /// Call it after the track is defined and before its first chunk. A tree already begun keeps its size until the
     /// piece ends. So does one a resume rebuilds: it goes on in the size of the blocks the piece kept.
@@ -551,7 +553,7 @@ where
     pub fn set_summary_block_bytes(
         &self,
         track: TrackNum,
-        bytes: Bytes<u32>,
+        bytes: SummaryBlockBytes,
     ) -> Result<(), MuxError<T::Error>> {
         block_on(self.set_summary_block_bytes_async(track, bytes))
     }
@@ -560,10 +562,12 @@ where
     pub async fn set_summary_block_bytes_async(
         &self,
         track: TrackNum,
-        bytes: Bytes<u32>,
+        bytes: SummaryBlockBytes,
     ) -> Result<(), MuxError<T::Error>> {
-        if usize::try_from(bytes.get()).map_or(true, |b| b > ww_tape::MAX_BLOCK_LEN) {
-            return Err(CallError::SummaryBlock { bytes }.into());
+        for bytes in [bytes.lowest, bytes.above] {
+            if usize::try_from(bytes.get()).map_or(true, |b| b > ww_tape::MAX_BLOCK_LEN) {
+                return Err(CallError::SummaryBlock { bytes }.into());
+            }
         }
         if self.facts(track).await?.is_none() {
             return Err(CallError::Kind { track }.into());

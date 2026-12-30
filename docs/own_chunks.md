@@ -45,6 +45,10 @@ per block until the piece ends, so a long piece of a fast series holds many of t
 [`TapeMux::set_summary_block_bytes`] gives a track larger blocks, and so fewer entries. A reader takes blocks of any
 size.
 
+It takes two sizes: `lowest` for level 0 and `above` for the levels above it. Nearly all blocks are of level 0, as each
+level above has a sixteenth of the nodes of the one below. A reader finds a level only once its first block is full. Keep
+`above` small, so that a zoomed-out view of a run being written has coarse nodes early.
+
 Call it before the track's first chunk. A tree already begun keeps its size until the piece ends. A resumed mux goes on
 in the size of the blocks the piece kept, so that no item is summarised twice.
 
