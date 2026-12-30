@@ -310,8 +310,8 @@ pub struct TapeWriter<S: TapeSink> {
     /// The tracks of the newest call that wrote or was to write data or a put: the next cut carries their
     /// definitions first ([Self::want])
     wanted: Vec<TrackNum>,
-    /// The close in force of a resumed closed piece, before which the writer hasn't read the keys yet, the track
-    /// each number stood for there, and the keys of the pieces before it ([Self::load_keys])
+    /// The close in force of a resumed closed piece, before which the writer hasn't read the keys and state items
+    /// yet, the track each number stood for there, and the keys and items of the pieces before it ([Self::load_keys])
     keys_base: Option<(u64, BTreeMap<TrackNum, TrackIdent>, kept::Kept)>,
     /// The definitions before the close of a resumed closed piece, not read yet ([recall])
     near_unread: Option<recall::Unread>,
@@ -1691,10 +1691,12 @@ impl<S: TapeSink> TapeWriter<S> {
             .collect()
     }
 
-    /// Read the keys in force at the close of a resumed closed piece through its index, once a call given `defs`
-    /// needs them: one by key (`keyed`), or one whose `defs` hold a track of that piece as keyed. The keys the
-    /// writer learned after the close go over them. An index that doesn't read leaves the keys of the piece's tracks
-    /// in doubt ([kept::Kept::all_keys_doubted]): the next cut doesn't mark them carried.
+    /// Read the keys and the plain state items in force at the close of a resumed closed piece through its index,
+    /// once a call given `defs` needs them: a cut, a call by key (`keyed`), or one whose `defs` hold a track of that
+    /// piece as keyed. They go over those of the pieces before, and what the writer learned after the close goes over
+    /// them. An index that doesn't read leaves the keys of the piece's tracks in doubt
+    /// ([kept::Kept::all_keys_doubted]): the next cut doesn't mark them carried. The items before the close are then
+    /// not known, and none of a piece before is taken for them.
     pub(crate) fn load_keys(&mut self, defs: &Definitions, keyed: bool) {
         let Some((_, idents, _)) = &self.keys_base else {
             // a call: no older keys follow ([Self::keep_after] comes before any)
@@ -1708,7 +1710,7 @@ impl<S: TapeSink> TapeWriter<S> {
         if !needed {
             return;
         }
-        let Some((before, idents, inherited)) = self.keys_base.take() else {
+        let Some((before, idents, mut inherited)) = self.keys_base.take() else {
             return;
         };
         let rows = self.head_rows().to_vec();
@@ -1716,13 +1718,20 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut base = kept::Kept::default();
         let src = resume::SinkSource(&self.sink);
         let read = match crate::TapeReader::open(&src) {
-            Ok(r) => resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base),
+            Ok(r) => {
+                resume::read_states(&r, 0, &idents, before, bytes_max, &mut base).and_then(|lost| {
+                    for track in lost {
+                        inherited.forget(track);
+                    }
+                    resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base)
+                })
+            }
             Err(e) => Err(e),
         };
         if read.is_ok() {
-            base.keys_after(inherited);
-            self.kept.keys_after(base);
-            // the plain items placed since the close, forgotten first to make room for the keys
+            base.after(inherited, bytes_max);
+            self.kept.after(base, bytes_max);
+            // the plain items are forgotten first to make room for the keys
             self.kept.trim(bytes_max);
         } else {
             self.kept.all_keys_doubted(idents.into_values());
@@ -4462,11 +4471,12 @@ impl<S: TapeSink> TapeWriter<S> {
             .collect();
         older.retain(&rows);
         self.indexer.puts_before(older.take_puts());
-        if let Some((_, _, inherited)) = &mut self.keys_base {
-            // older than the keys of the closed piece, which are read later: kept apart until then
-            inherited.keys_after(older.take_keys());
+        let bytes_max = self.kept_bytes_max();
+        match &mut self.keys_base {
+            // older than the keys and items of the closed piece, which are read later: kept apart until then
+            Some((_, _, inherited)) => inherited.after(older, bytes_max),
+            None => self.kept.after(older, bytes_max),
         }
-        self.kept.after(older, self.kept_bytes_max());
     }
 
     /// Go on from `older`, the grids of the series tracks' newest chunks in the pieces before: a resume's.

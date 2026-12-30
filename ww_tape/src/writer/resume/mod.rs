@@ -96,6 +96,34 @@ use crate::{
 /// Bytes the walk reads and hashes at once in a stretch that holds no block.
 const JUNK_READ_MAX: usize = 1 << 20;
 
+/// Take into `kept` the newest item before `before` of each plain state track of piece `i` of `reader`, the one placed
+/// longest ago first. Gives the tracks whose newest record there doesn't read: an older item of one isn't in force.
+/// `idents` and `bytes_max` as [read_keys] takes them.
+pub(crate) fn read_states<B: ByteSource>(
+    reader: &TapeReader<B>,
+    i: usize,
+    idents: &BTreeMap<crate::TrackNum, crate::index::TrackIdent>,
+    before: u64,
+    bytes_max: usize,
+    kept: &mut super::kept::Kept,
+) -> Result<Vec<crate::TrackNum>, ReadError<B::Error>> {
+    let mut unread = Vec::new();
+    let mut items = Vec::new();
+    for (track, item) in reader.states_in(i, before)? {
+        match item {
+            Some(item) => items.push((track, item)),
+            None => unread.push(track),
+        }
+    }
+    items.sort_by_key(|(_, s)| s.offset);
+    for (track, s) in items {
+        if let Some(ident) = idents.get(&track) {
+            kept.placed(track, *ident, s.at, &s.item, bytes_max);
+        }
+    }
+    Ok(unread)
+}
+
 /// Take into `kept` the live keys of each keyed state track of piece `i` of `reader` in force at `before`: the
 /// tracks with keyed records in the piece and those whose head row `rows` marks [TrackStart::keys_carried]. A
 /// track's keys are complete when every record read and the piece carries the keys in force at its start
@@ -1122,8 +1150,8 @@ impl<S: TapeSink> TapeWriter<S> {
         // blocks, and bytes no block explains
         if let Some(b) = base {
             w.take_base(b);
-            // the blocks before the close aren't replayed: the keys in force at it are read through the index
-            // once a call needs them ([TapeWriter::load_keys])
+            // the blocks before the close aren't replayed: the keys and state items in force at it are read through
+            // the index once a call needs them ([TapeWriter::load_keys])
             let (_, head_rows) = &b.head;
             let idents: BTreeMap<_, _> = head_rows
                 .iter()

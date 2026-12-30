@@ -827,18 +827,24 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(out)
     }
 
-    /// The newest record of every state track in piece `i` that reads, by track number: what a chain resumed after
-    /// the piece goes on from. A slot whose records don't read, or past the budget, is left out.
-    pub(crate) fn states_in(&self, i: usize) -> R<Vec<StateItem>, S> {
+    /// The newest record of every plain state track with a record in piece `i` before `before`, by track number: what
+    /// a chain resumed after the piece goes on from. None for a track whose newest record doesn't read, or is past
+    /// the budget: an older one isn't in force.
+    pub(crate) fn states_in(
+        &self,
+        i: usize,
+        before: u64,
+    ) -> R<Vec<(TrackNum, Option<StateItem>)>, S> {
         let ix = self.state_index(i, Scope::All)?;
-        let slots = ix.slots(u64::MAX, |s| matches!(s, Slot::State { .. }));
         let mut out = Vec::new();
-        for slot in slots {
+        for slot in ix.slots(before, |s| matches!(s, Slot::State { .. })) {
+            let Slot::State { track } = slot else {
+                continue;
+            };
             let candidates: Vec<&(IndexEntry, StateEntry)> =
-                ix.of_slot(slot, u64::MAX).rev().collect();
-            if let Some(item) = self.first_good(i, &candidates)?.item {
-                out.push(item);
-            }
+                ix.of_slot(slot, before).rev().collect();
+            let found = self.first_good(i, &candidates)?;
+            out.push((track, found.item.filter(|_| found.lost.is_empty())));
         }
         Ok(out)
     }

@@ -102,6 +102,7 @@ mod sample_codecs;
 mod series;
 mod series_flags;
 mod short_closes;
+mod state_carry;
 mod state_lists;
 mod stretches;
 mod tails;

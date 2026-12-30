@@ -10,6 +10,10 @@ benchmarks, golden files and book pages.
 
 - `PieceChain::set_cut_policy` and `TapeMux::set_cut_policy` change when a chain being written cuts (WRITE-1, MUX-1).
 
+### Fixes
+
+- A cut after a resume carries the state item in force, never an older one or none (TRACK-5).
+
 ### Changed
 
 - Pieces in memory take little more memory than their bytes, however long a chain drops its oldest (WRITE-5).

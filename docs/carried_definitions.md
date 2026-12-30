@@ -65,7 +65,8 @@ The writer keeps the newest item of each state track for this, learned from ever
 | Case | The writer |
 |---|---|
 | the kept items pass `NearPolicy::kept_bytes_max` (64 MiB by default) | forgets the item placed longest ago |
-| a chain resumes | learns the items of its last closed piece and of the piece it resumes |
+| a chain resumes | learns the items of the piece it resumes, and from the pieces before it those that piece lacks |
+| the newest record of a state track does not read at a resume | carries no older item for it |
 | a cut finds no item for a state track | carries its definition alone, counted in `Closed::states_unknown`; the next put writes the item |
 
 `just bench-carried` measures what a carried state costs in two chains:

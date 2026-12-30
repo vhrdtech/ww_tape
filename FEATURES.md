@@ -471,8 +471,9 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Past the index policy's room the tracks with the oldest data are left out: the head marks them, and a reader names
   them (`DefinitionsAt::not_carried`).
 - A state track's newest item is carried beside its definition.
+- After a resume too: the item is read from before the close of the piece resumed, or from the pieces before it.
 - Lives in: `ww_tape::writer::carried`.
-- Tested: golden files `v1-not-carried.hex`, `v1-carried-state.hex`; `quiet.rs`; bench `carried`.
+- Tested: golden files `v1-not-carried.hex`, `v1-carried-state.hex`; `quiet.rs`, `state_carry.rs`; bench `carried`.
 - Docs: [The definitions a new piece carries](docs/carried_definitions.md),
   [What they cost](docs/carried_definitions.md#what-they-cost).
 

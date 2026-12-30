@@ -5,8 +5,8 @@
 //! that piece alone finds the state in force, as it finds the track's definition.
 //!
 //! - **Learned from the blocks placed.** Every state record of every block placed, a resume's replay included, sets
-//!   its track's newest item. A resumed writer so knows the states of its own piece, not those that only the pieces
-//!   before it hold.
+//!   its track's newest item. The blocks before the close of a resumed closed piece aren't replayed: their items are
+//!   read through its index before the next cut. A chain's resume puts the items of the pieces before under them.
 //! - **Cap.** The items kept take at most [NearPolicy::kept_bytes_max](super::NearPolicy::kept_bytes_max) bytes; past
 //!   it the item placed longest ago is forgotten. A forgotten item isn't carried: the next put of its track writes it
 //!   again, and [Closed::states_unknown](super::Closed::states_unknown) counts the tracks a cut found without one.
@@ -415,16 +415,6 @@ impl Kept {
         }
         self.keyed = keyed;
         self.sum_keyed();
-    }
-
-    /// A copy of the keys of every keyed track, without the plain items.
-    pub(crate) fn keys_only(&self) -> Self {
-        let mut out = Self {
-            keyed: self.keyed.clone(),
-            ..Self::default()
-        };
-        out.sum_keyed();
-        out
     }
 
     /// The keys of every keyed track, taken out: these keep the plain items alone.

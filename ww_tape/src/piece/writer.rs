@@ -1271,9 +1271,9 @@ fn walk_each<T: PieceStore>(
                 }),
                 _,
             ) => {
-                // keys after a piece missing before this one can't go on from those before the gap
+                // keys and items after a piece missing before this one can't go on from those before the gap
                 if walk.gaps.last().is_none_or(|g| g.1 != walk.seq) {
-                    keys_over(&walk.closed, &mut last);
+                    kept_over(&walk.closed, &mut last);
                 }
                 walk.closed.push((ChainPiece { tape: key, piece }, last));
                 walk.seq = walk.seq.checked_add(1).ok_or_else(too_many)?;
@@ -1382,7 +1382,7 @@ fn closed_in<S: TapeSink, K: Clone>(
     let mut closed = Vec::new();
     for i in 0..done {
         let (piece, mut last) = read_closed_at(&reader, i)?;
-        keys_over(&closed, &mut last);
+        kept_over(&closed, &mut last);
         numbers.take(&reader, i)?;
         let tape = key.clone();
         closed.push((ChainPiece { tape, piece }, last));
@@ -1394,12 +1394,19 @@ fn closed_in<S: TapeSink, K: Clone>(
     Ok((closed, numbers))
 }
 
-/// The keys `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't carry the keys
-/// in force at its start, its carry torn by a crash or its keys doubted at its cut, goes on from those before it
-/// ([Kept::keys_after]).
-fn keys_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
+/// The keys and plain items `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't
+/// carry those in force at its start, its carry torn by a crash or its keys doubted at its cut, goes on from those
+/// before it ([Kept::after]). An item whose newest record in the piece doesn't read stays unknown.
+fn kept_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
     if let Some((_, before)) = closed.last() {
-        last.kept.keys_after(before.kept.keys_only());
+        let mut older = before.kept.clone();
+        for track in &last.unread {
+            older.forget(*track);
+        }
+        // the newest puts are the piece's own, of its close
+        let puts = last.kept.take_puts();
+        last.kept.after(older, usize::MAX);
+        last.kept.set_puts(puts);
     }
 }
 
@@ -1433,6 +1440,8 @@ struct LastPiece {
     last_series: LastSeries,
     /// The newest item of each state track of its next head that reads in it, for the next cut to carry
     kept: Kept,
+    /// The plain state tracks whose newest record in it doesn't read
+    unread: Vec<TrackNum>,
     /// The pieces of the chain its close in force names as removed on purpose
     removed: Vec<RemovedPiece>,
     /// Its close in force says keyed tracks without a row in the next head may have keys before it
@@ -1511,7 +1520,7 @@ fn read_closed_at<B: ByteSource>(
     };
     let next_tracks = crate::index::next_starts(starts, ranges);
     let (newest, last_chunks, last_series, puts) = last_chunks_of(reader, i, ranges)?;
-    let mut kept = kept_of(reader, i, &next_tracks)?;
+    let (mut kept, unread) = kept_of(reader, i, &next_tracks)?;
     kept.set_puts(puts);
     Ok((
         Closed {
@@ -1534,6 +1543,7 @@ fn read_closed_at<B: ByteSource>(
             last_chunks,
             last_series,
             kept,
+            unread,
             removed: p.removed.clone(),
             unlisted: close.unlisted_keys_unknown || head.unlisted_keys_unknown,
         },
@@ -1609,25 +1619,20 @@ impl ChainNumbers {
 /// The newest item of each state track of rows `rows` in piece `i` of `reader` that reads, oldest first: what the
 /// writer of the piece kept for its cut ([crate::writer]), and every live key of each keyed state track. A state
 /// that only older pieces hold isn't read; the keys are complete when the piece carried those in force at its start.
+/// Beside it the plain state tracks whose newest record in the piece doesn't read.
 fn kept_of<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
     rows: &[TrackStart],
-) -> Result<Kept, WriteError<B::Error>> {
-    let mut items = reader.states_in(i).map_err(WriteError::Read)?;
-    items.sort_by_key(|s| s.offset);
+) -> Result<(Kept, Vec<TrackNum>), WriteError<B::Error>> {
     let keys: BTreeMap<TrackNum, TrackIdent> = rows
         .iter()
         .map(|t| (t.track_number, (t.track_id, t.owner)))
         .collect();
     let mut kept = Kept::default();
-    for s in items {
-        if let crate::state::Slot::State { track } = s.slot
-            && let Some(key) = keys.get(&track)
-        {
-            kept.placed(track, *key, s.at, &s.item, usize::MAX);
-        }
-    }
+    let unread =
+        crate::writer::resume::read_states(reader, i, &keys, u64::MAX, usize::MAX, &mut kept)
+            .map_err(WriteError::Read)?;
     // every live key of each keyed track as of the close: the piece's own and those its head carried
     let p = reader.pieces().get(i);
     let head = match p {
@@ -1639,7 +1644,7 @@ fn kept_of<B: ByteSource>(
     // uncapped like the plain items: the writer's keep_after counts both under its kept_bytes_max
     crate::writer::resume::read_keys(reader, i, head_rows, &keys, before, usize::MAX, &mut kept)
         .map_err(WriteError::Read)?;
-    Ok(kept)
+    Ok((kept, unread))
 }
 
 /// The tops of the chunks' ranges of the tracks of piece `i` of `reader`, whose close lists `rows`, from each
