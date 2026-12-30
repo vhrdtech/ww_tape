@@ -594,6 +594,14 @@ fn place<T: PieceStore>(
             st.kept.trees.drop_rebuilt(track);
             reply.send(());
         }
+        Work::SummaryBlocks {
+            track,
+            bytes,
+            reply,
+        } => {
+            st.kept.trees.set_block_bytes(track, bytes);
+            reply.send(());
+        }
         Work::TrackDef { track, reply } => reply.send(
             defs.get(&DefSlot::Track { number: track })
                 .map(<[u8]>::to_vec),

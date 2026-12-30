@@ -129,6 +129,27 @@ impl<N: LevelNode> Levels<N> {
         }
     }
 
+    /// Nodes per block of `level`, a power of two; None past the last level.
+    pub fn batch(&self, level: u8) -> Option<u64> {
+        self.batches.get(usize::from(level)).copied()
+    }
+
+    /// Put `nodes` nodes, a power of two, in each block of `level`, before the first node.
+    pub fn set_batch(&mut self, level: u8, nodes: u64) -> Result<(), BuildError> {
+        if !self.levels.is_empty() {
+            return Err(BuildError::Invalid(
+                "the nodes per block change before the first item only",
+            ));
+        }
+        if !nodes.is_power_of_two() {
+            return Err(BuildError::Invalid(
+                "the nodes per block are a power of two",
+            ));
+        }
+        *self.batches.get_mut(usize::from(level)).ok_or(NO_NODE)? = nodes;
+        Ok(())
+    }
+
     /// Log2 of the items in a node of `level`.
     pub fn shift(&self, level: u8) -> Result<u8, BuildError> {
         level_shift(self.base_shift, level).ok_or(NO_NODE)

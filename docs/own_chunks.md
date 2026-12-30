@@ -38,6 +38,16 @@ it, also after a crash at every block boundary:
 
 A resumed mux rebuilds the tree from the chunks the piece kept. The producer may keep its own tree for its views.
 
+## The size of a summary block
+
+The tree's blocks are small by default: 2,048 bytes for a series and 4,096 for events. The writer holds an index entry
+per block until the piece ends, so a long piece of a fast series holds many of them.
+[`TapeMux::set_summary_block_bytes`] gives a track larger blocks, and so fewer entries. A reader takes blocks of any
+size.
+
+Call it before the track's first chunk. A tree already begun keeps its size until the piece ends. A resumed mux goes on
+in the size of the blocks the piece kept, so that no item is summarised twice.
+
 ## Where a chunk landed
 
 The receipt that [`ChunkSender::send_placed`] gives is a [`Placing`]. It resolves to the chunk's [`Placement`] once

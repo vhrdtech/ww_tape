@@ -91,6 +91,19 @@ impl EventTree {
         );
     }
 
+    /// Nodes in a whole block of `level`, a power of two; None past the last level.
+    pub fn block_nodes(&self, level: u8) -> Option<u64> {
+        self.levels.batch(level)
+    }
+
+    /// Put `nodes` nodes, a power of two, in each whole block of `level`, whatever bytes they take.
+    ///
+    /// Call it before the first item, to go on beside blocks of another size: blocks of the same nodes cover the
+    /// same items.
+    pub fn set_block_nodes(&mut self, level: u8, nodes: u64) -> Result<(), BuildError> {
+        self.levels.set_batch(level, nodes)
+    }
+
     /// The next item's number.
     pub fn next_item(&self) -> ItemNum {
         ItemNum::new(self.next_item)

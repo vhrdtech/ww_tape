@@ -882,6 +882,17 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - Tested: `mux_caller.rs` (the bytes of a writing thread, a full queue, the budget, latency, a drop).
 - Docs: [A browser page has no threads](docs/mux_queue.md#a-browser-page-has-no-threads).
 
+### ✅ MUX-8 summary-block-size
+
+- `TapeMux::set_summary_block_bytes` sets how large the summary blocks of a track are, for its trees started later.
+- Without it the blocks have the builders' sizes, 2,048 bytes for a series and 4,096 for events.
+- Larger blocks make fewer index entries, which the writer holds until the piece ends.
+- A tree a resume rebuilds goes on with as many nodes per block as the blocks the piece kept, whatever size is asked for.
+- Each item so stays in one node per level. Other trees, and those of the next piece, have the size asked for.
+- Lives in: `ww_tape_mux` (`TapeMux::set_summary_block_bytes`, `kept`), `ww_tape_summary` (`set_block_nodes`).
+- Tested: `mux_trees.rs` (small and large blocks, stopped at every block boundary, both layouts).
+- Docs: [The size of a summary block](docs/own_chunks.md#the-size-of-a-summary-block).
+
 ## Reader (`READ`)
 
 Reading by position, checks and hashes, hostile bytes and live chains, in the crates `ww_tape` and `ww_tape_fs`.

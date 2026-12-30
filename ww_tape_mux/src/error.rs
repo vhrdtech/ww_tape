@@ -96,6 +96,8 @@ pub enum CallError {
     /// A bytes track another [BytesHandle](crate::BytesHandle) of the mux writes: a track takes one at a time, so its
     /// parts keep their numbers.
     BytesHeld { track: TrackNum },
+    /// Summary blocks of more bytes than a block holds ([MAX_BLOCK_LEN](ww_tape::MAX_BLOCK_LEN)).
+    SummaryBlock { bytes: Bytes<u32> },
 }
 
 /// Why a typed handle refuses an item.
@@ -224,6 +226,12 @@ impl core::fmt::Display for CallError {
                 f,
                 "bytes track {} is written by another handle",
                 track.get()
+            ),
+            Self::SummaryBlock { bytes } => write!(
+                f,
+                "summary blocks of {} bytes are longer than a block, {}",
+                bytes.get(),
+                ww_tape::MAX_BLOCK_LEN
             ),
             Self::KeyTooLong { len } => write!(
                 f,

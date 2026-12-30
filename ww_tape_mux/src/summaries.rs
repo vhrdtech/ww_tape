@@ -6,11 +6,13 @@
 //! A resumed mux rebuilds the trees of the piece the crash tore before it writes anything ([Trees::rebuild]): each
 //! chunk the piece kept is read back and its leaves computed again, as its handle computed them, into the trees as
 //! they grew. The summary blocks the piece kept are not deferred again, those the crash lost are, in the order they
-//! were made; so the piece goes on as it would have without the crash. A tree is ended
+//! were made; so the piece goes on as it would have without the crash. A tree goes on with as many nodes per block as the
+//! kept blocks have, whatever size this writer asks for: a block of another size would cover their items again. It is ended
 //! where the piece kept blocks of its end.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use exact_units::Bytes;
 use shrink_wrap::DeserializeShrinkWrap;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::index::IndexEntry;
@@ -19,8 +21,8 @@ use ww_tape::{
     PieceStore, Ratio64, SampleShape, Slot, TapeSink, TileCoords, TrackNum, WriteError,
 };
 use ww_tape_summary::{
-    BuildError, EventFields, EventTree, ItemRun, SeriesLeaf, SeriesStart, SeriesSummarySpec,
-    SeriesTree,
+    BuildError, EventFields, EventTree, ItemRun, LEVEL_MAX, SeriesLeaf, SeriesStart,
+    SeriesSummarySpec, SeriesTree,
 };
 
 use crate::kept::{Kept, Key};
@@ -126,6 +128,8 @@ pub(crate) struct Trees {
     unconfirmed: BTreeSet<Key>,
     /// Tracks a handle without summaries was made for: a resume that comes after builds no tree for them
     plain: BTreeSet<TrackNum>,
+    /// The most bytes of the summary blocks of the tracks it was set for, the builders' defaults for the others
+    block_bytes: BTreeMap<TrackNum, Bytes<u32>>,
 }
 
 impl Trees {
@@ -136,7 +140,13 @@ impl Trees {
             kept: Kept::default(),
             unconfirmed: BTreeSet::new(),
             plain: BTreeSet::new(),
+            block_bytes: BTreeMap::new(),
         }
+    }
+
+    /// Keep the blocks of the trees of `track` started from now on within `bytes`.
+    pub(crate) fn set_block_bytes(&mut self, track: TrackNum, bytes: Bytes<u32>) {
+        self.block_bytes.insert(track, bytes);
     }
 
     /// Rebuild the trees of the piece a resume kept the blocks `entries` of: each chunk of a track `defs` holds read
@@ -331,16 +341,30 @@ impl Trees {
     fn grow(&mut self, head: &ChunkHead, summary: ChunkSummary) -> Result<(), BuildError> {
         let track = head.track_number;
         let key = (track, head.tile);
+        let block_bytes = self.block_bytes.get(&track).copied();
+        // a tree a resume rebuilds goes on in the size of the blocks the piece kept of it
+        let kept = &self.kept;
+        let sizes = |asked: &dyn Fn(u8) -> Option<u64>| -> Vec<(u8, u64)> {
+            (0..=LEVEL_MAX)
+                .filter_map(|l| Some((l, kept.block_nodes(key, l, head.first_item, asked(l)?)?)))
+                .collect()
+        };
         match summary {
             ChunkSummary::Events { fields, runs } => {
-                let tree = self.trees.entry(key).or_insert_with(|| {
-                    Tree::Events(EventTree::new(
-                        head.track_id,
-                        track,
-                        fields,
-                        head.first_item,
-                    ))
-                });
+                let tree = match self.trees.entry(key) {
+                    std::collections::btree_map::Entry::Occupied(o) => o.into_mut(),
+                    std::collections::btree_map::Entry::Vacant(v) => {
+                        let mut tree =
+                            EventTree::new(head.track_id, track, fields, head.first_item);
+                        if let Some(bytes) = block_bytes {
+                            tree.set_max_block_bytes(bytes);
+                        }
+                        for (level, nodes) in sizes(&|l| tree.block_nodes(l)) {
+                            tree.set_block_nodes(level, nodes)?;
+                        }
+                        v.insert(Tree::Events(tree))
+                    }
+                };
                 let Tree::Events(tree) = tree else {
                     return Err(BuildError::Invalid("an events chunk on a series tree"));
                 };
@@ -380,7 +404,14 @@ impl Trees {
                             tile,
                             tile_cells,
                         };
-                        v.insert(Tree::Series(Box::new(SeriesTree::new(start, spec)?)))
+                        let mut tree = Box::new(SeriesTree::new(start, spec)?);
+                        if let Some(bytes) = block_bytes {
+                            tree.set_max_block_bytes(bytes);
+                        }
+                        for (level, nodes) in sizes(&|l| tree.block_nodes(l)) {
+                            tree.set_block_nodes(level, nodes)?;
+                        }
+                        v.insert(Tree::Series(tree))
                     }
                 };
                 let Tree::Series(tree) = tree else {

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
+use exact_units::Bytes;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
     ChainPiece, CloseReason, ColumnSpec, CutPolicy, Definitions, DescribeError, ItemHash,
@@ -131,6 +132,12 @@ pub(crate) enum Work<T: PieceStore> {
     /// A handle of a track without summaries is made: a tree a resume rebuilt of the track is dropped.
     Plain {
         track: TrackNum,
+        reply: ReplyTx<()>,
+    },
+    /// The most bytes of a track's summary blocks, for its trees started later.
+    SummaryBlocks {
+        track: TrackNum,
+        bytes: Bytes<u32>,
         reply: ReplyTx<()>,
     },
     /// A track's definition, encoded.

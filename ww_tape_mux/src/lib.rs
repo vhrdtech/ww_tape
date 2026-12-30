@@ -537,6 +537,50 @@ where
         }
     }
 
+    /// Keep the summary blocks of track `track` within `bytes`, for its summary trees started from now on.
+    ///
+    /// The default is [SERIES_BLOCK_BYTES](ww_tape_summary::SERIES_BLOCK_BYTES) for a series or a grid and
+    /// [EVENT_BLOCK_BYTES](ww_tape_summary::EVENT_BLOCK_BYTES) for events. Larger blocks make fewer index entries, which
+    /// the writer holds until the piece ends. The size is no part of the format: readers take blocks of any size.
+    ///
+    /// Call it after the track is defined and before its first chunk. A tree already begun keeps its size until the
+    /// piece ends. So does one a resume rebuilds: it goes on in the size of the blocks the piece kept.
+    ///
+    /// Refused for a track the mux holds no definition of ([CallError::Kind]), and for more than a block holds
+    /// ([CallError::SummaryBlock]).
+    pub fn set_summary_block_bytes(
+        &self,
+        track: TrackNum,
+        bytes: Bytes<u32>,
+    ) -> Result<(), MuxError<T::Error>> {
+        block_on(self.set_summary_block_bytes_async(track, bytes))
+    }
+
+    /// [Self::set_summary_block_bytes] as a future.
+    pub async fn set_summary_block_bytes_async(
+        &self,
+        track: TrackNum,
+        bytes: Bytes<u32>,
+    ) -> Result<(), MuxError<T::Error>> {
+        if usize::try_from(bytes.get()).map_or(true, |b| b > ww_tape::MAX_BLOCK_LEN) {
+            return Err(CallError::SummaryBlock { bytes }.into());
+        }
+        if self.facts(track).await?.is_none() {
+            return Err(CallError::Kind { track }.into());
+        }
+        let (tx, rx) = reply();
+        self.shared
+            .control_async(
+                Work::SummaryBlocks {
+                    track,
+                    bytes,
+                    reply: tx,
+                },
+                rx,
+            )
+            .await
+    }
+
     /// A handle that puts on state track `track`.
     pub fn state(&self, track: TrackNum) -> Result<StateHandle<T>, MuxError<T::Error>> {
         block_on(self.state_async(track))

@@ -9,6 +9,7 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `PieceChain::set_cut_policy` and `TapeMux::set_cut_policy` change when a chain being written cuts (WRITE-1, MUX-1).
+- `TapeMux::set_summary_block_bytes` sets a track's summary block size; a resumed tree keeps the size it had (MUX-8).
 
 ### Fixes
 
