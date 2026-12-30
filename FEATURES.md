@@ -75,9 +75,10 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
 - The close holds a BLAKE3 hash of the piece's content.
 - Offsets count from the start of the piece, so pieces placed back to back keep their indexes.
+- At the end of a piece the writer sorts the places of its entries, and copies those of one final block at a time.
 - Lives in: `ww_tape::index`, `ww_tape::piece` (`Close`, `Tail`).
-- Tested: golden file `v1-index.hex`; `index::tests`; `checkpoint_full.rs`, `checkpoint_damaged.rs`; fuzz targets
-  `tape-index` and `tape-index-hostile`.
+- Tested: golden file `v1-index.hex`; `index::tests`; `checkpoint_full.rs`, `checkpoint_damaged.rs`,
+  `writer_allocations.rs`; fuzz targets `tape-index` and `tape-index-hostile`.
 - Docs: [Index, close and tail](docs/format.md#index-close-and-tail).
 
 ### ✅ FMT-6 series-tracks · `v0.5`

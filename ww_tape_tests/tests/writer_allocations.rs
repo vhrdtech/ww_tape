@@ -310,3 +310,36 @@ fn counting_the_first_copies_due_allocates_nothing() {
     assert!(due > 0, "the case: first copies due");
     assert_eq!(heap.allocations, 0, "{due} bytes of first copies counted");
 }
+
+/// Blocks a piece lists in the test of its close.
+const LISTED: u64 = 16_384;
+/// Bytes the close of a piece holds at most per block it lists: its entry's place, one copy of it, and its row in the
+/// final index with the buffer that goes in.
+const CLOSE_BYTES_PER_ENTRY_MAX: usize = 400;
+
+/// The end of a piece lists every block of it, and holds each index entry in memory once more at most.
+#[test]
+fn the_close_of_a_long_piece_copies_its_entries_once_at_most() {
+    let (defs, series, _) = definitions();
+    let samples = vec![0u8; COUNT as usize * 2];
+    let spec = ColumnSpec {
+        kind: ColumnKind::Samples,
+        codec: Codec::RAW,
+        param: 0,
+        len: samples.len(),
+    };
+    let mut w = TapeWriter::create_on(Discard { bytes: 0 }, SyncPolicy::None);
+    for k in 0..LISTED {
+        let track = series[(k % u64::from(SERIES)) as usize];
+        w.write_chunk(&defs, &head(track, k), &[(spec, samples.as_slice())])
+            .unwrap();
+    }
+    let (closed, heap) = thread_heap_of(|| w.close().map(|_| ()));
+    closed.unwrap();
+    let per = heap.peak_bytes / LISTED as usize;
+    assert!(
+        per <= CLOSE_BYTES_PER_ENTRY_MAX,
+        "the close of {LISTED} blocks held {} bytes at most: {per} a block",
+        heap.peak_bytes
+    );
+}

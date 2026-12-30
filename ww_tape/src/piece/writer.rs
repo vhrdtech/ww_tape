@@ -1657,7 +1657,7 @@ fn last_chunks_of<B: ByteSource>(
     rows: &[crate::piece::TrackRange],
 ) -> Result<(Newest, LastChunks, LastSeries, Puts), WriteError<B::Error>> {
     let entries = reader.entries(i).map_err(WriteError::Read)?;
-    let puts = crate::index::newest_puts(&entries);
+    let puts = crate::index::newest_puts(entries.iter());
     let (newest, last) = last_chunks_in(&entries, rows);
     let mut series = LastSeries::new();
     for &e in entries

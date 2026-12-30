@@ -1617,7 +1617,7 @@ fn read_layout<S: TapeSink>(
                 .filter(|e| e.offset < close_at)
                 .copied()
                 .collect();
-            let puts = crate::index::newest_puts(&before_close);
+            let puts = crate::index::newest_puts(before_close.iter());
             Some(Base {
                 close_at,
                 tail_at: closed_end.saturating_sub(wide(TAIL_LEN)),
