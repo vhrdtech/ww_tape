@@ -146,6 +146,37 @@ fn the_layout_and_the_producer_are_copied_past_the_spacing() {
     );
 }
 
+/// A near policy set within a piece holds for the layout and the producer as for every definition: a writer that
+/// makes no copies makes them once it is told to, and none once it is told not to.
+#[test]
+fn a_policy_set_within_a_piece_copies_the_layout_and_the_producer() {
+    let never = NearPolicy {
+        copy_first: exact_units::Bytes::new(u64::MAX),
+        copy_spacing: exact_units::Bytes::new(u64::MAX),
+        ..NearPolicy::default()
+    };
+    let once_more = NearPolicy {
+        copy_first: exact_units::Bytes::new(1024),
+        ..never
+    };
+    for (first, then, records) in [(never, once_more, 2), (once_more, never, 1)] {
+        let (mut w, tape) = begin(first, Layout::UNALIGNED, IndexPolicy::default());
+        let write = |w: &mut TapeWriter<MemSink>, k: i64| {
+            let id = w.next_id();
+            w.write_block(base_defs(), &on_tracks(id, &[(9, k, &[k as u8; 40])]))
+                .unwrap();
+        };
+        write(&mut w, 0);
+        w.set_near_policy(then);
+        (1..60).for_each(|k| write(&mut w, k));
+        w.close().unwrap();
+        let bytes = tape.to_vec().unwrap();
+        for slot in [Slot::Layout, Slot::Producer] {
+            assert_eq!(writes_of(&bytes, slot).len(), records, "{slot:?}");
+        }
+    }
+}
+
 /// A piece whose head and first puts are lost names its layout and its producer from their copies, as it does its
 /// track; without copies they are all lost with the first blocks.
 #[test]

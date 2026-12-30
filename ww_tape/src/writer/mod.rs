@@ -750,6 +750,11 @@ impl<S: TapeSink> TapeWriter<S> {
     /// over to the next piece of a [cut](Self::cut_with).
     pub fn set_near_policy(&mut self, policy: NearPolicy) {
         self.near_policy = policy;
+        // the layout and the producer are held with the rule they were put by
+        let rule = self.definitions_rule();
+        for item in &mut self.head_items {
+            item.rule = rule;
+        }
     }
 
     /// Whether the close waits for the disk; it carries over to the next piece of a [cut](Self::cut_with), whose own
