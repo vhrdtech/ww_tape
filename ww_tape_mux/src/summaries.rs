@@ -12,7 +12,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use exact_units::Bytes;
 use shrink_wrap::DeserializeShrinkWrap;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::index::IndexEntry;
@@ -22,7 +21,7 @@ use ww_tape::{
 };
 use ww_tape_summary::{
     BuildError, EventFields, EventTree, ItemRun, LEVEL_MAX, SeriesLeaf, SeriesStart,
-    SeriesSummarySpec, SeriesTree,
+    SeriesSummarySpec, SeriesTree, SummaryBlockBytes,
 };
 
 use crate::kept::{Kept, Key};
@@ -114,28 +113,6 @@ pub(crate) enum Added {
     Done,
     /// The leaves didn't fit the track's tree: a handle's bug. The tree is dropped; the next chunk starts another.
     Refused,
-}
-
-/// The most bytes of the summary blocks of a track, for [TapeMux::set_summary_block_bytes](crate::TapeMux::set_summary_block_bytes).
-///
-/// Nearly all blocks of a tree are of its lowest level: each level above has a sixteenth of the nodes of the one below. A
-/// level is there for a reader only once its first block is full, which 16 times the nodes below fill.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SummaryBlockBytes {
-    /// Blocks of level 0: large ones make fewer index entries.
-    pub lowest: Bytes<u32>,
-    /// Blocks of the levels above: small ones are full, and so readable, sooner.
-    pub above: Bytes<u32>,
-}
-
-impl SummaryBlockBytes {
-    /// The same size at every level.
-    pub const fn all(bytes: Bytes<u32>) -> Self {
-        Self {
-            lowest: bytes,
-            above: bytes,
-        }
-    }
 }
 
 /// The summary trees of the piece being written, one per track, or per tile of a grid, with leaves in it.
@@ -379,12 +356,7 @@ impl Trees {
                         let mut tree =
                             EventTree::new(head.track_id, track, fields, head.first_item);
                         if let Some(bytes) = block_bytes {
-                            tree.set_max_block_bytes(bytes.lowest);
-                            let lowest = tree.block_nodes(0);
-                            tree.set_max_block_bytes(bytes.above);
-                            if let Some(nodes) = lowest {
-                                tree.set_block_nodes(0, nodes)?;
-                            }
+                            tree.set_max_block_bytes_by_level(bytes)?;
                         }
                         for (level, nodes) in sizes(&|l| tree.block_nodes(l)) {
                             tree.set_block_nodes(level, nodes)?;
@@ -433,12 +405,7 @@ impl Trees {
                         };
                         let mut tree = Box::new(SeriesTree::new(start, spec)?);
                         if let Some(bytes) = block_bytes {
-                            tree.set_max_block_bytes(bytes.lowest);
-                            let lowest = tree.block_nodes(0);
-                            tree.set_max_block_bytes(bytes.above);
-                            if let Some(nodes) = lowest {
-                                tree.set_block_nodes(0, nodes)?;
-                            }
+                            tree.set_max_block_bytes_by_level(bytes)?;
                         }
                         for (level, nodes) in sizes(&|l| tree.block_nodes(l)) {
                             tree.set_block_nodes(level, nodes)?;

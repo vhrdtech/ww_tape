@@ -148,7 +148,7 @@ pub use leaves::{Leaves, SampleLeaves};
 pub use placing::{Placement, Placing, Unplaced};
 pub use progress::{Progress, ProgressWatch, TrackProgress, WaitPast};
 pub use shared::{RETURNED_BUFFERS_MAX, RelayMode};
-pub use summaries::SummaryBlockBytes;
+pub use ww_tape_summary::SummaryBlockBytes;
 
 use reply::reply;
 use shared::{Control, LeftIn, Shared, Work};

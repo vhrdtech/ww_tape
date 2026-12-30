@@ -963,7 +963,7 @@ mod builder {
         BitStats, ChannelStats, Scalar, SeriesNode, SeriesSummarySpec, common_scale, components,
         is_complex,
     };
-    use crate::levels::{BuildError, LevelNode, Levels, Output};
+    use crate::levels::{BuildError, LevelNode, Levels, Output, SummaryBlockBytes};
     use crate::{
         Layout, SCALE_LEN_MAX, SeriesStats, Stat, SummaryHead, Tree, Value, bit_node_len, is_bits,
         min_max_width, summary_len, widened, write_bit_summary, write_series_summary,
@@ -1612,6 +1612,18 @@ mod builder {
             );
         }
 
+        /// Keep the blocks of level 0 within `bytes.lowest` and those of the levels above within `bytes.above`; call before
+        /// the first sample.
+        pub fn set_max_block_bytes_by_level(
+            &mut self,
+            bytes: SummaryBlockBytes,
+        ) -> Result<(), BuildError> {
+            self.set_max_block_bytes(bytes.lowest);
+            let lowest = self.block_nodes(0);
+            self.set_max_block_bytes(bytes.above);
+            lowest.map_or(Ok(()), |nodes| self.set_block_nodes(0, nodes))
+        }
+
         /// Nodes in a whole block of `level`, a power of two; None past the last level.
         pub fn block_nodes(&self, level: u8) -> Option<u64> {
             self.levels.batch(level)
@@ -1880,6 +1892,15 @@ mod builder {
         /// Keep blocks within `bytes` (default [SERIES_BLOCK_BYTES]); call before the first sample.
         pub fn set_max_block_bytes(&mut self, bytes: Bytes<u32>) {
             self.tree.set_max_block_bytes(bytes);
+        }
+
+        /// Keep the blocks of level 0 within `bytes.lowest` and those of the levels above within `bytes.above`; call before
+        /// the first sample.
+        pub fn set_max_block_bytes_by_level(
+            &mut self,
+            bytes: SummaryBlockBytes,
+        ) -> Result<(), BuildError> {
+            self.tree.set_max_block_bytes_by_level(bytes)
         }
 
         /// The next sample's index.

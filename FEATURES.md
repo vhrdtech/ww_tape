@@ -891,12 +891,14 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - `TapeMux::set_summary_block_bytes` sets how large the summary blocks of a track are, for its trees started later.
 - Without it the blocks have the builders' sizes, 2,048 bytes for a series and 4,096 for events.
 - `SummaryBlockBytes` has a size for level 0 and one for the levels above.
+- `set_max_block_bytes_by_level` sets both on a builder alone: `SeriesSummaries`, `SeriesTree`, `EventTree`.
 - Larger blocks make fewer index entries, which the writer holds until the piece ends. Nearly all are of level 0.
 - A level is there for a reader once its first block is full, so small blocks above level 0 show a zoomed-out view sooner.
 - A tree a resume rebuilds goes on with as many nodes per block as the blocks the piece kept, whatever size is asked for.
 - Each item so stays in one node per level. Other trees, and those of the next piece, have the size asked for.
 - Lives in: `ww_tape_mux` (`TapeMux::set_summary_block_bytes`, `kept`), `ww_tape_summary` (`set_block_nodes`).
-- Tested: `mux_trees.rs` (small and large blocks, one size and two, stopped at every block boundary, both layouts).
+- Tested: `mux_trees.rs` (small and large blocks, one size and two, stopped at every block boundary, both layouts),
+  `split_tests.rs` (`each_level_has_the_blocks_of_its_own_size`).
 - Docs: [The size of a summary block](docs/own_chunks.md#the-size-of-a-summary-block).
 
 ## Reader (`READ`)

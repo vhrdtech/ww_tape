@@ -91,7 +91,7 @@ pub use overview::OverviewCells;
 #[cfg(feature = "std")]
 mod levels;
 #[cfg(feature = "std")]
-pub use levels::BuildError;
+pub use levels::{BuildError, SummaryBlockBytes};
 
 #[cfg(feature = "alloc")]
 mod region;

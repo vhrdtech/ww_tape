@@ -4,6 +4,7 @@ use super::{
     FANOUT_SHIFT, LEVEL_MAX, NODE_SHIFT_MAX, ScaleError, SummaryError, batch_nodes, level_shift,
     node_span,
 };
+use exact_units::Bytes;
 use ww_tape::SeriesError;
 
 /// Why a summary builder refuses its input or can't write a block.
@@ -283,5 +284,27 @@ impl<N: LevelNode> Levels<N> {
             nodes.push(open.clone());
         }
         (first, nodes)
+    }
+}
+
+/// The most bytes of the summary blocks of a track.
+///
+/// Nearly all blocks of a tree are of its lowest level: each level above has a sixteenth of the nodes of the one below. A
+/// level is there for a reader only once its first block is full, which 16 times the nodes below fill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SummaryBlockBytes {
+    /// Blocks of level 0: large ones make fewer index entries.
+    pub lowest: Bytes<u32>,
+    /// Blocks of the levels above: small ones are full, and so readable, sooner.
+    pub above: Bytes<u32>,
+}
+
+impl SummaryBlockBytes {
+    /// The same size at every level.
+    pub const fn all(bytes: Bytes<u32>) -> Self {
+        Self {
+            lowest: bytes,
+            above: bytes,
+        }
     }
 }

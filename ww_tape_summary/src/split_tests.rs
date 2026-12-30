@@ -1,12 +1,12 @@
 //! The two halves of a summary builder, run as a producer and a writing thread would, against the whole builder.
 
-use exact_units::Magnitude;
+use exact_units::{Bytes, Magnitude};
 use ww_tape::{Element, ElementDesc, ItemNum, Ratio64, SampleShape, SeriesGrid, TrackId, TrackNum};
 
 use crate::tests::{Rng, spans};
 use crate::{
     EventFields, EventRuns, EventTree, SeriesLeaves, SeriesStart, SeriesStats, SeriesSummaries,
-    SeriesSummarySpec, SeriesTree,
+    SeriesSummarySpec, SeriesTree, Summary, SummaryBlockBytes,
 };
 
 /// Chunk sizes from `rng`, 1 to `max` items, summing to `n`.
@@ -254,4 +254,59 @@ fn event_runs_refuse_bad_items() {
     runs.push(10, 10, 0).unwrap();
     assert!(runs.push(9, 9, 0).is_err(), "out of order");
     assert!(runs.push(11, 12, 0).is_err(), "a span");
+}
+
+/// The blocks of a series' summaries in blocks of `bytes`: each with its level.
+fn blocks_of(bytes: SummaryBlockBytes) -> Vec<(u8, Vec<u8>)> {
+    let shape = SampleShape::scalar(ElementDesc::of(Element::I16));
+    let spec = SeriesSummarySpec {
+        base_shift: 4,
+        stats: SeriesStats::all(shape.element),
+        clip: None,
+    };
+    let start = SeriesStart {
+        track_id: TrackId::new(9),
+        track_number: TrackNum::new(3),
+        shape,
+        first_item: ItemNum::new(0),
+        grid: SeriesGrid::start(0, 0, Magnitude::ONE),
+        period: Ratio64::new(1, 1).unwrap(),
+        tile: ww_tape::TileCoords::NONE,
+        tile_cells: 1,
+    };
+    let mut rng = Rng(11);
+    let data: Vec<i16> = (0..100_000).map(|_| (rng.next() >> 48) as i16).collect();
+    let mut s = SeriesSummaries::<i16>::new(start, spec).unwrap();
+    s.set_max_block_bytes_by_level(bytes).unwrap();
+    s.push(&data, 0).unwrap();
+    s.finish().unwrap();
+    s.take_blocks()
+        .into_iter()
+        .map(|b| (Summary::read(&b).unwrap().head().level, b))
+        .collect()
+}
+
+/// With a size for level 0 and one for the levels above, each level has the blocks it has with its size at every level.
+#[test]
+fn each_level_has_the_blocks_of_its_own_size() {
+    let (large, small) = (Bytes::new(8192), Bytes::new(1024));
+    let split = blocks_of(SummaryBlockBytes {
+        lowest: large,
+        above: small,
+    });
+    let at = |blocks: &[(u8, Vec<u8>)], lowest: bool| -> Vec<(u8, Vec<u8>)> {
+        blocks
+            .iter()
+            .filter(|(level, _)| (*level == 0) == lowest)
+            .cloned()
+            .collect()
+    };
+    let (of_large, of_small) = (
+        blocks_of(SummaryBlockBytes::all(large)),
+        blocks_of(SummaryBlockBytes::all(small)),
+    );
+    assert_eq!(at(&split, true), at(&of_large, true));
+    assert_eq!(at(&split, false), at(&of_small, false));
+    assert_ne!(at(&of_large, true), at(&of_small, true));
+    assert_ne!(at(&of_large, false), at(&of_small, false));
 }

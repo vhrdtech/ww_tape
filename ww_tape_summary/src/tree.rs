@@ -1,6 +1,6 @@
 //! The item tree of an event track as a writer builds it.
 
-use super::levels::{BuildError, LevelNode, Levels};
+use super::levels::{BuildError, LevelNode, Levels, SummaryBlockBytes};
 use super::{
     EVENT_BASE_SHIFT, EventFields, EventNode, Layout, SummaryHead, Tree, summary_len,
     write_event_summary,
@@ -89,6 +89,18 @@ impl EventTree {
             |_| len,
             crate::block_room(bytes),
         );
+    }
+
+    /// Keep the blocks of level 0 within `bytes.lowest` and those of the levels above within `bytes.above`; call before
+    /// the first item.
+    pub fn set_max_block_bytes_by_level(
+        &mut self,
+        bytes: SummaryBlockBytes,
+    ) -> Result<(), BuildError> {
+        self.set_max_block_bytes(bytes.lowest);
+        let lowest = self.block_nodes(0);
+        self.set_max_block_bytes(bytes.above);
+        lowest.map_or(Ok(()), |nodes| self.set_block_nodes(0, nodes))
     }
 
     /// Nodes in a whole block of `level`, a power of two; None past the last level.
