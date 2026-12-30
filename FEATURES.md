@@ -735,12 +735,13 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - A resume drops it and names it in `Resumed::dropped_run`.
 - Each of its blocks carries `FLAG_GROUP` and its first `FLAG_GROUP_START`.
 - A scan and an index lookup so drop a damaged group whole and keep one that starts after damage.
+- An index lookup walks each group once, however many of its records it takes.
 - A chain cuts before a group, never inside it, and `GroupHandle` (`TapeMux::group`) sends one through the mux.
 - A relay holds each producer's group until its last block and writes it whole; it drops none without an error.
 - A group's block of definitions written twice at once is one of its blocks; the copy follows the group.
 - Followers hold the places of a run's blocks, at most `RUN_BLOCKS_MAX`, not their bytes.
-- Lives in: `ww_tape::writer::group_records`, `ww_tape::group_marks`, `ww_tape::reader::runs`.
-- Tested: `groups.rs`, `keyed_groups.rs`, `ww_tape_fs/tests/heap/follow.rs`; fuzz targets `tape-runs`,
+- Lives in: `ww_tape::writer::group_records`, `ww_tape::group_marks`, `ww_tape::reader::{runs, group_walk}`.
+- Tested: `groups.rs`, `keyed_groups.rs`, `group_walk::tests`, `ww_tape_fs/tests/heap/follow.rs`; fuzz targets `tape-runs`,
   `tape-runs-hostile`.
 - Docs: [Groups of puts](docs/format.md#groups-of-puts),
   [A torn group of puts](docs/resume_cases.md#a-torn-group-of-puts).

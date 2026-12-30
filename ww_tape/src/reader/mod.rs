@@ -50,6 +50,7 @@ use crate::{
 };
 
 mod grid;
+mod group_walk;
 mod pages;
 mod runs;
 mod state;

@@ -29,9 +29,11 @@ use alloc::vec::Vec;
 use core::ops::{Range, RangeInclusive};
 use shrink_wrap::prelude::DeserializeShrinkWrap;
 
+use super::group_walk::{At, Group, Groups, Seen};
 use super::pages::{IndexPage, Lists};
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, wide};
 use crate::TrackNum;
+use crate::group_marks::Marks;
 use crate::index::{IndexEntry, STATE_TRACK_ID, StateEntry};
 use crate::piece::TrackStart;
 use crate::state::{ItemHash, KeyId, KeyedItem, Slot};
@@ -383,7 +385,7 @@ pub(super) struct StateIndex {
 }
 
 impl StateIndex {
-    fn new(entries: Vec<(IndexEntry, StateEntry)>) -> Self {
+    pub(super) fn new(entries: Vec<(IndexEntry, StateEntry)>) -> Self {
         let mut by_slot: Vec<usize> = (0..entries.len()).collect();
         let mut by_hash = by_slot.clone();
         let key = |i: &usize| entries.get(*i).map(|(e, s)| (s.slot, e.offset));
@@ -403,7 +405,7 @@ impl StateIndex {
     }
 
     /// The block of puts that ends at `at`.
-    fn puts_before(&self, at: u64) -> Option<&IndexEntry> {
+    pub(super) fn puts_before(&self, at: u64) -> Option<&IndexEntry> {
         self.puts
             .range(..at)
             .next_back()
@@ -412,7 +414,7 @@ impl StateIndex {
     }
 
     /// The block of puts that starts at `at`.
-    fn puts_at(&self, at: u64) -> Option<&IndexEntry> {
+    pub(super) fn puts_at(&self, at: u64) -> Option<&IndexEntry> {
         self.puts.get(&at)
     }
 
@@ -569,6 +571,8 @@ struct Reads<'w> {
     left: u64,
     /// Every state entry of the piece, sorted once a block of a group of puts asks for its group's blocks
     all: Option<Arc<StateIndex>>,
+    /// The groups of puts walked: each once, however many of its records the lookup takes
+    groups: Groups,
 }
 
 impl<'w> Reads<'w> {
@@ -578,6 +582,7 @@ impl<'w> Reads<'w> {
             wanted,
             left,
             all: None,
+            groups: Groups::default(),
         }
     }
 
@@ -1167,9 +1172,9 @@ impl<S: ByteSource> TapeReader<S> {
             item: item.clone(),
         };
         Ok(match self.group_reads(i, e, reads)? {
-            Read::Kept { .. } => Taken::Item(item),
-            Read::Spent => Taken::Spent,
-            Read::Bad => Taken::Lost,
+            Group::Whole => Taken::Item(item),
+            Group::Spent => Taken::Spent,
+            Group::Bad => Taken::Lost,
         })
     }
 
@@ -1183,33 +1188,16 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// Whether every block of the group of puts ([FLAG_GROUP](crate::FLAG_GROUP)) the block entry `e` names belongs
-    /// to reads, each read once into `reads`: [Read::Bad] when one doesn't, [Read::Spent] when the budget runs out
-    /// first, else an empty [Read::Kept]. A block of no group stands alone.
+    /// to reads, each read once into `reads` and walked once ([super::group_walk]). A block of no group stands alone.
     ///
-    /// The group is the block, the blocks of the group before it back to its first one
-    /// ([FLAG_GROUP_START](crate::FLAG_GROUP_START)), and when the block is marked
-    /// [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT), the blocks after it up to the first unmarked one, each linked to the
-    /// one before by the rule a resume keeps too ([crate::group_marks]). A block of puts
-    /// that doesn't read hides its marks, so before a block of a group without a start it may be of the group: Bad,
-    /// as a scan drops such blocks after damage. So is a group whose first block is missing. A group of more than [RUN_BLOCKS_MAX](crate::RUN_BLOCKS_MAX) blocks
-    /// is no group a writer makes: Bad. The group's blocks are found among every state entry of the piece, sorted
-    /// once per lookup that meets a group: a group's blocks may hold puts to any state track.
-    fn group_reads(&self, i: usize, e: &IndexEntry, reads: &mut Reads<'_>) -> R<Read, S> {
-        use crate::group_marks::{Link, Marks, link};
-        let whole = Read::Kept {
-            flags: 0,
-            records: Vec::new(),
-        };
-        let marks = |r: &Read| match r {
-            Read::Kept { flags, .. } => Some(Marks::of(*flags)),
-            Read::Bad | Read::Spent => None,
-        };
-        let mine = match self.read_once(i, e, reads)? {
-            Read::Spent => return Ok(Read::Spent),
-            r => marks(r),
-        };
-        let Some(mine) = mine.filter(|m| m.group) else {
-            return Ok(whole);
+    /// A block of puts that doesn't read hides its marks, so before a block of a group without a start it may be of
+    /// the group: Bad, as a scan drops such blocks after damage. The group's blocks are found among every state entry
+    /// of the piece, sorted once per lookup that meets a group: a group's blocks may hold puts to any state track.
+    fn group_reads(&self, i: usize, e: &IndexEntry, reads: &mut Reads<'_>) -> R<Group, S> {
+        let from = match self.seen(i, e, reads)? {
+            Seen::Spent => return Ok(Group::Spent),
+            Seen::Marks(m) if m.group => At::new(e, m),
+            Seen::Marks(_) | Seen::Bad => return Ok(Group::Whole),
         };
         let ix = if let Some(all) = &reads.all {
             Arc::clone(all)
@@ -1218,52 +1206,19 @@ impl<S: ByteSource> TapeReader<S> {
             reads.all = Some(Arc::clone(&all));
             all
         };
-        let mut steps = 0usize;
-        // backwards: the blocks of the group the block goes on, back to its first
-        let (mut at, mut cur) = (e.offset, mine);
-        while !cur.start {
-            let Some(prev) = ix.puts_before(at) else {
-                return Ok(Read::Bad);
-            };
-            steps = steps.saturating_add(1);
-            if steps > crate::RUN_BLOCKS_MAX {
-                return Ok(Read::Bad);
-            }
-            let p = match self.read_once(i, prev, reads)? {
-                Read::Spent => return Ok(Read::Spent),
-                r => marks(r),
-            };
-            match p {
-                Some(p) if link(Some(p), Some(cur)) == Link::Within => {
-                    at = prev.offset;
-                    cur = p;
-                }
-                _ => return Ok(Read::Bad),
-            }
-        }
-        // forwards: the blocks after it up to the group's end
-        let mut end = e.offset.saturating_add(u64::from(e.len));
-        let mut cur = mine;
-        while cur.with_next {
-            let Some(next) = ix.puts_at(end) else {
-                // no block of puts goes on: the run ends with a block of another kind
-                return Ok(whole);
-            };
-            steps = steps.saturating_add(1);
-            if steps > crate::RUN_BLOCKS_MAX {
-                return Ok(Read::Bad);
-            }
-            let n = match self.read_once(i, next, reads)? {
-                Read::Spent => return Ok(Read::Spent),
-                r => marks(r),
-            };
-            match n {
-                Some(n) if link(Some(cur), Some(n)) == Link::Within => cur = n,
-                _ => return Ok(Read::Bad),
-            }
-            end = next.offset.saturating_add(u64::from(next.len));
-        }
-        Ok(whole)
+        let mut groups = core::mem::take(&mut reads.groups);
+        let read = groups.read(&ix, from, |e| self.seen(i, e, reads));
+        reads.groups = groups;
+        read
+    }
+
+    /// The marks of the block entry `e` names in piece `i`, read once into `reads`.
+    fn seen(&self, i: usize, e: &IndexEntry, reads: &mut Reads<'_>) -> R<Seen, S> {
+        Ok(match self.read_once(i, e, reads)? {
+            Read::Kept { flags, .. } => Seen::Marks(Marks::of(*flags)),
+            Read::Bad => Seen::Bad,
+            Read::Spent => Seen::Spent,
+        })
     }
 
     /// The records of the record block `e` names in piece `i` that `reads` wants, the bytes read, decoded and kept
@@ -1352,7 +1307,7 @@ fn uncovered(p: &PieceInfo, stretch: Range<u64>) -> Vec<Range<u64>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::body::code_body;
     use crate::open::{RecordRef, write_records};
@@ -1468,6 +1423,64 @@ mod tests {
         assert_eq!(u64::MAX - r.left, decoded + 4000);
     }
 
+    /// Every key of one large group taken by one lookup: the group's blocks are walked once, not once per key.
+    #[test]
+    fn a_lookup_walks_a_group_once() {
+        use crate::{Describe, GroupItem, GroupPut, SyncPolicy, TapeWriter, TrackRepeat};
+
+        let track = TrackNum::new(1);
+        let mut described = crate::tests::test_definitions(crate::ClockNum::new(1), &[1]);
+        for d in &mut described {
+            if let Describe::Track(t) = d
+                && t.number == track
+            {
+                t.repeat = TrackRepeat::KEYED;
+            }
+        }
+        let mut defs = crate::Definitions::new();
+        crate::tests::hold(&mut defs, &described).unwrap();
+        let keys: Vec<Vec<u8>> = (0..3000u32)
+            .map(|n| alloc::format!("{n:05}").into_bytes())
+            .collect();
+        let value = [7u8; 1000];
+        let puts: Vec<GroupPut<'_>> = keys
+            .iter()
+            .map(|key| GroupPut {
+                track,
+                ticks: 1,
+                item: GroupItem::Key(KeyedItem {
+                    key,
+                    value: Some(&value),
+                }),
+            })
+            .collect();
+        let mut w = TapeWriter::create_on(crate::MemSink::new(), SyncPolicy::None);
+        let tape = w.sink().tape();
+        assert!(w.put_group(&defs, &puts).unwrap().into_iter().all(|p| p));
+        let bytes = tape.to_vec().unwrap();
+        let r = TapeReader::open(&bytes[..]).unwrap();
+
+        let ix = r.state_index(0, Scope::Track(track)).unwrap();
+        let wanted: BTreeSet<_> = ix.entries.iter().map(|(_, s)| (s.slot, s.hash)).collect();
+        let mut reads = reads(&wanted, u64::MAX);
+        for (e, s) in &ix.entries {
+            let taken = r.take(0, e, s, &mut reads).unwrap();
+            assert!(matches!(taken, Taken::Item(_)));
+        }
+        let (records, blocks) = (wide(ix.entries.len()), wide(reads.blocks.len()));
+        assert_eq!(records, 3000);
+        assert!(blocks > 40, "{blocks} blocks");
+        let steps = reads.groups.steps();
+        assert!(
+            steps <= 2 * records + 4 * blocks,
+            "{steps} steps for {records} records in {blocks} blocks"
+        );
+        assert_eq!(
+            r.keys_at(0, track, b"", u64::MAX).unwrap().items.len(),
+            3000
+        );
+    }
+
     /// The stretches the index doesn't cover: the gaps, what lies past a cut, a place past the end.
     #[test]
     fn uncovered_stretches() {
@@ -1484,7 +1497,11 @@ mod tests {
     }
 
     /// An entry of a state record of `slot` holding `item` in a block at `offset`.
-    fn entry(offset: u64, slot: Slot, item: &[u8]) -> (IndexEntry, StateEntry) {
+    pub(in crate::reader) fn entry(
+        offset: u64,
+        slot: Slot,
+        item: &[u8],
+    ) -> (IndexEntry, StateEntry) {
         let e = IndexEntry {
             offset,
             len: 0,
