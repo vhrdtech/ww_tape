@@ -615,7 +615,7 @@ fn place<T: PieceStore>(
     None
 }
 
-/// Do a control call on the chain: a cut, another cut policy, a removal, a call on the store or a flush; refused once the chain failed.
+/// Do a control call on the chain: a cut, another policy, a removal, a call on the store or a flush; refused once the chain failed.
 fn control<T: PieceStore>(
     chain: &mut PieceChain<T>,
     defs: &Definitions,
@@ -639,6 +639,19 @@ fn control<T: PieceStore>(
             if r.is_ok() {
                 chain.set_cut_policy(cut);
             }
+            reply.send(r);
+        }
+        Control::NearPolicy { near, reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
+                None => match chain.writer() {
+                    Ok(w) => {
+                        w.set_near_policy(near);
+                        Ok(())
+                    }
+                    Err(e) => Err(refused(chain, shared, e)),
+                },
+            };
             reply.send(r);
         }
         Control::Remove { seqs, reply } => {

@@ -84,6 +84,9 @@ chain also cuts before a write that the piece's index has no room left for. [`Pi
 when a recording kept in memory in small pieces moves to a file. The change writes nothing and cuts nothing. The next
 check goes by the new limits, which count what the piece holds already.
 
+A recording in memory needs no second copy of its definitions, and one in a file does. [`TapeMux::set_near_policy`]
+changes that too. The next write then puts the first copy of each definition the piece holds once.
+
 A cut by age makes the file's bytes depend on the clock. The drive's recorder counts chunks instead, as many as 15
 minutes of the run make:
 

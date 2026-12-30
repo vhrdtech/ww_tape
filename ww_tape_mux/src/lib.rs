@@ -128,8 +128,8 @@ use exact_units::Bytes;
 use ww_tape::index::IndexEntry;
 use ww_tape::{
     ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, CutPolicy, Definitions, Describe,
-    ItemHash, MapSegment, OwnerId, PieceChain, PieceStore, Resumed, TrackNum, TrackSpec,
-    TrackStart, TypedItem,
+    ItemHash, MapSegment, NearPolicy, OwnerId, PieceChain, PieceStore, Resumed, TrackNum,
+    TrackSpec, TrackStart, TypedItem,
 };
 
 pub use bytes::BytesHandle;
@@ -689,6 +689,23 @@ where
     pub async fn set_cut_policy_async(&self, cut: CutPolicy) -> Result<(), MuxError<T::Error>> {
         let (tx, rx) = reply();
         let work = Work::Control(Control::CutPolicy { cut, reply: tx });
+        self.shared.control_async(work, rx).await?
+    }
+
+    /// Copy definitions and state items by `near` once every unit sent before is placed
+    /// ([TapeWriter::set_near_policy](ww_tape::TapeWriter::set_near_policy)): the units sent after go by it. Nothing is
+    /// written by this call.
+    ///
+    /// The next unit writes the [first copy](NearPolicy::copy_first) of all that the piece being written holds once and
+    /// far enough behind, however long ago it was written.
+    pub fn set_near_policy(&self, near: NearPolicy) -> Result<(), MuxError<T::Error>> {
+        block_on(self.set_near_policy_async(near))
+    }
+
+    /// [Self::set_near_policy] as a future.
+    pub async fn set_near_policy_async(&self, near: NearPolicy) -> Result<(), MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::NearPolicy { near, reply: tx });
         self.shared.control_async(work, rx).await?
     }
 

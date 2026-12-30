@@ -9,7 +9,7 @@ use exact_units::Bytes;
 use ww_tape::chunk::ChunkHead;
 use ww_tape::{
     ChainPiece, CloseReason, ColumnSpec, CutPolicy, Definitions, DescribeError, ItemHash,
-    PieceStore, PiecesLeft, TrackFacts, TrackNum, WriteError,
+    NearPolicy, PieceStore, PiecesLeft, TrackFacts, TrackNum, WriteError,
 };
 
 use crate::MuxStats;
@@ -163,7 +163,7 @@ pub(crate) enum Work<T: PieceStore> {
     Stop,
 }
 
-/// A call on the chain itself, in line with the units: a cut, another cut policy, a removal, a call on its store, a flush.
+/// A call on the chain itself, in line with the units: a cut, another policy, a removal, a call on its store, a flush.
 pub(crate) enum Control<T: PieceStore> {
     Cut {
         reply: Done<T::Error>,
@@ -171,6 +171,11 @@ pub(crate) enum Control<T: PieceStore> {
     /// Another policy for the cuts from now on ([ww_tape::PieceChain::set_cut_policy]).
     CutPolicy {
         cut: CutPolicy,
+        reply: Done<T::Error>,
+    },
+    /// Another policy for the copies from now on ([ww_tape::TapeWriter::set_near_policy]).
+    NearPolicy {
+        near: NearPolicy,
         reply: Done<T::Error>,
     },
     /// Closed pieces removed on purpose ([ww_tape::PieceChain::remove]).

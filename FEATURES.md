@@ -802,11 +802,12 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - `ChunkSender` sends one track's chunks, `RecordsHandle` records, `RelayHandle` another producer's blocks and
   `StateHandle` puts on change.
 - `TapeMux::set_cut_policy` changes when the chain cuts, for the units sent after it.
+- `TapeMux::set_near_policy` changes when definitions and state items are copied (TRACK-12), for the units sent after it.
 - All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts.
 - The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle.
 - A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
 - Lives in: `ww_tape_mux` (`TapeMux`, `handle`, `queue`, `thread`), `ww_tape_fs::mux`.
-- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`, `cut_policy.rs`.
+- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`, `cut_policy.rs`, `near_policy.rs`.
 - Docs: [Writing from many threads](docs/writing_thread.md).
 
 ### ✅ MUX-2 typed-handles-encode
