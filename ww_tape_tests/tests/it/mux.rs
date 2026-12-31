@@ -44,7 +44,18 @@ where
     T::Key: Send,
     T::Error: Send + Sync + std::fmt::Debug,
 {
-    for d in batch() {
+    define_batch(mux, &batch());
+}
+
+/// Define the clocks and tracks of `batch`, which get the numbers it gives them.
+pub(crate) fn define_batch<T>(mux: &TapeMux<T>, batch: &[Describe<'_>])
+where
+    T: PieceStore + Send + 'static,
+    T::Sink: Send,
+    T::Key: Send,
+    T::Error: Send + Sync + std::fmt::Debug,
+{
+    for d in batch {
         match d {
             Describe::Clock(c) => assert_eq!(mux.define_clock(c.spec()).unwrap(), c.number),
             Describe::Track(t) => assert_eq!(mux.define_track(t.spec()).unwrap(), t.number),

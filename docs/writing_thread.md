@@ -184,7 +184,8 @@ to be dropped, so one forgotten handle cannot hold it up.
 
 A mux dropped without a close places what was sent, syncs, and leaves the last piece unclosed, as a crash would.
 [`TapeMux::resume`] goes on with the chain and rebuilds the summary tree of the piece from the chunks it kept. [When the
-power fails](crashes.md) explains the resume.
+power fails](crashes.md) explains the resume. Where a lost end leaves a track's next item number unknown,
+`TapeMux::accept_next_item` states it before the track's first chunk; the other tracks write on without it.
 
 A producer may run faster than the disk, and a write may fail. [Back-pressure, errors and speed](mux_queue.md) shows
 what the queue and the handles do then.

@@ -6,15 +6,20 @@ use std::ops::Range;
 
 use ww_tape::piece::{APPEND_HEAD_LEN, TAIL_LEN};
 use ww_tape::{
-    Block, BlockKind, BlockWriter, ClockNum, ClockTime, Definitions, DescribeError, IndexPolicy,
-    ItemNum, Layout, MemSink, MissingProof, ResumeError, Resumed, Slot, SyncPolicy, TapeReader,
-    TapeSink, TapeWriter, TrackNum, WriteError, WriterOptions,
+    Block, BlockKind, BlockWriter, ChainOptions, ClockNum, ClockTime, Definitions, Describe,
+    DescribeError, IndexPolicy, ItemNum, Layout, MemSink, MissingProof, ResumeError, Resumed, Slot,
+    SyncPolicy, TapeReader, TapeSink, TapeWriter, TrackNum, WriteError, WriterOptions,
 };
+
+use ww_tape_mux::{MuxError, MuxOptions, TapeMux};
 
 use crate::definitions::{CLOCK, clock, hold, state, track};
 use crate::gap_resume::Refusing;
 use crate::keyed::keyed;
+use crate::mux::{define_batch, items_of, send_chunk};
+use crate::mux_multi::{pieces, plant};
 use crate::pieces::{chunk, column, records};
+use crate::resume::head;
 
 /// Events tracks of the piece: with as many, a close after the first holds the rows changed alone.
 const TRACKS: u32 = 40;
@@ -26,11 +31,15 @@ const ITEMS: u64 = 50;
 /// The piece's definitions: `tracks` events tracks, a keyed and a plain state track.
 fn defs_of(tracks: u32) -> Definitions {
     let mut defs = Definitions::new();
+    hold(&mut defs, &batch(tracks)).unwrap();
+    defs
+}
+
+fn batch(tracks: u32) -> Vec<Describe<'static>> {
     let mut batch = vec![clock(CLOCK)];
     batch.extend((1..=tracks).map(|n| track(n, CLOCK)));
     batch.extend([keyed(tracks + 1), state(tracks + 2)]);
-    hold(&mut defs, &batch).unwrap();
-    defs
+    batch
 }
 
 /// The options of a piece in `layout`, with a checkpoint about every `checkpoint` bytes.
@@ -689,6 +698,86 @@ fn an_item_number_lost_with_the_end_is_the_callers_to_state() {
     let hurt = story.hurt(&(end.start..after), story.bytes.len());
     let r = goes_on(&story, &hurt, what).expect("proven");
     assert_eq!(r.items_unproven, []);
+}
+
+/// A mux goes on past a lost end while one track's number is unknown: that track's chunk is refused and comes back to
+/// its handle, the other tracks write on, and the number stated by the caller lets it write again (MUX-1).
+#[test]
+fn a_track_of_a_mux_waits_for_its_number_alone() {
+    let story = Story::new(TRACKS, 3, Layout::UNALIGNED);
+    let end = story.torn();
+    let page = 8 * SECTOR;
+    let mut waited = 0;
+    for at in (0..end).step_by(page) {
+        let hurt = story.hurt(&(at..at + page), end);
+        let options = ChainOptions {
+            writer: story.options.clone(),
+            ..ChainOptions::default()
+        };
+        let mem = plant(&[], &hurt);
+        let resumed = TapeMux::resume(
+            mem.clone(),
+            head().ident.owner,
+            0,
+            options,
+            MuxOptions::default(),
+        );
+        let Ok((mux, resumed)) = resumed else {
+            continue;
+        };
+        let numbers = [0usize, 1, 2].map(|t| TrackNum::new(u32::try_from(t).unwrap() + 1));
+        for n in numbers {
+            let asked = mux.next_item_proven(n);
+            assert!(
+                matches!(
+                    asked,
+                    Err(MuxError::Describe(DescribeError::UnknownTrack { .. }))
+                ),
+                "not defined again yet: {asked:?}"
+            );
+        }
+        define_batch(&mux, &batch(TRACKS));
+        let unproven = numbers.map(|n| resumed.items_unproven.contains(&n));
+        for (n, unproven) in numbers.iter().zip(unproven) {
+            assert_eq!(mux.next_item_proven(*n).unwrap(), !unproven, "page {at}");
+        }
+        if !unproven.contains(&true) || !unproven.contains(&false) {
+            continue;
+        }
+        waited += 1;
+        let senders = numbers.map(|n| mux.chunks(n).unwrap());
+        for (t, s) in senders.iter().enumerate() {
+            let (n, k) = (u64::try_from(t).unwrap(), story.chunks[t]);
+            send_chunk(s, n, k).unwrap();
+            let told = s.flush();
+            if !unproven[t] {
+                told.unwrap();
+                continue;
+            }
+            assert!(
+                matches!(
+                    told,
+                    Err(MuxError::Refused(WriteError::Describe(
+                        DescribeError::ItemsUnproven { .. }
+                    )))
+                ),
+                "page {at}: {told:?}"
+            );
+            let next = ItemNum::new(k * ITEMS);
+            mux.accept_next_item(numbers[t], next).unwrap();
+            assert!(mux.next_item_proven(numbers[t]).unwrap(), "page {at}");
+            send_chunk(s, n, k).unwrap();
+            s.flush().unwrap();
+        }
+        drop(senders);
+        mux.close().unwrap();
+        let written = pieces(&mem);
+        for (t, k) in (0u64..).zip(story.chunks) {
+            let last = items_of(&written, t).last().copied();
+            assert_eq!(last, Some((k * ITEMS, ITEMS)), "track {}, page {at}", t + 1);
+        }
+    }
+    assert!(waited > 0, "a page takes the last chunk of one track alone");
 }
 
 /// The last close holds the rows of every track: a resume reads nothing before it and names nothing, the check of the

@@ -3145,10 +3145,11 @@ impl<S: TapeSink> TapeWriter<S> {
     }
 
     /// Whether [Self::next_item] of track `track` of `defs` is known to be the track's next number: false where blocks
-    /// lost may have held items of it and neither a chunk since nor the caller ([Self::accept_next_item]) tells.
+    /// lost may have held items of it and neither a chunk since nor the caller ([Self::accept_next_item]) tells, and for a
+    /// track `defs` doesn't hold.
     pub fn next_item_proven(&self, defs: &Definitions, track: TrackNum) -> bool {
         defs.track_identity(track)
-            .is_none_or(|(id, owner)| !self.relations.items().is_unproven((id, OwnerId(owner))))
+            .is_some_and(|(id, owner)| !self.relations.items().is_unproven((id, OwnerId(owner))))
     }
 
     /// Refuse a chunk of `head` whose track's next item number isn't known, or one below the number the caller stated

@@ -667,6 +667,50 @@ where
             .await
     }
 
+    /// Whether the number of track `track`'s next item is known, as of every unit sent before
+    /// ([ww_tape::TapeWriter::next_item_proven]): where it isn't, the track's next chunk waits for
+    /// [Self::accept_next_item]. A track not defined, or not defined again since the resume, is refused
+    /// ([UnknownTrack](ww_tape::DescribeError::UnknownTrack)).
+    pub fn next_item_proven(&self, track: TrackNum) -> Result<bool, MuxError<T::Error>> {
+        block_on(self.next_item_proven_async(track))
+    }
+
+    /// [Self::next_item_proven] as a future.
+    pub async fn next_item_proven_async(
+        &self,
+        track: TrackNum,
+    ) -> Result<bool, MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::NextItemProven { track, reply: tx };
+        self.shared.control_async(work, rx).await?
+    }
+
+    /// Go on with track `track` at item `next` once every unit sent before is placed, where a resume can't know the
+    /// number ([Resumed::items_unproven], [ww_tape::TapeWriter::accept_next_item]). Asked before the track's first
+    /// chunk is sent: that chunk is refused otherwise.
+    pub fn accept_next_item(
+        &self,
+        track: TrackNum,
+        next: ww_tape::ItemNum,
+    ) -> Result<(), MuxError<T::Error>> {
+        block_on(self.accept_next_item_async(track, next))
+    }
+
+    /// [Self::accept_next_item] as a future.
+    pub async fn accept_next_item_async(
+        &self,
+        track: TrackNum,
+        next: ww_tape::ItemNum,
+    ) -> Result<(), MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::AcceptNextItem {
+            track,
+            next,
+            reply: tx,
+        };
+        self.shared.control_async(work, rx).await?
+    }
+
     /// Cut to a new piece once every unit sent before is placed ([PieceChain::cut_now]).
     pub fn cut(&self) -> Result<(), MuxError<T::Error>> {
         block_on(self.cut_async())

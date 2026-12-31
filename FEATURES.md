@@ -887,8 +887,10 @@ The writing thread and its handles, in the crate `ww_tape_mux`.
 - All share one queue bounded by bytes, where each handle waits, fails with its unit back, or drops and counts.
 - The writing thread does the puts, cuts, syncs, checkpoints and the close, and a failed write reaches every handle.
 - A mux dropped unclosed leaves its piece unclosed, and `TapeMux::resume` goes on from it.
+- After a lost end, `TapeMux::accept_next_item` states a track's next item number, and the other tracks write on
+  meanwhile (WRITE-2).
 - Lives in: `ww_tape_mux` (`TapeMux`, `handle`, `queue`, `thread`), `ww_tape_fs::mux`.
-- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`, `cut_policy.rs`, `near_policy.rs`.
+- Tested: `mux.rs`, `item_gap.rs`, `mux_multi.rs`, `cut_policy.rs`, `near_policy.rs`, `lost_end.rs`.
 - Docs: [Writing from many threads](docs/writing_thread.md).
 
 ### ✅ MUX-2 typed-handles-encode

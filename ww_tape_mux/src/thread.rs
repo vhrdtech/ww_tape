@@ -611,6 +611,25 @@ fn place<T: PieceStore>(
         ),
         Work::Definitions { reply } => reply.send(defs.clone()),
         Work::NextItem { track, reply } => reply.send(chain.next_item(defs, track)),
+        Work::NextItemProven { track, reply } => {
+            reply.send(match chain.writer() {
+                Err(e) => Err(refused(chain, shared, e)),
+                Ok(_) if defs.track(track).is_none() => {
+                    Err(DescribeError::UnknownTrack { track }.into())
+                }
+                Ok(w) => Ok(w.next_item_proven(defs, track)),
+            });
+        }
+        Work::AcceptNextItem { track, next, reply } => {
+            let r = match shared.failure.get() {
+                Some(f) => Err(MuxError::Failed(f.clone())),
+                None => chain
+                    .writer()
+                    .and_then(|w| w.accept_next_item(defs, track, next))
+                    .map_err(|e| refused(chain, shared, e)),
+            };
+            reply.send(r);
+        }
         Work::Control(c) => control(chain, defs, st, c),
         Work::Close { reason, reply } => return Some(Exit::Close(reason, reply)),
         Work::Stop => return Some(Exit::Stop),

@@ -152,6 +152,17 @@ pub(crate) enum Work<T: PieceStore> {
         track: TrackNum,
         reply: ReplyTx<Option<ww_tape::ItemNum>>,
     },
+    /// Whether that number is known ([ww_tape::TapeWriter::next_item_proven]).
+    NextItemProven {
+        track: TrackNum,
+        reply: ReplyTx<Result<bool, MuxError<T::Error>>>,
+    },
+    /// The caller states where a track goes on ([ww_tape::TapeWriter::accept_next_item]).
+    AcceptNextItem {
+        track: TrackNum,
+        next: ww_tape::ItemNum,
+        reply: Done<T::Error>,
+    },
     /// A call on the chain itself.
     Control(Control<T>),
     Close {

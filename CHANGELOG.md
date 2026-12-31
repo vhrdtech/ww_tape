@@ -14,6 +14,7 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `Resumed::lost_ends` names each older end lost in the middle; `Resumed::items_unproven` lists tracks without a known number (WRITE-2).
+- `TapeMux::accept_next_item` states a track's next item number after a lost end; `next_item_proven` tells whether it is needed (MUX-1).
 - `TapeWriter::accept_next_item` states a track's next item number; `next_item_proven` tells whether it is needed (WRITE-2).
 - `RemoteFile::ask_ranges` fetches exact ranges, many in one request with `Transport::fetch_ranges` and `ranges_max` (READ-14).
 - `RemoteFile::is_here` says whether bytes are on this machine, without asking for them or waiting (READ-14).
