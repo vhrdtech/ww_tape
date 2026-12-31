@@ -428,3 +428,17 @@ fn a_walked_piece_holds_what_lies_before_a_hole() {
     }
     assert!(unread > 0, "a hole in the index");
 }
+
+/// A piece whose head is lost closes full: its close states no ident, so a reader takes no row from the closes before.
+#[test]
+fn a_piece_that_lost_its_head_closes_with_every_row() {
+    let defs = defs();
+    let mut hurt = closed_again(&defs, 2);
+    hurt[..ww_tape::HEADER_LEN].fill(0);
+    // torn in the last tail: a resume walks the piece from its start
+    hurt.truncate(hurt.len() - 10);
+    let done = appended(&hurt, &defs, 3, 3);
+    let (close, rows) = in_force(&done);
+    assert_eq!((close.short, close.ident), (None, None));
+    assert_eq!(rows.len() as u32, TRACKS);
+}

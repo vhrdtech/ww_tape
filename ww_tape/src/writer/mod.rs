@@ -4955,6 +4955,12 @@ impl<S: TapeSink> TapeWriter<S> {
         close: &Close,
         rows: impl IntoIterator<Item = crate::piece::TrackRange>,
     ) {
+        // a reader takes no row from a close that states another ident, as one does whose piece head is lost since
+        let ident = self.head.as_ref().map(|(h, _)| h.ident);
+        if close.ident != ident {
+            self.closed_rows = None;
+            return;
+        }
         self.closed_rows = match self.closed_rows.take() {
             None if close.short.is_none() => Some(CloseRows::full(at, rows)),
             None => None,

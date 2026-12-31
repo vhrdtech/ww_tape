@@ -14,6 +14,10 @@ benchmarks, golden files and book pages.
 - `check_ranges` checks a request for ranges at the home: count, bytes, order and end (READ-14).
 - `BlockCache` keeps exact ranges beside its blocks; older versions share the directory and ignore them (FS-6).
 
+### Fixes
+
+- A piece whose head is lost closes with the rows of every track, not a short close (WRITE-2).
+
 ## [0.37.0] - 2026-12-31
 
 ### Breaking
