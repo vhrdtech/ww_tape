@@ -30,8 +30,6 @@ pub enum LevelsReadError {
     Stretch(StretchError),
     /// The stretch is a gap, or of another chunk.
     NoStretch,
-    /// The stretch holds a level its signal's alphabet hasn't.
-    Alphabet,
 }
 
 impl core::fmt::Display for LevelsReadError {
@@ -46,7 +44,6 @@ impl core::fmt::Display for LevelsReadError {
             Self::Codec(c) => write!(f, "level stretches in unknown codec {}", c.0),
             Self::Stretch(e) => write!(f, "level stretch: {e}"),
             Self::NoStretch => write!(f, "not a stretch of changes of this chunk"),
-            Self::Alphabet => write!(f, "a level the signal's alphabet hasn't"),
         }
     }
 }
@@ -69,6 +66,7 @@ pub struct LevelsChunk<'b, 's> {
     chunk: Chunk<'b>,
     shape: &'s BankShape,
     frame: Frame,
+    frame_lost: bool,
     directory: Directory,
 }
 
@@ -96,7 +94,7 @@ impl<'b, 's> LevelsChunk<'b, 's> {
             }
             Ok(c)
         };
-        let frame = good(0, ColumnKind::LEVEL_FRAME)?;
+        let frame = column(0, ColumnKind::LEVEL_FRAME)?;
         let directory = good(1, ColumnKind::LEVEL_DIRECTORY)?;
         let stretches = column(2, ColumnKind::LEVEL_STRETCHES)?;
         if stretches.codec != Codec::LEVEL_STRETCHES {
@@ -109,18 +107,19 @@ impl<'b, 's> LevelsChunk<'b, 's> {
             changes,
             bytes: stretches.bytes.len(),
         };
-        let directory = Directory::read(
-            directory.codec,
-            directory.bytes,
-            shape.signals().len(),
-            totals,
-        )
-        .map_err(LevelsReadError::Directory)?;
-        let frame = Frame::read(frame.codec, frame.bytes, shape).map_err(LevelsReadError::Frame)?;
+        let directory = Directory::read(directory.codec, directory.bytes, shape, totals)
+            .map_err(LevelsReadError::Directory)?;
+        let frame_lost = chunk.column_damaged(&frame);
+        let frame = if frame_lost {
+            Frame::unknown(shape)
+        } else {
+            Frame::read(frame.codec, frame.bytes, shape).map_err(LevelsReadError::Frame)?
+        };
         Ok(Self {
             chunk,
             shape,
             frame,
+            frame_lost,
             directory,
         })
     }
@@ -130,9 +129,35 @@ impl<'b, 's> LevelsChunk<'b, 's> {
         self.chunk.head()
     }
 
-    /// What each signal is at the chunk's start, before its changes.
+    /// What each signal is at the chunk's start, before its changes: none known where [Self::frame_lost] says so.
     pub fn frame(&self) -> &Frame {
         &self.frame
+    }
+
+    /// Whether the frame lies in a damaged segment.
+    ///
+    /// Each signal is then not known from the chunk's start to its first change here, unless the chunk before ends
+    /// where this one starts: its last levels are what this frame said.
+    pub fn frame_lost(&self) -> bool {
+        self.frame_lost
+    }
+
+    /// The stretches whose bytes lie in a damaged segment, of every signal that names them.
+    pub fn lost(&self) -> impl Iterator<Item = &StretchEntry> {
+        self.directory
+            .entries()
+            .iter()
+            .filter(|e| !e.is_gap() && self.is_lost(e))
+    }
+
+    /// Whether a byte of the stretch lies in a damaged segment.
+    fn is_lost(&self, entry: &StretchEntry) -> bool {
+        self.chunk.column(2).is_none_or(|c| {
+            let range = entry.range();
+            self.chunk.range_damaged(
+                c.offset.saturating_add(range.start)..c.offset.saturating_add(range.end),
+            )
+        })
     }
 
     /// The stretches.
@@ -164,20 +189,12 @@ impl<'b, 's> LevelsChunk<'b, 's> {
             .chunk
             .column(2)
             .ok_or(LevelsReadError::Column(ColumnKind::LEVEL_STRETCHES))?;
-        let range = entry.range();
         let bytes = column
             .bytes
-            .get(range.clone())
+            .get(entry.range())
             .ok_or(LevelsReadError::NoStretch)?;
-        let in_payload = |at: usize| column.offset.saturating_add(at);
-        if self
-            .chunk
-            .range_damaged(in_payload(range.start)..in_payload(range.end))
-        {
+        if self.is_lost(entry) {
             return Err(LevelsReadError::Damaged(ColumnKind::LEVEL_STRETCHES));
-        }
-        if !entry.seen.is_within(signal.alphabet.levels()) {
-            return Err(LevelsReadError::Alphabet);
         }
         let stretch = Stretch {
             width: signal.width,

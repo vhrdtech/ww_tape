@@ -1,4 +1,4 @@
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
 use alloc::vec;
 
@@ -130,7 +130,8 @@ fn fill(r: &mut Rng, b: &mut LevelsChunkBuilder, now: &mut [Option<Level>], n: u
         *t += r.below(5) as i64 * 10;
         let i = signal as usize;
         if r.below(50) == 0 {
-            b.gap(signal, *t).unwrap();
+            b.gap(signal, *t, GapCause((r.below(5) * 50) as u8))
+                .unwrap();
             if now[i].take().is_some() {
                 told[i].1.push((*t, None));
             }
@@ -249,13 +250,17 @@ fn a_flipped_byte_loses_only_its_stretches() {
         assert_eq!(bad.bad_segments().collect::<Vec<_>>(), [hit]);
         let front = column.offset.div_ceil(segment);
         let read = match LevelsChunk::read(bad, &shape) {
-            Ok(c) => c,
+            Ok(c) => {
+                assert!(!c.frame_lost());
+                c
+            }
             Err(LevelsReadError::Damaged(_)) => {
                 assert!(hit < front);
                 continue;
             }
             Err(e) => panic!("{e}"),
         };
+        let named: BTreeSet<_> = read.lost().map(|e| (e.signal, e.range().start)).collect();
         let mut buf = StretchBuf::default();
         for e in read.directory().entries().iter().filter(|e| !e.is_gap()) {
             let range = e.range();
@@ -263,6 +268,7 @@ fn a_flipped_byte_loses_only_its_stretches() {
             let last = (column.offset + range.end - 1) / segment;
             let lost = (first..=last).contains(&hit);
             assert_eq!(read.changes(e, &mut buf).is_err(), lost);
+            assert_eq!(named.contains(&(e.signal, range.start)), lost);
         }
         let got = told(&read, &shape);
         for (g, w) in got.iter().zip(&want) {
@@ -322,6 +328,125 @@ fn a_builder_refuses_what_a_bank_does_not_take() {
         "a tick may go on in the next chunk"
     );
     assert_eq!(BankShape::new([]), Err(BankError::Signals));
+}
+
+/// The causes of gaps come back, one no reader knows too.
+#[test]
+fn a_gap_keeps_its_cause() {
+    let one = Signal {
+        width: SignalWidth::ONE,
+        alphabet: Alphabet::Two,
+    };
+    let shape = Arc::new(BankShape::new([one; 2]).unwrap());
+    let mut b = LevelsChunkBuilder::new(shape.clone(), 0, 1 << 20);
+    let causes = [GapCause::NOT_KNOWN, GapCause::DROPPED, GapCause(255)];
+    for (t, cause) in (0..).step_by(10).zip(causes) {
+        b.push(1, &[t], Planes::of_value(&[1])).unwrap();
+        b.gap(1, t + 5, cause).unwrap();
+    }
+    let block = block_of(&b.finish(30).unwrap(), 0);
+    let c = LevelsChunk::read(chunk_of(&block), &shape).unwrap();
+    let gaps = c.directory().of_signal(1).iter().filter(|e| e.is_gap());
+    assert!(
+        gaps.map(|e| (e.first, e.cause))
+            .eq([5, 15, 25].into_iter().zip(causes))
+    );
+}
+
+/// Damage in bytes that several signals share is named for each of them.
+#[test]
+fn damage_in_shared_bytes_names_every_signal() {
+    let one = Signal {
+        width: SignalWidth::ONE,
+        alphabet: Alphabet::Two,
+    };
+    let shape = Arc::new(BankShape::new([one; 4]).unwrap());
+    let mut b = LevelsChunkBuilder::new(shape.clone(), 0, 1 << 20);
+    let mut r = Rng(3);
+    let mut at = 0;
+    let ticks: Vec<i64> = (0..5 * 4096)
+        .map(|_| {
+            at += 1 + r.below(1 << 40) as i64;
+            at
+        })
+        .collect();
+    let values: Vec<u64> = (0..5 * 4096).map(|i| i & 1).collect();
+    for signal in [0, 1, 3] {
+        b.push(signal, &ticks, Planes::of_value(&values)).unwrap();
+    }
+    let mut block = block_of(&b.finish(at).unwrap(), 0);
+    let at = block.len() - 100;
+    block[at] ^= 1;
+    let c = Block::salvage(&block).unwrap().chunk().unwrap();
+    let c = LevelsChunk::read(c, &shape).unwrap();
+    let lost: Vec<(u32, i64)> = c.lost().map(|e| (e.signal, e.first)).collect();
+    let of = |s| lost.iter().filter(move |l| l.0 == s).map(|l| l.1);
+    assert!(of(0).count() > 0 && of(0).count() < 5);
+    assert!(of(0).eq(of(1)) && of(0).eq(of(3)), "{lost:?}");
+}
+
+/// A frame damaged alone leaves every change of the chunk, and no level before a signal's first.
+#[test]
+fn a_damaged_frame_loses_no_change() {
+    let mut r = Rng(5);
+    let wide = Signal {
+        width: SignalWidth::new(65_535).unwrap(),
+        alphabet: Alphabet::Two,
+    };
+    let shape = Arc::new(BankShape::new([wide; 20]).unwrap());
+    let mut b = LevelsChunkBuilder::new(shape.clone(), 0, 1 << 20);
+    for signal in 0..20 {
+        b.set_start(signal, planes(&random_level(&mut r, wide)))
+            .unwrap();
+    }
+    let level = random_level(&mut r, wide);
+    b.push(4, &[7], planes(&level)).unwrap();
+    let mut block = block_of(&b.finish(9).unwrap(), 0);
+    let at = chunk_of(&block).payload_offset() + 10;
+    block[at] ^= 1;
+    let c = Block::salvage(&block).unwrap().chunk().unwrap();
+    let c = LevelsChunk::read(c, &shape).unwrap();
+    assert!(c.frame_lost());
+    assert_eq!(c.lost().count(), 0);
+    let told = told(&c, &shape);
+    assert!(told.iter().all(|t| t.0.is_none()));
+    assert_eq!(told[4].1, [(7, Some(level))]);
+}
+
+/// A small directory that names one wide stretch again and again is refused before anything is unpacked.
+#[test]
+fn shared_stretches_unpack_to_a_named_limit() {
+    let wide = Signal {
+        width: SignalWidth::new(65_535).unwrap(),
+        alphabet: Alphabet::Nine,
+    };
+    let shape = BankShape::new([wide; 1]).unwrap();
+    let cost = cost(wide) + directory::ENTRY_LEN_MAX;
+    for (n, fits) in [
+        (LEVELS_COST_MAX / cost, true),
+        (LEVELS_COST_MAX / cost + 1, false),
+    ] {
+        let row = |i: usize| directory::Row {
+            signal: 0,
+            changes: 1,
+            first: 0,
+            last: 0,
+            seen: LevelSet::TWO,
+            place: if i == 0 { 2 * 40 } else { 1 },
+        };
+        let rows: Vec<_> = (0..n).map(row).collect();
+        let mut bytes = vec![];
+        directory::encode(&rows, 0, &mut bytes);
+        let totals = directory::Totals {
+            start: 0,
+            last: 0,
+            end: 0,
+            changes: n as u32,
+            bytes: 40,
+        };
+        let read = Directory::read(crate::Codec::RAW, &bytes, &shape, totals);
+        assert_eq!(read.err(), (!fits).then_some(DirectoryError::Cost));
+    }
 }
 
 /// A chunk made of changed column bytes, its CRCs right: an error or levels a signal takes, never a panic.

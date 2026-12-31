@@ -7,7 +7,9 @@ use ww_tape_codecs::varint::{Reader, push_uvar};
 
 use super::frame::{FrameError, plain};
 use super::write::wide;
-use super::{LEVELS_STRETCHES_MAX, LevelSet, STRETCH_CHANGES_MAX};
+use super::{
+    BankShape, LEVELS_COST_MAX, LEVELS_STRETCHES_MAX, LevelSet, STRETCH_CHANGES_MAX, cost,
+};
 use crate::{BoundError, Codec, FromFile};
 
 /// Most bytes of a directory: a step and a count, then six fields a stretch.
@@ -16,6 +18,21 @@ const DIRECTORY_LEN_MAX: usize = 20 + LEVELS_STRETCHES_MAX * ENTRY_LEN_MAX;
 pub(super) const ENTRY_LEN_MAX: usize = 3 + 2 + 10 + 10 + 3 + 5;
 /// Fewest bytes of one stretch's fields.
 const ENTRY_LEN_MIN: usize = 6;
+
+/// Why a signal is not known from a tick on: a byte, kept as it is where a reader doesn't know it.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GapCause(pub u8);
+
+impl GapCause {
+    /// The writer doesn't say.
+    pub const NOT_KNOWN: Self = Self(0);
+    /// The source recorded nothing: it paused, or lost data before it was stored.
+    pub const NOT_RECORDED: Self = Self(1);
+    /// Data that was recorded is missing.
+    pub const LOST: Self = Self(2);
+    /// A memory limit or a removal on purpose dropped it.
+    pub const DROPPED: Self = Self(3);
+}
 
 /// One stretch of a signal in a chunk.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -30,6 +47,8 @@ pub struct StretchEntry {
     pub last: i64,
     /// The levels after any of the changes, on any wire.
     pub seen: LevelSet,
+    /// Why the signal is not known, for a gap; [GapCause::NOT_KNOWN] else.
+    pub cause: GapCause,
     /// Where its bytes start in the stretches column.
     pub(super) at: u32,
     pub(super) len: u32,
@@ -59,8 +78,10 @@ pub enum DirectoryError {
     /// A count, a signal, a length or a distance back is over its bound.
     Bound(BoundError),
     /// Stretch `stretch` is not one a writer writes: its times fall or leave the chunk, it holds levels that are
-    /// none, or a gap says more than where it starts.
+    /// none of its signal, or a gap says more than where it starts and why.
     Stretch { stretch: usize },
+    /// The stretches unpack to more than [LEVELS_COST_MAX] bytes together, shared ones counted each time.
+    Cost,
     /// The stretches hold another number of changes, another last tick or other bytes than the chunk.
     Totals,
 }
@@ -72,6 +93,7 @@ impl core::fmt::Display for DirectoryError {
             Self::Length => write!(f, "a directory of another length than it says"),
             Self::Bound(e) => write!(f, "{e}"),
             Self::Stretch { stretch } => write!(f, "stretch {stretch} is out of range"),
+            Self::Cost => write!(f, "stretches of more than {LEVELS_COST_MAX} bytes unpacked"),
             Self::Totals => write!(f, "stretches that don't add up to the chunk"),
         }
     }
@@ -118,11 +140,11 @@ impl Directory {
         rest.get(..n).unwrap_or_default()
     }
 
-    /// Read the directory column of a chunk of a bank of `signals` signals.
+    /// Read the directory column of a chunk of a bank of `shape`.
     pub(super) fn read(
         codec: Codec,
         column: &[u8],
-        signals: usize,
+        shape: &BankShape,
         totals: Totals,
     ) -> Result<Self, DirectoryError> {
         let mut buf = Vec::new();
@@ -136,8 +158,8 @@ impl Directory {
             .at_most(LEVELS_STRETCHES_MAX.min(bytes.len() / ENTRY_LEN_MIN))
             .map_err(DirectoryError::Bound)?;
         let mut entries = Vec::with_capacity(n);
-        read_signals(&mut r, n, signals, &mut entries)?;
-        read_changes(&mut r, &mut entries, totals.changes)?;
+        read_signals(&mut r, n, shape.signals().len(), &mut entries)?;
+        read_changes(&mut r, &mut entries, shape, totals.changes)?;
         read_times(&mut r, &mut entries, step, totals)?;
         for (stretch, e) in entries.iter_mut().enumerate() {
             let bits = r.uvar().ok_or(DirectoryError::Length)?;
@@ -145,6 +167,11 @@ impl Directory {
                 .ok()
                 .and_then(LevelSet::from_bits)
                 .filter(|s| (*s == LevelSet::EMPTY) == e.is_gap())
+                .filter(|s| {
+                    shape
+                        .signal(e.signal)
+                        .is_some_and(|of| s.is_within(of.alphabet.levels()))
+                })
                 .ok_or(DirectoryError::Stretch { stretch })?;
         }
         read_places(&mut r, &mut entries, totals.bytes)?;
@@ -177,6 +204,7 @@ fn read_signals(
             first: 0,
             last: 0,
             seen: LevelSet::EMPTY,
+            cause: GapCause::NOT_KNOWN,
             at: 0,
             len: 0,
         });
@@ -187,17 +215,27 @@ fn read_signals(
 fn read_changes(
     r: &mut Reader<'_>,
     entries: &mut [StretchEntry],
+    shape: &BankShape,
     total: u32,
 ) -> Result<(), DirectoryError> {
     let mut sum = 0u64;
+    let mut unpacked = 0usize;
     let mut before: Option<(u32, bool)> = None;
     for (stretch, e) in entries.iter_mut().enumerate() {
+        let signal = shape.signal(e.signal);
+        let signal = signal.ok_or(DirectoryError::Stretch { stretch })?;
         let n = r
             .uvar_file()
             .ok_or(DirectoryError::Length)?
-            .at_most(STRETCH_CHANGES_MAX)
+            .at_most(signal.width.stretch_changes_max().min(STRETCH_CHANGES_MAX))
             .map_err(DirectoryError::Bound)?;
         sum = sum.saturating_add(wide(n));
+        unpacked = unpacked
+            .saturating_add(cost(signal).saturating_mul(n))
+            .saturating_add(ENTRY_LEN_MAX);
+        if unpacked > LEVELS_COST_MAX {
+            return Err(DirectoryError::Cost);
+        }
         e.changes = u32::try_from(n).unwrap_or(u32::MAX);
         // a gap goes on to the signal's next change: a second one says nothing
         if n == 0 && before == Some((e.signal, true)) {
@@ -275,9 +313,10 @@ fn read_places(
         let place = r.uvar().ok_or(DirectoryError::Length)?;
         let half = FromFile::new(place >> 1);
         if e.is_gap() {
-            if place != 0 {
-                return Err(DirectoryError::Stretch { stretch });
-            }
+            e.cause = u8::try_from(place)
+                .map(GapCause)
+                .ok()
+                .ok_or(DirectoryError::Stretch { stretch })?;
             continue;
         }
         (e.at, e.len) = if place & 1 == 1 {

@@ -34,7 +34,8 @@
 //!   n × uvar  last change, in steps after the first
 //!   n × uvar  levels seen, bit c for the level of code c; 0 for a gap
 //!   n × uvar  place: 2 × length for bytes of its own, right after those of the stretch before with its own;
-//!             2 × k + 1 for the bytes of the stretch k + 1 back among those with their own; 0 for a gap
+//!             2 × k + 1 for the bytes of the stretch k + 1 back among those with their own;
+//!             for a gap its cause, one byte (GapCause): 0 not known, 1 not recorded, 2 lost, 3 dropped, others kept
 //! stretches   kind 14, LEVEL_STRETCHES: the stretches' own bytes back to back (ww_tape_codecs::levels::stretch)
 //! ```
 //!
@@ -42,9 +43,18 @@
 //! stretch ends the gap, or the chunk's end does where the next chunk's frame knows the level. The first change after
 //! a level that is not known says what the level is. It is no edge.
 //!
-//! **Damage.** The frame and the directory are needed for every signal: a chunk with one of them damaged reads as a
-//! gap. A stretch says its own levels without the frame. So one in a damaged segment is a gap of its signal from its
-//! first change to the first change of the next one, or to the chunk's end.
+//! A gap of all signals between two chunks has no cause.
+//!
+//! **Shared bytes.** Stretches with the same bytes, of one signal or of several, are stored once: a clock that many
+//! signals follow takes the room of one. What the stretches of a chunk unpack to is bounded all the same
+//! ([LEVELS_COST_MAX]), shared bytes counted for each stretch that names them.
+//!
+//! **Damage.** The directory is needed for every signal: a chunk whose directory is damaged reads as a gap. A stretch
+//! says its own levels without the frame. So one in a damaged segment is a gap of its signal from its first change to
+//! the first change of the next one, or to the chunk's end. Damage in shared bytes takes them from every signal that
+//! names them, and [LevelsChunk::lost] names each. With the frame damaged alone, a signal is not known from the
+//! chunk's start to its first change, unless the chunk before says how it ended. The frame has no second copy: it lies
+//! in one segment with the start of the directory, so damage there mostly takes both.
 
 mod bits;
 mod directory;
@@ -56,10 +66,10 @@ mod write;
 
 use alloc::vec::Vec;
 
-pub use directory::{Directory, DirectoryError, StretchEntry};
+pub use directory::{Directory, DirectoryError, GapCause, StretchEntry};
 pub use frame::{Frame, FrameError, LevelBuf};
 pub use read::{LevelsChunk, LevelsReadError};
-pub use write::{LEVELS_COST_MAX, LevelsChunkBuilder, LevelsColumns, LevelsPushError};
+pub use write::{LevelsChunkBuilder, LevelsColumns, LevelsPushError};
 pub use ww_tape_codecs::levels::{
     Alphabet, LevelSet, LevelsError, Planes, SIGNAL_WIDTH_MAX, STRETCH_BITS_MAX,
     STRETCH_CHANGES_MAX, SignalWidth, Strength, StretchBuf, stretch,
@@ -76,6 +86,22 @@ pub const LEVELS_CHANGES_MAX: u32 = 4 << 20;
 pub const LEVELS_CHANGES_DEFAULT: u32 = 1 << 20;
 /// Most stretches of one levels chunk, gaps included.
 pub const LEVELS_STRETCHES_MAX: usize = 1 << 20;
+
+/// Most bytes the stretches of a chunk unpack to: a writer keeps to it, a reader refuses more.
+///
+/// A change counts 10 for its tick and the bytes of the signal's wires for each plane of its alphabet, a stretch or gap
+/// the most its directory entry takes. No form is longer, so a chunk with the longest frame still fits a block.
+pub const LEVELS_COST_MAX: usize = 48 << 20;
+/// Most bytes of a tick in a stretch.
+const TICK_COST: usize = 10;
+
+/// What one change of `s` counts of [LEVELS_COST_MAX].
+fn cost(s: Signal) -> usize {
+    s.width
+        .bytes()
+        .saturating_mul(s.alphabet.planes())
+        .saturating_add(TICK_COST)
+}
 
 /// One signal of a bank.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]

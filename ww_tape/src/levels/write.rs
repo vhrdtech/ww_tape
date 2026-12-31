@@ -11,22 +11,14 @@ use ww_tape_codecs::varint::uvar_len;
 use super::directory::{self, ENTRY_LEN_MAX, Row};
 use super::frame::Now;
 use super::{
-    BankShape, LEVELS_CHANGES_MAX, LEVELS_STRETCHES_MAX, LevelSet, LevelsError, Planes, Signal,
-    Strength,
+    BankShape, GapCause, LEVELS_CHANGES_MAX, LEVELS_COST_MAX, LEVELS_STRETCHES_MAX, LevelSet,
+    LevelsError, Planes, Signal, Strength, cost,
 };
 use crate::chunk::u32_len;
 use crate::{
     BlockKind, ChunkHead, Codec, ColumnKind, ColumnSpec, EndMode, ItemNum, TileCoords, TrackId,
     TrackNum, lz4,
 };
-
-/// Most bytes the changes of an open chunk may come to, coded in no form at all.
-///
-/// They are 10 for a tick, the planes of the signal's alphabet and a directory entry's most for each stretch. With the
-/// longest frame the chunk still fits a block.
-pub const LEVELS_COST_MAX: usize = 48 << 20;
-/// Most bytes of a tick in a stretch.
-const TICK_COST: usize = 10;
 
 /// `n` as a u64.
 pub(super) fn wide(n: usize) -> u64 {
@@ -90,6 +82,8 @@ struct Coded {
     first: i64,
     last: i64,
     seen: LevelSet,
+    /// Why the signal isn't known, for a gap
+    cause: GapCause,
     at: usize,
     len: usize,
 }
@@ -306,8 +300,8 @@ impl LevelsChunkBuilder {
         Ok(taken)
     }
 
-    /// Say that signal `signal` is not known from tick `from` on, until its next change.
-    pub fn gap(&mut self, signal: u32, from: i64) -> Result<(), LevelsPushError> {
+    /// Say that signal `signal` is not known from tick `from` on, until its next change, and why.
+    pub fn gap(&mut self, signal: u32, from: i64, cause: GapCause) -> Result<(), LevelsPushError> {
         let i = u32_len(signal);
         let s = self.shape.signal(signal);
         let s = s.ok_or(LevelsPushError::Signal(signal))?;
@@ -325,10 +319,12 @@ impl LevelsChunkBuilder {
             first: from,
             last: from,
             seen: LevelSet::EMPTY,
+            cause,
             at: 0,
             len: 0,
         });
-        self.cost = self.cost.saturating_add(ENTRY_LEN_MAX);
+        // the gap's entry, and that of the stretch the next change starts
+        self.cost = self.cost.saturating_add(ENTRY_LEN_MAX * 2);
         if let Some(o) = self.open.get_mut(slot) {
             o.last = from;
         }
@@ -513,20 +509,13 @@ impl LevelsChunkBuilder {
             first: coded.first,
             last: coded.last,
             seen: coded.seen,
+            cause: GapCause::NOT_KNOWN,
             at,
             len: self.arena.len().saturating_sub(at),
         });
         o.ticks.clear();
         o.planes.iter_mut().for_each(Vec::clear);
     }
-}
-
-/// The most bytes one change of `s` takes.
-fn cost(s: Signal) -> usize {
-    s.width
-        .bytes()
-        .saturating_mul(s.alphabet.planes())
-        .saturating_add(TICK_COST)
 }
 
 /// Whether `levels` are `n` levels signal `s` takes.
@@ -567,7 +556,7 @@ fn place(coded: &[Coded], arena: &[u8], out: &mut Vec<u8>) -> Vec<Row> {
             let mine = bytes(c.at).unwrap_or_default();
             let plain = wide(c.len) << 1;
             let place = if c.changes == 0 {
-                0
+                u64::from(c.cause.0)
             } else {
                 let key = (c.len, crate::CRC.checksum(mine));
                 let back = met
