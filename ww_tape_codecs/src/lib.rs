@@ -8,6 +8,7 @@
 //! - [from_file]: numbers read from file bytes, [FromFile], reaching a length or a loop only through a bound.
 //! - [varint] and [bytes]: variable-length integers and little-endian fields.
 //! - [lengths]: the payload lengths of events, packed per group.
+//! - [levels] (with `alloc`): the changes of one digital signal of 2, 4 or 9 levels, in stretches.
 //! - [lz4]: a column's bytes as one lz4 block.
 //! - [times]: the starts, durations, flags and relation value columns of events.
 //! - `kernel` (with `std`): single-pass statistics of integer samples for series summaries.
@@ -49,6 +50,8 @@ pub use from_file::{BoundError, FromFile};
 #[cfg(feature = "std")]
 pub mod kernel;
 pub mod lengths;
+#[cfg(feature = "alloc")]
+pub mod levels;
 pub mod lz4;
 pub mod samples;
 pub mod times;

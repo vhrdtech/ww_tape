@@ -41,6 +41,15 @@ pub fn put_uvar(buf: &mut [u8], mut v: u64) -> Option<usize> {
     None
 }
 
+/// Append `v` to `out` as [put_uvar] writes it.
+#[cfg(feature = "alloc")]
+pub fn push_uvar(out: &mut alloc::vec::Vec<u8>, v: u64) {
+    let mut b = [0u8; 10];
+    // ten bytes hold any u64
+    let n = put_uvar(&mut b, v).unwrap_or(0);
+    out.extend(b.into_iter().take(n));
+}
+
 /// [put_uvar] of the zigzag form of `v`.
 pub fn put_ivar(buf: &mut [u8], v: i64) -> Option<usize> {
     put_uvar(buf, zigzag(v))
