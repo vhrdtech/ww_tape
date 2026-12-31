@@ -45,6 +45,7 @@ benchmarks, golden files and book pages.
 
 ### Changed
 
+- Checks its saved types with wire_weaver 0.30.0; written bytes stay the same.
 - Pieces in memory take little more memory than their bytes, however long a chain drops its oldest (WRITE-5).
 - The end of a piece takes less than half the memory per block it lists (FMT-4).
 - `ww_tape` with `std` depends on `memmap2`, except on WASM (WRITE-5).
