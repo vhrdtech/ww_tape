@@ -64,8 +64,8 @@ impl IndexPage {
         piece.of_this_version()?;
         piece.readable(piece.head_with(|at, n| read_at(src, at, n))?)?;
         let bad = ReadError::Index(IndexError::BadEntries);
-        let entries = match (self.place, &piece.entries) {
-            (Place::Final { at, entry_len }, None) => {
+        let entries = match (self.place, piece.held()) {
+            (Place::Final { at, entry_len }, _) => {
                 let n = self.count.checked_mul(entry_len).ok_or(bad)?;
                 // a page's entries lie in its index block
                 if n > MAX_BLOCK_LEN {
@@ -202,11 +202,15 @@ impl<S: ByteSource> TapeReader<S> {
     /// The pages of `lists` in piece `i`.
     fn pages_of(&self, i: usize, which: Lists) -> R<Vec<IndexPage>, S> {
         let p = self.piece(i)?;
-        if let Some(e) = &p.entries {
-            return Ok(held_pages(e, which));
-        }
-        let blocks = self.final_heads(p, |off, ix| self.final_pages(p, off, ix, &which.of(ix)))?;
-        Ok(blocks.into_iter().flatten().collect())
+        self.by_index(
+            p,
+            |held| Ok(held_pages(held, which)),
+            || {
+                let blocks =
+                    self.final_heads(p, |off, ix| self.final_pages(p, off, ix, &which.of(ix)))?;
+                Ok(blocks.into_iter().flatten().collect())
+            },
+        )
     }
 
     /// The pages of `lists`, in directory order, of the final index block at `off` in piece `p` whose head is `ix`:
@@ -276,9 +280,14 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The entries of `page` of piece `i` ([Self::track_pages]), in file order, as [IndexPage::read_entries] reads
-    /// them from this reader's bytes.
+    /// them from this reader's bytes. A page of a final index that doesn't read gives its entries as found without
+    /// that index ([Self::index_loss]), where all of them were and they fit its row.
     pub fn page_entries(&self, i: usize, page: &IndexPage) -> R<Vec<IndexEntry>, S> {
-        page.read_entries(&self.src, self.piece(i)?)
+        let p = self.piece(i)?;
+        match page.read_entries(&self.src, p) {
+            Err(e) if page.span().is_some() => self.page_again(p, page, e),
+            other => other,
+        }
     }
 }
 

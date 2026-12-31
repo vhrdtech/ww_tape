@@ -4,8 +4,8 @@
 //! The close's index lists each record of a definition: its slot, item hash and block. The writer reads those lists
 //! once, at its first put, or before it replays blocks written after the close, so it decides alike with and without
 //! a crash in between. A put relies on a record only after its block was read back and holds the item, so a
-//! definition damaged since is written again. Where the index doesn't read, only the layout and the producer
-//! read after the piece head are known.
+//! definition damaged since is written again. Where the index doesn't read and its blocks are not all
+//! found without it, only the layout and the producer read after the piece head are known.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -46,13 +46,17 @@ impl<S: TapeSink> TapeWriter<S> {
             return;
         };
         let src = resume::SinkSource(&self.sink);
-        let listed = crate::TapeReader::open(&src).and_then(|r| r.definition_entries(0));
+        // a list with blocks missing may lack a definition's newest record: it is as one that doesn't read
+        let listed = crate::TapeReader::open(&src).and_then(|r| {
+            let listed = r.definition_entries(0)?;
+            Ok((!r.misses_blocks(0, unread.close_at)?).then_some(listed))
+        });
         match listed {
-            Ok(listed) => {
+            Ok(Some(listed)) => {
                 let before = newest(&listed, unread.close_at);
                 self.near.hold_before(before, &self.near_policy);
             }
-            Err(_unread) => {
+            Ok(None) | Err(_) => {
                 for (slot, (hash, at)) in unread.head {
                     self.near.wrote(slot, Some(hash), at, &self.near_policy);
                 }

@@ -1560,8 +1560,8 @@ struct ChainNumbers {
 impl ChainNumbers {
     /// Take the numbers of piece `i` of `reader` up to its last close, over those taken: its head's rows, the track
     /// and clock definitions in force at that close, then the close's rows. A piece without a close gives none: its
-    /// resume reads it whole. A definition that doesn't read, or that doesn't decode, is counted unread; a lookup
-    /// whose budget ran out counts once.
+    /// resume reads it whole. A definition that doesn't read, or that doesn't decode, is counted unread, and so is a
+    /// stretch the index doesn't cover; a lookup whose budget ran out counts once.
     fn take<B: ByteSource>(
         &mut self,
         reader: &TapeReader<B>,
@@ -1589,6 +1589,7 @@ impl ChainNumbers {
         self.unread = self
             .unread
             .saturating_add(defs.lost.len())
+            .saturating_add(defs.uncovered.len())
             .saturating_add(usize::from(defs.spent));
         for s in defs.items.values() {
             match <crate::Describe<'_> as shrink_wrap::DeserializeShrinkWrap>::from_ww_bytes(
@@ -1650,13 +1651,21 @@ fn kept_of<B: ByteSource>(
 /// The tops of the chunks' ranges of the tracks of piece `i` of `reader`, whose close lists `rows`, from each
 /// track's last break on ([FLAG_RELATION_BREAK](crate::FLAG_RELATION_BREAK)), each track's last chunk in the
 /// piece, by its entry, unread, each series track's last chunk of level 0 per tile, and the newest put of each
-/// state track's list.
+/// state track's list. Where a damaged index leaves blocks out, the newest of each may be among them: every track with
+/// chunks is unread, and the rest is empty.
 fn last_chunks_of<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
     rows: &[crate::piece::TrackRange],
 ) -> Result<(Newest, LastChunks, LastSeries, Puts), WriteError<B::Error>> {
     let entries = reader.entries(i).map_err(WriteError::Read)?;
+    if reader
+        .misses_blocks(i, u64::MAX)
+        .map_err(WriteError::Read)?
+    {
+        let newest = unread_newest(rows);
+        return Ok((newest, LastChunks::new(), LastSeries::new(), Puts::new()));
+    }
     let puts = crate::index::newest_puts(entries.iter());
     let (newest, last) = last_chunks_in(&entries, rows);
     let mut series = LastSeries::new();
@@ -1703,6 +1712,16 @@ fn last_chunks_in(
     (ranges, last)
 }
 
+/// The newest values of a piece whose close lists `rows` and whose blocks are not all known: each track the rows give
+/// chunks is unread.
+fn unread_newest(rows: &[crate::piece::TrackRange]) -> Newest {
+    let mut newest = Newest::default();
+    for r in rows.iter().filter(|r| r.chunks > 0) {
+        newest.seed_unread((r.track_id, r.owner));
+    }
+    newest
+}
+
 /// The newest values of the monotone relations of a piece at `start` in `src` up to its close in force, which lists
 /// `rows`, from its index entries `entries`: the tops of its chunks' ranges and the relation columns of each track's
 /// last chunk, one chunk per track. Without entries (the index chain doesn't read, damage in an older final index),
@@ -1714,11 +1733,7 @@ pub(crate) fn newest_of_piece<B: ByteSource>(
     rows: &[crate::piece::TrackRange],
 ) -> Result<Newest, WriteError<B::Error>> {
     let Some(entries) = entries else {
-        let mut newest = Newest::default();
-        for r in rows.iter().filter(|r| r.chunks > 0) {
-            newest.seed_unread((r.track_id, r.owner));
-        }
-        return Ok(newest);
+        return Ok(unread_newest(rows));
     };
     let (mut newest, last) = last_chunks_in(entries, rows);
     let mut buf = Vec::new();
@@ -1882,14 +1897,14 @@ fn listed_head<B: ByteSource>(
 }
 
 /// Whether piece `i` of `reader` holds a block its writer counted: one the index lists that isn't marked
-/// FLAG_REPEAT.
+/// FLAG_REPEAT. Blocks a damaged index leaves out count: a seq is passed over rather than given twice.
 fn holds_counted<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
 ) -> Result<bool, WriteError<B::Error>> {
-    Ok(reader
-        .entries(i)
-        .map_err(WriteError::Read)?
-        .iter()
-        .any(|e| !e.repeat))
+    let entries = reader.entries(i).map_err(WriteError::Read)?;
+    Ok(entries.iter().any(|e| !e.repeat)
+        || reader
+            .misses_blocks(i, u64::MAX)
+            .map_err(WriteError::Read)?)
 }

@@ -1544,8 +1544,8 @@ type Read = (Layout, Option<u64>, Option<Base>);
 
 /// The piece at the start of `sink` as a reader finds it: its blocks by index entry and gap, where it ends, where a
 /// scan was cut, and its state at its close in force when that close and its tail are whole and name no next piece.
-/// An index chain that doesn't read leaves a closed piece's entries unknown rather than refusing: damage before the
-/// close in force never stops a writer going on after it.
+/// An index chain that doesn't read, its blocks not all found without it, leaves a closed piece's entries unknown
+/// rather than refusing: damage before the close in force never stops a writer going on after it.
 fn read_layout<S: TapeSink>(
     sink: &S,
     options: &WriterOptions,
@@ -1615,16 +1615,16 @@ fn read_layout<S: TapeSink>(
                 super::block_id(&header).ok_or(WriteError::Block(crate::BlockError::Short {
                     needed: HEADER_LEN,
                 }))?;
-            let newest = crate::piece::writer::newest_of_piece(
-                &SinkSource(sink),
-                0,
-                listed.as_deref(),
-                &rows,
-            )?;
-            let grids =
-                crate::piece::writer::grids_of_piece(&SinkSource(sink), 0, listed.as_deref())?;
+            // the blocks missing may hold newer values than those listed: none is known then
+            let misses = reader
+                .misses_blocks(0, close_at)
+                .map_err(WriteError::Read)?;
+            let listed = listed.as_deref().filter(|_| !misses);
+            let newest =
+                crate::piece::writer::newest_of_piece(&SinkSource(sink), 0, listed, &rows)?;
+            let grids = crate::piece::writer::grids_of_piece(&SinkSource(sink), 0, listed)?;
             let before_close: Vec<IndexEntry> = listed
-                .iter()
+                .into_iter()
                 .flatten()
                 .filter(|e| e.offset < close_at)
                 .copied()
@@ -1634,9 +1634,7 @@ fn read_layout<S: TapeSink>(
                 close_at,
                 tail_at: closed_end.saturating_sub(wide(TAIL_LEN)),
                 close,
-                counted: listed
-                    .as_ref()
-                    .map_or(!rows.is_empty(), |l| l.iter().any(|e| !e.repeat)),
+                counted: listed.map_or(!rows.is_empty(), |l| l.iter().any(|e| !e.repeat)),
                 known: p
                     .short_rows()
                     .cloned()

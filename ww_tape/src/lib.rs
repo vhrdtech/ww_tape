@@ -287,8 +287,8 @@ pub use piece::{
 pub mod reader;
 #[cfg(feature = "alloc")]
 pub use reader::{
-    ByteSource, GridTile, HeadRead, IndexPage, OpenOptions, PayloadCheck, PieceInfo, RangeHash,
-    ReadError, TapeReader, Verification,
+    ByteSource, GridTile, HeadRead, IndexLoss, IndexPage, OpenOptions, PayloadCheck, PieceInfo,
+    RangeHash, ReadError, TapeReader, Verification,
 };
 
 #[cfg(feature = "alloc")]

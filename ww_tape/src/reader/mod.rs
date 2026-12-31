@@ -51,6 +51,7 @@ use crate::{
 
 mod grid;
 mod group_walk;
+mod index_loss;
 mod pages;
 mod runs;
 mod state;
@@ -58,6 +59,7 @@ mod stretches;
 mod unknown_final;
 mod verify;
 pub use grid::GridTile;
+pub use index_loss::IndexLoss;
 pub use pages::IndexPage;
 pub use state::{
     DefinitionsAt, History, KeySlot, KeysAt, Lookup, Lost, STATE_CACHE_MAX, STATE_READ_MAX,
@@ -425,6 +427,9 @@ pub struct PieceInfo {
     /// The heads of the final index blocks, newest first, each at its offset: kept once read, up to
     /// [FINAL_HEAD_BYTES_KEPT_MAX]
     final_heads: Kept<Vec<FinalHead>>,
+    /// The entries of a closed piece found without a final index block that doesn't read, once a lookup met it; None
+    /// inside when each index block reads
+    recovered: Kept<Option<index_loss::Recovered>>,
 }
 
 /// A close record of a piece with its rows, offset and tail.
@@ -567,6 +572,7 @@ impl PieceInfo {
             in_force,
             close_end,
             final_heads: _,
+            recovered: _,
         } = self;
         Self {
             start: *start,
@@ -592,6 +598,7 @@ impl PieceInfo {
             in_force: in_force.clone(),
             close_end: *close_end,
             final_heads: Kept::default(),
+            recovered: Kept::default(),
         }
     }
 
@@ -648,6 +655,7 @@ impl PieceInfo {
             in_force: None,
             close_end: None,
             final_heads: Kept::default(),
+            recovered: Kept::default(),
         }
     }
 
@@ -1310,7 +1318,10 @@ impl<S: ByteSource> TapeReader<S> {
                 continue;
             }
             if let Some(closed) = self.own_start(start)? {
-                return Ok((closed, self.by_checkpoint(hi, start, at, end, &ix)?));
+                return Ok((
+                    closed,
+                    self.by_checkpoint(hi, start, at, end, &ix, After::End)?,
+                ));
             }
             if foreign.len() >= INDEX_STARTS_MAX {
                 break;
@@ -1402,7 +1413,7 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The piece at `start` whose newest checkpoint `ix` is at `at` (ending at `end`), the stretch after it to `hi`
-    /// scanned.
+    /// scanned; `after` says what follows `hi`.
     fn by_checkpoint(
         &self,
         hi: u64,
@@ -1410,6 +1421,7 @@ impl<S: ByteSource> TapeReader<S> {
         at: u64,
         end: u64,
         ix: &IndexBlock<'_>,
+        after: After,
     ) -> R<Vec<PieceInfo>, S> {
         let mut piece = PieceInfo::new(start, Found::Checkpoint { scanned: 0 });
         self.head_at(start, hi, &mut piece)?;
@@ -1494,7 +1506,7 @@ impl<S: ByteSource> TapeReader<S> {
         }
         piece.entries = Some(entries);
         piece.after_checkpoint = Some((end, walk));
-        self.scan_with(end, hi, piece, walk, After::End)
+        self.scan_with(end, hi, piece, walk, after)
     }
 
     /// Add to `entries` (of the piece at `start`) those of the blocks between the last one they list and the newest
@@ -1946,13 +1958,17 @@ impl<S: ByteSource> TapeReader<S> {
     /// checkpoints or a scan alike.
     pub fn entries(&self, i: usize) -> R<Vec<IndexEntry>, S> {
         let p = self.piece(i)?;
-        if let Some(e) = &p.entries {
-            return in_order(p, e.clone());
-        }
-        let mut out = Vec::new();
-        self.for_final(p, |ix| {
-            out.extend(ix.entries());
-        })?;
+        let out = self.by_index(
+            p,
+            |held| Ok(held.to_vec()),
+            || {
+                let mut out = Vec::new();
+                self.for_final(p, |ix| {
+                    out.extend(ix.entries());
+                })?;
+                Ok(out)
+            },
+        )?;
         in_order(p, out)
     }
 
@@ -2014,9 +2030,16 @@ impl<S: ByteSource> TapeReader<S> {
     /// The entries of the lists `which` in piece `p`, in file order; the ranges unchecked. A closed piece reads the
     /// lists' entries in each final index block at once: they lie back to back.
     fn entries_of(&self, p: &PieceInfo, which: pages::Lists) -> R<Vec<IndexEntry>, S> {
-        if let Some(e) = &p.entries {
-            return in_order(p, e.iter().filter(|e| which.hold(e)).copied().collect());
-        }
+        let out = self.by_index(
+            p,
+            |held| Ok(held.iter().filter(|e| which.hold(e)).copied().collect()),
+            || self.final_entries(p, which),
+        )?;
+        in_order(p, out)
+    }
+
+    /// The entries of the lists `which` in the final index blocks of closed piece `p`, newest block first.
+    fn final_entries(&self, p: &PieceInfo, which: pages::Lists) -> R<Vec<IndexEntry>, S> {
         let mut out = Vec::new();
         for (off, head) in self.final_chain(p)?.iter() {
             let off = *off;
@@ -2042,7 +2065,7 @@ impl<S: ByteSource> TapeReader<S> {
                 }
             }
         }
-        in_order(p, out)
+        Ok(out)
     }
 
     /// The heads of the final index blocks of closed piece `p` with their offsets, newest first, as the chain goes back
@@ -2229,7 +2252,7 @@ impl<S: ByteSource> TapeReader<S> {
         // by tile: the grid followed through the entries
         let mut follows: BTreeMap<Option<u128>, GridFollow> = BTreeMap::new();
         // a final index gives each entry of a grid track its tile number: only a scan's entries may lack one
-        let scanned = self.piece(i)?.entries.is_some();
+        let scanned = self.piece(i)?.held().is_some();
         let tiled = match entries.first().filter(|_| scanned) {
             Some(e) => self
                 .layout_at(i, track_id, e, &mut BTreeMap::new())?
@@ -2640,8 +2663,11 @@ impl<S: ByteSource> TapeReader<S> {
             if self.head_of(p)?.head.is_none() {
                 fold.out.headless = fold.out.headless.saturating_add(1);
             }
-            match self.track_entries(i, track_id) {
-                Ok(entries) => {
+            let listed = self.track_entries(i, track_id);
+            // a piece whose index is damaged is walked, whatever a lookup found without it: the walk tells its damage
+            let by_index = self.index_loss(i)?.is_none();
+            match listed {
+                Ok(entries) if by_index => {
                     let mut buf = Vec::new();
                     // an entry of the track of a kind this reader doesn't fold: its bytes are counted, never dropped
                     for e in entries.iter().filter(|e| unfolded(e.kind)) {
@@ -2667,7 +2693,7 @@ impl<S: ByteSource> TapeReader<S> {
                     }
                 }
                 Err(ReadError::Source(e)) => return Err(ReadError::Source(e)),
-                Err(_) => {
+                Ok(_) | Err(_) => {
                     let end = p.close_offset.unwrap_or(p.end.saturating_sub(p.start));
                     let mut at = p.start;
                     let mut failed = Ok(());

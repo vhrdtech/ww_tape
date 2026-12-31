@@ -776,7 +776,7 @@ fn damage_before_the_close_in_force_never_stops_an_append() {
     }
 }
 
-/// A piece of chunks whose index chain doesn't read: a resume still writes on after its close, taking each track's
+/// A piece of chunks whose index chain doesn't read, its checkpoints neither: a resume still writes on after its close, taking each track's
 /// newest values as unread, and the piece closes again.
 #[test]
 fn an_unread_index_chain_leaves_tracks_unread_and_appends() {
@@ -790,9 +790,13 @@ fn an_unread_index_chain_leaves_tracks_unread_and_appends() {
         }
     }
     let mut bytes = close(w);
-    let final_index = closes(&bytes)[0].1.final_index.unwrap() as usize;
-    bytes[final_index + 40] ^= 0x10;
-    assert!(TapeReader::open(&bytes[..]).unwrap().entries(0).is_err());
+    // the checkpoints too: a scan stops at the first
+    for at in crate::keyed_carry::blocks_of(&bytes, BlockKind::Index) {
+        bytes[at + 40] ^= 0x10;
+    }
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    r.entries(0).unwrap();
+    assert!(!r.index_loss(0).unwrap().unwrap().is_whole());
     let (mut w, resumed) = reopen(&bytes, 0);
     assert_eq!(resumed.kept_bytes, bytes.len() as u64);
     write(&mut w, 100..102);

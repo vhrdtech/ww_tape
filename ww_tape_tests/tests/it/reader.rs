@@ -63,6 +63,12 @@ fn final_index_past_the_piece_is_an_error() {
         let r = TapeReader::open(&bytes[..]).unwrap();
         assert_eq!(r.pieces().len(), 1, "final index at {at}");
         assert!(r.pieces()[0].close.is_some());
+        // one inside the piece is damaged there: nothing is found, and the reader says so
+        if at == 8 {
+            assert_eq!(r.entries(0).unwrap(), []);
+            assert!(!r.index_loss(0).unwrap().unwrap().is_whole());
+            continue;
+        }
         assert!(r.entries(0).is_err(), "final index at {at}");
         assert!(
             r.track_entries(0, TrackId::new(1)).is_err(),

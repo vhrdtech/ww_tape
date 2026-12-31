@@ -1713,6 +1713,7 @@ concatenated.
 
 A lost index block costs a scan to the neighbouring checkpoint, and a lost tail or close only the content-hash check.
 Where that scan stops at damage, `PieceInfo::gaps` names the bytes from there to the next block an index lists.
+For a lost final index of a closed piece, `TapeReader::index_loss` names them.
 
 #### 7.3.1 Aligned piece ends {#aligned-piece-ends}
 

@@ -6,7 +6,9 @@ use ww_tape::{
 };
 
 use crate::keyed::{PLAIN, defs};
-use crate::keyed_carry::{OWNER, boundaries, flip, wide_options};
+use crate::keyed_carry::{
+    OWNER, blocks_of, boundaries, checkpointed, flip, piece_bytes, wide_options,
+};
 
 const BOTH: [PieceTapes; 2] = [PieceTapes::Each, PieceTapes::One];
 
@@ -140,5 +142,76 @@ fn an_item_two_pieces_back_is_carried() {
         assert_eq!(pieces.len(), 4, "{per:?}");
         assert_eq!(carried(&mem).as_deref(), Some(&b"idle"[..]), "{per:?}");
         assert_eq!(unknown(&pieces), 0, "{per:?}");
+    }
+}
+
+/// The final index damaged with a block between an older item and the newest, which then lies where no scan reaches:
+/// the cut after the resume carries neither, and counts the track.
+#[test]
+fn an_item_past_a_damaged_index_brings_back_no_older_one() {
+    for per in BOTH {
+        let (mem, mut chain) = create(per);
+        put(&mut chain, 1, b"idle");
+        put(&mut chain, 2, b"mid");
+        put(&mut chain, 3, b"run");
+        chain.close().unwrap();
+        let (key, bytes) = last_tape(&mem);
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        let close = r.pieces()[0].close.as_ref().unwrap().0;
+        let of_track = |s: &ww_tape::index::StateEntry| s.slot == Slot::State { track: PLAIN };
+        let puts = r.state_entries(0).unwrap();
+        let mid = puts.iter().filter(|(_, s)| of_track(s)).nth(1).unwrap().0;
+        flip(&mem, key, close.final_index.unwrap() as usize + 40);
+        flip(&mem, key, mid.offset as usize + 33);
+        let mut chain = resume(&mem, per);
+        chain.cut_now(&defs()).unwrap();
+        let pieces = chain.close().unwrap();
+        assert_eq!(carried(&mem), None, "{per:?}");
+        assert_eq!(unknown(&pieces), 1, "{per:?}");
+    }
+}
+
+/// Give `chain` record blocks until its first piece in `mem` holds `n` checkpoints; `block` numbers them.
+fn to_checkpoint(chain: &mut PieceChain<MemPieces>, mem: &MemPieces, block: &mut u64, n: usize) {
+    let session = ww_tape::SessionTag::writable(0x6461_7461);
+    while blocks_of(&piece_bytes(mem, 0), ww_tape::BlockKind::Index).len() < n {
+        let tick = 100 + i64::try_from(*block).unwrap();
+        let bytes = crate::pieces::records(ww_tape::BlockId::new(session, *block), tick);
+        chain.adopt_block(&defs(), &bytes).unwrap();
+        *block += 1;
+        assert!(*block < 1000, "a checkpoint every 1 KiB");
+    }
+}
+
+/// An unclosed piece with two older checkpoints damaged, the newest item between them: the resume goes on from the
+/// blocks it finds, and its cut carries the newest item, also with a block between the two items damaged.
+#[test]
+fn an_item_between_damaged_checkpoints_brings_back_no_older_one() {
+    for damaged in [false, true] {
+        let mem = MemPieces::new();
+        let mut chain = PieceChain::create_on(mem.clone(), OWNER, 0, &[], checkpointed()).unwrap();
+        let mut block = 0;
+        put(&mut chain, 1, b"idle");
+        to_checkpoint(&mut chain, &mem, &mut block, 1);
+        put(&mut chain, 2, b"run");
+        to_checkpoint(&mut chain, &mem, &mut block, 3);
+        drop(chain);
+        let bytes = piece_bytes(&mem, 0);
+        let at = blocks_of(&bytes, ww_tape::BlockKind::Index);
+        flip(&mem, 0, at[0] + 40);
+        flip(&mem, 0, at[1] + 40);
+        if damaged {
+            let before = boundaries(&bytes).into_iter().rfind(|b| *b < at[0]);
+            flip(&mem, 0, before.unwrap() + 40);
+        }
+        let (mut chain, _) = PieceChain::resume_on(mem.clone(), OWNER, 0, checkpointed()).unwrap();
+        chain.cut_now(&defs()).unwrap();
+        let pieces = chain.close().unwrap();
+        assert_eq!(
+            carried(&mem).as_deref(),
+            Some(&b"run"[..]),
+            "a block damaged: {damaged}"
+        );
+        assert_eq!(unknown(&pieces), 0, "a block damaged: {damaged}");
     }
 }

@@ -568,7 +568,7 @@ impl IndexEntry {
     }
 
     #[cfg(feature = "alloc")]
-    fn encode(&self) -> [u8; ENTRY_LEN] {
+    pub(crate) fn encode(&self) -> [u8; ENTRY_LEN] {
         zerocopy::transmute!(self.layout())
     }
 

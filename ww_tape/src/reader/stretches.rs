@@ -24,12 +24,13 @@ impl<S: ByteSource> TapeReader<S> {
     /// sample order, as the final index blocks of the piece state them ([StretchRow]), joined over the blocks. A
     /// closed piece reads only the heads of its final index blocks and the track's stretch rows in each.
     ///
-    /// None where the piece doesn't state them: a piece whose entries a scan or its checkpoints gave, a block whose
+    /// None where the piece doesn't state them: a piece whose entries a scan or its checkpoints gave, one with a
+    /// final index block a lookup found damaged ([Self::index_loss]), a block whose
     /// list of the track states none ([TrackList::stretches_known](crate::index::TrackList::stretches_known)), or
     /// blocks giving the same samples two grids. A track no block lists has none.
     pub fn series_stretches(&self, i: usize, track_id: TrackId) -> R<Option<Vec<StretchRow>>, S> {
         let p = self.piece(i)?;
-        if p.entries.is_some() {
+        if p.held().is_some() {
             return Ok(None);
         }
         let blocks = self.final_heads(p, |off, ix| {

@@ -92,14 +92,19 @@ fn a_damaged_page_is_refused_alone() {
     let pages = r.track_pages(0, track).unwrap();
     assert_eq!(pages.len(), 4, "the rows read without the entries");
     for (k, page) in pages.iter().enumerate() {
-        let got = r.page_entries(0, page);
+        let got = page.read_entries(r.source(), &r.pieces()[0]);
         if k == 1 {
             assert!(got.is_err(), "the damaged page");
         } else {
             assert_eq!(got.unwrap(), entries[k * 3..k * 3 + page.count]);
         }
     }
-    assert!(r.track_entries(0, track).is_err(), "the whole list");
+    // the reader finds its blocks without it
+    let offsets = |e: &[ww_tape::index::IndexEntry]| e.iter().map(|e| e.offset).collect::<Vec<_>>();
+    let found = r.page_entries(0, &pages[1]).unwrap();
+    assert_eq!(offsets(&found), offsets(&entries[3..6]));
+    let whole = r.track_entries(0, track).unwrap();
+    assert_eq!(offsets(&whole), offsets(&entries), "the whole list");
 }
 
 /// A piece without a close pages the entries its scan holds, as many a page as a final index of the default policy.
@@ -241,7 +246,7 @@ fn a_span_names_a_damaged_page() {
     let pages = r.track_pages(0, chunk_id(1)).unwrap();
     let damaged: Vec<_> = pages
         .iter()
-        .filter(|p| r.page_entries(0, p).is_err())
+        .filter(|p| p.read_entries(r.source(), &r.pieces()[0]).is_err())
         .map(|p| p.span().unwrap())
         .collect();
     assert_eq!(damaged, [(at, n)]);

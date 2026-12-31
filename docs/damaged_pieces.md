@@ -89,7 +89,7 @@ What that block held decides the cost:
 | summary | nothing: a summary derives from its track's data, and `ww_tape_summary` builds it again |
 | definitions or state records | nothing once a copy or a later put of each item reads |
 | checkpoint | in an unclosed piece, the stretch to the next good checkpoint is scanned instead |
-| final index | in a closed piece, the list of all blocks: [`TapeReader::entries`] fails, while [`TapeReader::track_entries`] still reads each track whose own list reads |
+| final index | nothing while the blocks before it read: the reader finds the blocks it listed from the checkpoints and a scan, and [`TapeReader::index_loss`] says so |
 
 In an unclosed piece the same holds before the newest checkpoint. After it, the reader's scan stops at the lost block,
 and a Resync walk ([Reading past damage](reading_past_damage.md)) reads what follows.

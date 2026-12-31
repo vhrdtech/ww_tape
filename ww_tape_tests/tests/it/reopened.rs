@@ -108,15 +108,26 @@ fn an_unread_index_writes_the_definitions_again() {
     let mut bytes = closed_each(&defs, 1).pop().unwrap();
     let index = closes(&bytes)[0].1.final_index.unwrap() as usize;
     bytes[index + 40] ^= 0x10;
-    let mut w = reopen(&bytes);
-    crate::reclose::write(&mut w, [1]);
-    let out = close(w);
-    assert_eq!(out[..bytes.len()], bytes[..]);
     let clock = Slot::Clock {
         number: ww_tape::ClockNum::new(crate::definitions::CLOCK),
     };
-    let at = written_from(&out, bytes.len(), clock);
-    assert_eq!(at.len(), 1, "{at:?}");
+    // the index alone: a scan finds the definitions before the close, near behind. With the block before it damaged,
+    // a newer one may lie there
+    let last = *crate::keyed_carry::boundaries(&bytes)
+        .iter()
+        .rfind(|at| **at < index)
+        .unwrap();
+    for (damaged, again) in [(None, 0), (Some(last), 1)] {
+        if let Some(at) = damaged {
+            bytes[at + 36] ^= 0x10;
+        }
+        let mut w = reopen(&bytes);
+        crate::reclose::write(&mut w, [1]);
+        let out = close(w);
+        assert_eq!(out[..bytes.len()], bytes[..]);
+        let at = written_from(&out, bytes.len(), clock);
+        assert_eq!(at.len(), again, "{at:?}");
+    }
 }
 
 /// An append cut after any block and given its calls again ends with the bytes of the append without the crash:

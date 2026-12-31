@@ -410,7 +410,8 @@ fn a_walked_piece_holds_what_lies_before_a_hole() {
         let end = (at + PAGE).min(holed.len());
         holed[at..end].fill(0);
         let mut r = TapeReader::open(&holed[..]).unwrap();
-        unread += usize::from(r.entries(0).is_err());
+        r.entries(0).unwrap();
+        unread += usize::from(r.index_loss(0).unwrap().is_some());
         r.walk_piece(0).unwrap();
         let got = r.entries(0).unwrap();
         assert!(kept.iter().all(|e| got.contains(e)), "a hole at {at}");

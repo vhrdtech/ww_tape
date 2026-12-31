@@ -757,6 +757,12 @@ impl<S: ByteSource> TapeReader<S> {
         self.definitions_of(i, offset, Slot::is_definition)
     }
 
+    /// Whether the entries a lookup gave of piece `i` may lack a block that starts before `before`: its index doesn't
+    /// cover a stretch there and no scan reached it. The newest record of a value found may then be an older one.
+    pub(crate) fn misses_blocks(&self, i: usize, before: u64) -> R<bool, S> {
+        Ok(!uncovered(self.piece(i)?, 0..before).is_empty())
+    }
+
     /// The index entries of the definitions of piece `i`, in file order, from the index alone.
     pub(crate) fn definition_entries(&self, i: usize) -> R<Vec<IndexEntry>, S> {
         self.entries_of(self.piece(i)?, Lists::State(0))
@@ -833,14 +839,15 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The newest record of every plain state track with a record in piece `i` before `before`, by track number: what
-    /// a chain resumed after the piece goes on from. None for a track whose newest record doesn't read, or is past
-    /// the budget: an older one isn't in force.
+    /// a chain resumed after the piece goes on from. None for a track whose newest record doesn't read, is past
+    /// the budget, or may lie in a stretch the index doesn't cover: an older one isn't in force.
     pub(crate) fn states_in(
         &self,
         i: usize,
         before: u64,
     ) -> R<Vec<(TrackNum, Option<StateItem>)>, S> {
         let ix = self.state_index(i, Scope::All)?;
+        let piece = self.piece(i)?;
         let mut out = Vec::new();
         for slot in ix.slots(before, |s| matches!(s, Slot::State { .. })) {
             let Slot::State { track } = slot else {
@@ -849,7 +856,11 @@ impl<S: ByteSource> TapeReader<S> {
             let candidates: Vec<&(IndexEntry, StateEntry)> =
                 ix.of_slot(slot, before).rev().collect();
             let found = self.first_good(i, &candidates)?;
-            out.push((track, found.item.filter(|_| found.lost.is_empty())));
+            // a newer record may lie in a stretch no index covers
+            let known = |s: &StateItem| {
+                found.lost.is_empty() && uncovered(piece, s.offset..before).is_empty()
+            };
+            out.push((track, found.item.filter(known)));
         }
         Ok(out)
     }
@@ -1280,12 +1291,13 @@ fn is_key(item: &StateItem, key: &[u8]) -> bool {
     item.keyed().is_some_and(|k| k.key == key)
 }
 
-/// The stretches of `stretch` (offsets in piece `p`) that `p`'s index doesn't cover: the gaps a scan read past,
-/// what lies past a cut, and a place past the piece's end (`u64::MAX` stands for its end).
+/// The stretches of `stretch` (offsets in piece `p`) that `p`'s index doesn't cover: the gaps a scan read past, those a
+/// damaged index left, what lies past a cut, and a place past the piece's end (`u64::MAX` stands for its end).
 fn uncovered(p: &PieceInfo, stretch: Range<u64>) -> Vec<Range<u64>> {
     let mut out: Vec<Range<u64>> = p
         .gaps
         .iter()
+        .chain(p.index_gaps())
         .map(|(at, len)| {
             let from = at.saturating_sub(p.start);
             from..from.saturating_add(*len)

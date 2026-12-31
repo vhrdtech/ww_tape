@@ -48,6 +48,7 @@ mod grid_summaries;
 mod grids;
 mod groups;
 mod head_copies;
+mod index_damaged;
 mod integrity;
 mod iq8;
 mod item_gap;
