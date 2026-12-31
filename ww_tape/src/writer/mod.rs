@@ -1794,6 +1794,9 @@ impl<S: TapeSink> TapeWriter<S> {
     pub(crate) fn unlisted_from_head(&mut self, unlisted: bool) {
         if unlisted {
             self.unlisted_doubted();
+            let rows = self.head.iter().flat_map(|(_, rows)| rows);
+            let rows = rows.map(|r| (r.track_id, r.owner));
+            self.unlisted.get_or_insert_default().extend(rows);
         }
     }
 

@@ -681,6 +681,7 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece.
 - Where the sink refuses the cut, a piece whose layout has gaps goes on past the torn end, padded to a resume place.
 - A closed piece whose close is lost goes on behind its whole tail; `Resumed::lost_close` names the bytes left.
+  The keys stay known when the bytes lost held indexes and closes alone.
 - Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
   memory.
 - Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.

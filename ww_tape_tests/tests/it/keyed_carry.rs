@@ -93,7 +93,7 @@ pub(crate) fn piece_bytes(mem: &MemPieces, key: u64) -> Vec<u8> {
 }
 
 /// The head row of [KEYED] in the only piece of `bytes`.
-fn keyed_row(bytes: &[u8]) -> Option<TrackStart> {
+pub(crate) fn keyed_row(bytes: &[u8]) -> Option<TrackStart> {
     let r = TapeReader::open(bytes).unwrap();
     let (_, rows) = r.head(0).unwrap().head.as_ref().unwrap();
     rows.iter().find(|t| t.track_number == KEYED).copied()

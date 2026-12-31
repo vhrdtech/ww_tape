@@ -1497,7 +1497,23 @@ impl<S: TapeSink> TapeWriter<S> {
                     .read_at(done, header)
                     .map_err(sink_err("reading back a damaged header"))?;
                 let damage = !torn && !names.explains(done, len, header);
-                w.replay_junk(&Step::junk(done, s.end()), damage, &mut buf)?;
+                let step = Step::junk(done, s.end());
+                // a close lost before its tail
+                let ends_closed = walked
+                    .get(i.saturating_add(1))
+                    .is_some_and(|n| n.good && n.len == wide(TAIL_LEN) && names.names_to(n.at));
+                let no_record = ends_closed
+                    && names
+                        .explains_all(done..s.end(), |at, buf| w.sink.read_at(at, buf))
+                        .map_err(sink_err("reading back a damaged header"))?;
+                if no_record {
+                    // the next close still names the bytes to readers
+                    w.unlisted_doubted();
+                    w.group_damaged();
+                    w.pass_over(&step, &mut buf)?;
+                } else {
+                    w.replay_junk(&step, damage, &mut buf)?;
+                }
             }
         }
         // a group the replay leaves open is no group a reader takes whole
@@ -1539,7 +1555,10 @@ impl<S: TapeSink> TapeWriter<S> {
         self.indexer.puts_before(b.puts.clone());
         self.head = Some((*head, tracks.clone()));
         // the close says whether its writer met bytes it couldn't read, which the writer here doesn't read again
-        self.unlisted_from_head(head.unlisted_keys_unknown || b.close.unlisted_keys_unknown);
+        self.unlisted_from_head(head.unlisted_keys_unknown);
+        if b.close.unlisted_keys_unknown {
+            self.unlisted_doubted();
+        }
         self.bytes = b.close_at;
         self.chunks = b
             .rows
@@ -1701,9 +1720,7 @@ impl<S: TapeSink> TapeWriter<S> {
         damage: bool,
         buf: &mut Vec<u8>,
     ) -> Result<(), WriteError<S::Error>> {
-        let mut at = step.at;
-        let end = step.end();
-        if at < end {
+        if step.at < step.end() {
             // bytes no block explains may hold keyed records of the tracks known so far, and the definitions and
             // keyed records of tracks the writer doesn't know
             let known: Vec<_> = self.indexer.known().collect();
@@ -1715,6 +1732,13 @@ impl<S: TapeSink> TapeWriter<S> {
             self.unlisted_doubted();
             self.group_damaged();
         }
+        self.pass_over(step, buf)
+    }
+
+    /// The bytes of `step`, which no block explains, hashed and placed, never listed.
+    fn pass_over(&mut self, step: &Step, buf: &mut Vec<u8>) -> Result<(), WriteError<S::Error>> {
+        let mut at = step.at;
+        let end = step.end();
         while at < end {
             let n = usize::try_from(end.saturating_sub(at))
                 .map_or(JUNK_READ_MAX, |n| n.min(JUNK_READ_MAX));

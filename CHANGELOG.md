@@ -27,6 +27,8 @@ benchmarks, golden files and book pages.
 - A resume over damage no checkpoint lists leaves plain state items unknown until put again, never an older one (TRACK-5).
 - A lookup in a piece closed after a resume over damage names the bytes its index leaves out (TRACK-5).
 - A resume goes on behind a whole tail whose close is lost; `Resumed::lost_close` names the bytes (WRITE-2).
+- A cut after a resume behind a lost close carries every key when only indexes and closes were damaged (TRACK-8).
+- A resume of a piece whose head tells of unread keys before it keeps the keys its rows carry (TRACK-8).
 - `Closed::states_unknown` leaves out keyed tracks, which every cut counted there; `keys_unknown` counts theirs (TRACK-8).
 - `keys_at` and a resume read a large group of puts in time linear in its blocks and records (WRITE-17, TRACK-8).
 - Items sent after a crash inside a piece's end are never summarised twice (MUX-2).

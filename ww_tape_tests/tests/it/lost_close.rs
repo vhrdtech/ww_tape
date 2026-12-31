@@ -2,14 +2,14 @@
 //! behind its tail, nothing older is told as the newest, and a crash in the first append can be resumed again.
 
 use ww_tape::index::STATE_TRACK_ID;
-use ww_tape::piece::TAIL_LEN;
+use ww_tape::piece::{TAIL_LEN, Tail};
 use ww_tape::{
     BlockKind, MemPieces, MemSink, OwnerId, PieceChain, ResumeError, TapeReader, TapeSink,
     TapeWriter, WriteError,
 };
 
 use crate::keyed::{KEYED, PLAIN, defs};
-use crate::keyed_carry::{blocks_of, boundaries, checkpointed, piece_bytes};
+use crate::keyed_carry::{blocks_of, boundaries, checkpointed, keyed_row, piece_bytes};
 use crate::pieces::records;
 use crate::resume::options;
 use crate::state_carry::{labeled, put, tells, to_checkpoint};
@@ -138,6 +138,100 @@ fn gone_on_behind(closes: usize, fill: u8) {
                 reads_on(&mem, &before, at, &what);
             }
         }
+    }
+}
+
+/// The tail names where its close starts: lost alone, or with the end of the index before it, no record went with it, and
+/// the next piece carries every key whole. So it does after a second one.
+#[test]
+fn a_close_lost_alone_leaves_the_keys_known() {
+    for closes in [1, 2] {
+        let whole = closed(closes);
+        let close = *blocks_of(&whole, BlockKind::Close).last().unwrap();
+        for (at, unknown) in [(close, 0), (close - 40, 0), (last_data(&whole), 1)] {
+            for fill in [0, 0xA5] {
+                for again in [false, true] {
+                    let what = format!("{closes} closes, fill {fill}, lost from {at}, {again}");
+                    let mut mem = pieces_of(&lost_from(&whole, at, fill));
+                    let mut chain = resume(&mem).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    if again {
+                        append(&mut chain, 400);
+                        chain.close().unwrap();
+                        let more = piece_bytes(&mem, 0);
+                        let tail = Tail::read(&more[more.len() - TAIL_LEN..]).unwrap();
+                        let close = usize::try_from(tail.close_offset).unwrap();
+                        mem = pieces_of(&lost_from(&more, close, fill));
+                        chain = resume(&mem).unwrap_or_else(|e| panic!("{what}: {e}"));
+                    }
+                    chain.cut_now(&defs()).unwrap();
+                    let pieces = chain.close().unwrap();
+                    assert_eq!(pieces[0].piece.keys_unknown, unknown, "{what}");
+                    let row = keyed_row(&piece_bytes(&mem, pieces[1].tape));
+                    assert_eq!(row.is_some_and(|r| r.keys_carried), unknown == 0, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// The same in a later piece whose head says that a piece before it met bytes that may hold keys, read without that
+/// piece: the tracks of the head's rows are none of those doubted.
+#[test]
+fn a_close_lost_behind_a_marked_head_leaves_the_keys_known() {
+    let whole = closed(1);
+    let close = *blocks_of(&whole, BlockKind::Close).last().unwrap();
+    let mem = pieces_of(&lost_from(&whole, close, 0));
+    let mut chain = resume(&mem).unwrap();
+    chain.cut_now(&defs()).unwrap();
+    append(&mut chain, 400);
+    let pieces = chain.close().unwrap();
+    let second = piece_bytes(&mem, pieces[1].tape);
+    let r = TapeReader::open(&second[..]).unwrap();
+    let marked = |r: &TapeReader<&[u8]>| r.head(0).unwrap().head.as_ref().unwrap().0;
+    assert!(marked(&r).unlisted_keys_unknown);
+
+    let close = *blocks_of(&second, BlockKind::Close).last().unwrap();
+    let mem = pieces_of(&lost_from(&second, close, 0));
+    let mut chain = resume(&mem).unwrap();
+    chain.cut_now(&defs()).unwrap();
+    let pieces = chain.close().unwrap();
+    assert_eq!(pieces[0].piece.keys_unknown, 0);
+    let third = piece_bytes(&mem, pieces[1].tape);
+    assert!(keyed_row(&third).unwrap().keys_carried);
+}
+
+/// Where the last block of data of the one piece in `bytes` starts.
+fn last_data(bytes: &[u8]) -> usize {
+    usize::try_from(*listed(bytes).last().unwrap()).unwrap()
+}
+
+/// A key put after the last block of data and lost with the close behind it: no block of data is missing, and the keys
+/// are unknown all the same.
+#[test]
+fn a_put_lost_with_the_close_leaves_the_keys_unknown() {
+    let mem = pieces_of(&closed(1));
+    let mut chain = resume(&mem).unwrap();
+    append(&mut chain, 400);
+    chain.put_key(&defs(), KEYED, 3, b"/a", b"newest").unwrap();
+    chain.close().unwrap();
+    let whole = piece_bytes(&mem, 0);
+    let put = *blocks_of(&whole, BlockKind::KeyedPuts).last().unwrap();
+    assert!(put > last_data(&whole), "the put is the last record");
+    let from = |at: &usize| (put..whole.len() - TAIL_LEN).contains(at);
+    for at in boundaries(&whole).into_iter().filter(from) {
+        let mem = pieces_of(&lost_from(&whole, at, 0));
+        let mut chain = resume(&mem).unwrap();
+        chain.cut_now(&defs()).unwrap();
+        let unknown = chain.close().unwrap()[0].piece.keys_unknown;
+        let block = ww_tape::Block::read(&whole[at..]).unwrap();
+        // an index lost from its first byte on can't be told from a put
+        let is_close = block.kind == BlockKind::Close;
+        assert_eq!(
+            unknown,
+            usize::from(!is_close),
+            "lost from {:?}",
+            block.kind
+        );
     }
 }
 
