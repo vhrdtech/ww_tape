@@ -39,7 +39,7 @@ use crate::index::{
 use crate::piece::rows::{CloseRows, Gathered};
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
-    Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedPiece, TAIL_LEN, Tail,
+    Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedHole, TAIL_LEN, Tail,
     TrackHash, TrackRange, TrackStart, UnitHash, Walked, check_chain, payload_hash, walk_piece,
 };
 use crate::series::{EntrySpan, GridFollow, SeriesError, SeriesGrid, SeriesTimeline};
@@ -55,6 +55,7 @@ mod index_loss;
 mod keys_tick;
 mod lost;
 mod pages;
+pub(crate) mod relist;
 mod runs;
 mod state;
 mod stretches;
@@ -388,7 +389,7 @@ pub struct PieceInfo {
     short_rows: Option<CloseRows>,
     /// The pieces of the chain the close names as removed on purpose, ascending by sequence number; empty without a
     /// close.
-    pub removed: Vec<RemovedPiece>,
+    pub removed: Vec<RemovedHole>,
     /// Why a good close record of the piece didn't read as its close: damage the block CRC missed, or rows this build
     /// doesn't read. The piece then has no end: its tail, if read, ends no chain ([TapeReader::summary]).
     pub close_error: Option<IndexError>,
@@ -438,6 +439,9 @@ pub struct PieceInfo {
     /// The entries of a closed piece found without a final index block that doesn't read, once a lookup met it; None
     /// inside when each index block reads
     recovered: Kept<Option<index_loss::Recovered>>,
+    /// The entries with those of a levels track an older writer listed under no track named again; None within: none
+    /// is so.
+    relisted: Kept<Option<Vec<IndexEntry>>>,
     /// The stretches its writer couldn't read and its index doesn't list, once a lookup looked for them
     unlisted: Kept<Vec<(u64, u64)>>,
 }
@@ -446,7 +450,7 @@ pub struct PieceInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct InForce {
     close: (Close, Vec<TrackRange>),
-    removed: Vec<RemovedPiece>,
+    removed: Vec<RemovedHole>,
     offset: Option<u64>,
     tail: Tail,
 }
@@ -584,6 +588,7 @@ impl PieceInfo {
             close_end,
             final_heads: _,
             recovered,
+            relisted,
             unlisted,
         } = self;
         Self {
@@ -611,6 +616,7 @@ impl PieceInfo {
             close_end: *close_end,
             final_heads: Kept::default(),
             recovered: recovered.clone(),
+            relisted: relisted.clone(),
             unlisted: unlisted.clone(),
         }
     }
@@ -669,6 +675,7 @@ impl PieceInfo {
             close_end: None,
             final_heads: Kept::default(),
             recovered: Kept::default(),
+            relisted: Kept::default(),
             unlisted: Kept::default(),
         }
     }
@@ -897,7 +904,7 @@ pub struct TapeReader<S> {
 type R<T, S> = Result<T, ReadError<<S as ByteSource>::Error>>;
 
 /// A close record and its rows, its offset in the piece and its tail, read whole.
-type WholeClose = (((Close, Vec<TrackRange>), Vec<RemovedPiece>), u64, Tail);
+type WholeClose = (((Close, Vec<TrackRange>), Vec<RemovedHole>), u64, Tail);
 
 /// A series timeline and the chunks left out of it, each with its error.
 type Timeline<S> = (SeriesTimeline, Vec<ReadError<<S as ByteSource>::Error>>);
@@ -1132,6 +1139,7 @@ impl<S: ByteSource> TapeReader<S> {
             .iter_mut()
             .chain(&mut r.strays)
             .chain(&mut r.refused)
+            .chain(&mut r.unproven)
         {
             // check_chain's indices are into the summaries, one per piece in `at`
             if let Some(i) = at.get(*k) {
@@ -1990,7 +1998,7 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// [Self::entries] of piece `p`.
     fn entries_in(&self, p: &PieceInfo) -> R<Vec<IndexEntry>, S> {
-        let out = self.by_index(
+        let mut out = self.held_or_read(
             p,
             |held| Ok(held.to_vec()),
             || {
@@ -2001,6 +2009,7 @@ impl<S: ByteSource> TapeReader<S> {
                 Ok(out)
             },
         )?;
+        self.name_relisted(p, &mut out)?;
         in_order(p, out)
     }
 
@@ -2154,6 +2163,27 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(())
     }
 
+    /// Read the bytes of the block of `entry` in piece `i` into `buf`, unchecked; gives where it lies in the source.
+    pub(crate) fn read_bytes(&self, i: usize, entry: &IndexEntry, buf: &mut Vec<u8>) -> R<u64, S> {
+        let (offset, len) = self.place(i, entry)?;
+        buf.resize(len, 0);
+        self.src.read_at(offset, buf).map_err(ReadError::Source)?;
+        Ok(offset)
+    }
+
+    /// The entries of track `track_id` of `owner` in piece `i`, in file order.
+    pub(crate) fn owned_entries(
+        &self,
+        i: usize,
+        track_id: TrackId,
+        owner: OwnerId,
+    ) -> R<Vec<IndexEntry>, S> {
+        let numbers = self.numbers_of(i, track_id, owner)?;
+        let mut entries = self.track_entries(i, track_id)?;
+        entries.retain(|e| e.track().is_some_and(|t| numbers.takes(t)));
+        Ok(entries)
+    }
+
     /// Read the block of `entry` in piece `i` into `buf` and check it, its payload as [OpenOptions::check_payloads]
     /// says ([Block::checked] tells which). Only the entry's offset and length are used: what the block holds is the
     /// caller's to compare with the entry ([Self::read_chunk_head] compares a chunk's).
@@ -2163,9 +2193,7 @@ impl<S: ByteSource> TapeReader<S> {
         entry: &IndexEntry,
         buf: &'b mut Vec<u8>,
     ) -> R<Block<'b>, S> {
-        let (offset, len) = self.place(i, entry)?;
-        buf.resize(len, 0);
-        self.src.read_at(offset, buf).map_err(ReadError::Source)?;
+        let offset = self.read_bytes(i, entry, buf)?;
         self.read_payload(buf)
             .map_err(|error| ReadError::Block { offset, error })
     }
@@ -2686,7 +2714,7 @@ impl<S: ByteSource> TapeReader<S> {
         for i in 0..self.pieces.len() {
             let numbers = self.numbers_of(i, track_id, owner)?;
             let ours = |e: &IndexEntry| {
-                matches!(e.kind, BlockKind::Events | BlockKind::Series)
+                e.kind.is_chunk()
                     && e.track().is_some_and(|t| numbers.takes(t))
                     && e.first_item < items.end
                     && e.end_item() > items.start
@@ -3000,6 +3028,7 @@ fn unfolded(kind: BlockKind) -> bool {
         kind,
         BlockKind::Events
             | BlockKind::Series
+            | BlockKind::Levels
             | BlockKind::Records
             | BlockKind::CodedRecords
             | BlockKind::KeyedPuts

@@ -77,6 +77,7 @@
 
 mod lost;
 mod pad;
+mod relisted;
 
 pub(crate) use pad::torn_and_padded;
 
@@ -1660,13 +1661,13 @@ impl<S: TapeSink> TapeWriter<S> {
         self.blocks = self.blocks.saturating_add(1);
         let data = match kind {
             BlockKind::Records | BlockKind::CodedRecords => e.track_id != STATE_TRACK_ID,
-            BlockKind::Events | BlockKind::Series => true,
+            BlockKind::Events | BlockKind::Series | BlockKind::Levels => true,
             _ => false,
         };
         if data && !e.repeat {
             self.holds_data = true;
         }
-        if matches!(kind, BlockKind::Events | BlockKind::Series) {
+        if kind.is_chunk() {
             self.chunks = self.chunks.saturating_add(1);
             // into its track's hash by the unit hash the writer stated in its entry, as when it was placed; without
             // one the track's hash leaves it out and the close says so
@@ -1813,7 +1814,7 @@ fn read_layout<S: TapeSink>(
     }
     let end = p.end;
     let head = reader.head(0).map_err(WriteError::Read)?;
-    let closed = match (p.closed_end(), &p.close, p.close_offset, &head.head) {
+    let mut closed = match (p.closed_end(), &p.close, p.close_offset, &head.head) {
         // a close whose rows go back to one that doesn't read is no base: the piece is read from its start
         (Some(closed_end), Some((close, rows)), Some(close_at), Some(head))
             if close.next.is_none() && !p.rows_lost =>
@@ -1830,16 +1831,27 @@ fn read_layout<S: TapeSink>(
                 || rows.iter().any(|r| r.chunks > 0)
                 || (rows.is_empty() && head.prev.is_none())
                 || close.final_index.is_none()
+                || reader.lists_unnamed(p).map_err(WriteError::Read)?
         }
         None => true,
     };
-    let listed = match needs_index.then(|| reader.entries(0)) {
+    let mut listed = match needs_index.then(|| reader.entries(0)) {
         None => None,
         Some(Ok(listed)) => Some(listed),
         Some(Err(ReadError::Source(e))) => return Err(WriteError::Read(ReadError::Source(e))),
         Some(Err(_)) if closed.is_some() => None,
         Some(Err(e)) => return Err(WriteError::Read(e)),
     };
+    let mut stated = None;
+    if let (Some((_, _, rows, close_at, _)), Some(listed)) = (&mut closed, &mut listed)
+        && relisted::any(listed, *close_at)
+        && !reader
+            .misses_blocks(0, *close_at)
+            .map_err(WriteError::Read)?
+    {
+        stated = Some(CloseRows::full(*close_at, rows.iter().copied()));
+        relisted::add_uncounted(&reader, listed, *close_at, rows)?;
+    }
     let mut entries: BTreeMap<u64, Vec<IndexEntry>> = BTreeMap::new();
     for e in listed.iter().flatten() {
         if let Ok(at) = FromFile::new(e.offset).bounded(end) {
@@ -1880,6 +1892,7 @@ fn read_layout<S: TapeSink>(
                 known: p
                     .short_rows()
                     .cloned()
+                    .or(stated)
                     .unwrap_or_else(|| CloseRows::full(close_at, rows.iter().copied())),
                 rows,
                 head,

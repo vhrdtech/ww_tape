@@ -19,6 +19,8 @@ impl Codec {
     pub const LENGTHS: Self = Self(4);
     /// Sample flags: runs of samples sharing a flags word ([flag_runs](crate::flag_runs)).
     pub const FLAG_RUNS: Self = Self(5);
+    /// Changes of digital signals, one stretch of one signal after another ([levels](crate::levels)).
+    pub const LEVEL_STRETCHES: Self = Self(6);
     /// Samples: the element type big endian.
     pub const BIG_ENDIAN: Self = Self(16);
     /// Samples: 10 bits per value, the first value in the low bits.
@@ -73,6 +75,7 @@ mod tests {
             Codec::FLAGS,
             Codec::LENGTHS,
             Codec::FLAG_RUNS,
+            Codec::LEVEL_STRETCHES,
             Codec::BIG_ENDIAN,
             Codec::PACKED10_LSB,
             Codec::PACKED10_MSB,

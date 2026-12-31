@@ -657,6 +657,26 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   [the rules](docs/format.md#keys-of-a-chain).
 - Refs: TRACK-8, TRACK-18.
 
+### ✅ TRACK-20 levels-tracks
+
+- A levels track holds a bank of up to 2^20 digital signals. Each has 1 to 65,535 wires with 2, 4 or 9 levels a wire.
+- Its definition has the signals' widths, types, names in a tree of scopes, names of values and ranges of wires.
+- A chunk holds the level of every signal at its start, a directory, and each signal's changes in stretches.
+- A signal reads alone: the changes of the others are not unpacked.
+- A signal can be unknown from a tick on, with a cause: not recorded, lost, dropped.
+- Summaries cover 16, 256, 4,096 and 65,536 chunks. They say each signal's changes, first and last tick, and every
+  level seen. A lone X or a pulse of one tick shows at every zoom.
+- A damaged segment takes the stretches in it from every signal that shares them; `LevelsReader::damage` names them.
+- A damaged frame loses no change; the chunk before says the levels where it is whole and ends where this one starts.
+- A chunk or summary of a bank of other signals is refused by a check of the widths and levels.
+- ww_tape 0.36.0 and older skip the track; what they relist without its track is found again by the chunks' heads.
+- Lives in: `ww_tape::levels`, `ww_tape::bank`, `ww_tape_codecs::levels`.
+- Tested: golden file `v2-w2.2-levels.hex`; `levels::tests`, `levels.rs`; fuzz targets `tape-levels` and
+  `tape-levels-hostile`; `levels_old_writer.rs` (pieces that 0.36.0 resumed and closed).
+- Docs: [Digital signals](docs/tracks.md#digital-signals), [the format](docs/format.md#levels-tracks).
+- Open: the mux has no levels handle. A `ChunkSender` takes levels chunks, but writes no summaries of them.
+- Refs: TRACK-13 (the definition is saved data on wire `w2.2`), FMT-4.
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.
@@ -747,6 +767,7 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash.
 - `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names
   them again.
+- Pieces next to each other take one row (WRITE-24).
 - The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows.
 - Removing the piece that holds the rows means naming them again.
 - Lives in: `ww_tape::writer`, `ww_tape::piece`.
@@ -830,6 +851,23 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Lives in: `ww_tape::writer` (`CloseSync`).
 - Tested: `short_closes.rs` (`a_close_left_to_the_os_syncs_nothing`, `an_end_written_on_from_is_synced`).
 - Docs: [A close left to the system](docs/files.md#a-close-left-to-the-system).
+
+### ✅ WRITE-24 one-row-per-hole
+
+- Pieces removed next to each other are one hole, and one row of 80 bytes names it, however many pieces it holds.
+- Only a close with a hole of two or more pieces has the new form (version byte 4); older releases refuse its piece.
+- A chain takes at most 45,875 holes (`REMOVED_HOLES_MAX`); `PieceChain::holes` gives them, and a removal past the limit is
+  refused before anything is written.
+- Holes that touch are joined once their pieces are deleted.
+- `PieceChain::name_removed` puts the rows into the close of the next cut; `take_deletable` hands the pieces out only after
+  it, for any thread to delete. `TapeMux` has the same calls.
+- A resume tells the pieces a crash left in a hole (`left`) from tapes that nothing proves to be those (`unproven`), which
+  only `remove_unproven` deletes.
+- Lives in: `ww_tape::piece` (`RemovedHole`, `holes`, `writer`), `ww_tape_mux`.
+- Tested: golden file `v2-w2.1-holes.hex`; `holes.rs`, `holes_heap.rs` (a hole of 100 pieces after each of 1,000 kept ones; `WW_TAPE_HOLE_PIECES=1000` for 1,000,000);
+  `piece::tests`; fuzz targets `tape-stores`, `tape-index-hostile`.
+- Docs: [Removing pieces all the time](docs/old_pieces.md#removing-at-the-next-cut),
+  [A close with holes](docs/format.md#close-with-holes).
 
 ## Writing from many threads (`MUX`)
 

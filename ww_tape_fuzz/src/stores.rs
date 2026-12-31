@@ -9,12 +9,18 @@
 //! Input: a mode byte (bit 0 a chain in one tape, else a tape per piece; bit 1 aligned), then one byte per
 //! operation: 0 to 3 write a chunk of track `byte >> 7`, 4 cuts, 5 crashes and resumes, 6 closes (the next write
 //! resumes), 7 takes the next byte as a piece index and removes that piece's tape (a tape per piece) or drops the
-//! tape's front to that piece (one tape). A crash or a close after a removal is skipped: a chain with removed pieces
-//! is not resumed.
+//! tape's front to that piece (one tape). A crash or a close after such a removal is skipped: a chain that lost pieces
+//! without naming them is not resumed.
+//!
+//! With bit 2 of the mode, a tape per piece, the chain itself removes pieces and names them, and crashes and closes go
+//! on after it: of the byte after a 7, bits 0 to 3 pick a closed piece, bits 4 and 5 how many go from there on, and
+//! bits 6 and 7 how: 0 removed now, 1 named for the next cut, 2 the deletable ones deleted, 3 all but one of those
+//! deleted and then a crash. No piece the chain keeps may be missing after any of it, and the chain links up.
 
 use std::collections::BTreeSet;
 
 use ww_tape::chunk::ChunkHead;
+use ww_tape::piece::ChainLink;
 use ww_tape::{
     ByteSource, ChainOptions, Codec, ColumnKind, ColumnSpec, CutPolicy, Definitions, FileBlocks,
     MemError, MemPiece, MemPieces, OwnerId, PieceChain, PieceStore, PieceTapes, TapeReader,
@@ -95,7 +101,8 @@ pub fn run<T: ModelStore>(store: T, data: &[u8]) -> Outcome {
     let Some((&mode, ops)) = data.split_first() else {
         return Outcome::default();
     };
-    let one = mode & 1 != 0;
+    let naming = mode & 4 != 0;
+    let one = mode & 1 != 0 && !naming;
     let options = ChainOptions {
         tapes: if one {
             PieceTapes::One
@@ -120,6 +127,7 @@ pub fn run<T: ModelStore>(store: T, data: &[u8]) -> Outcome {
         gone: BTreeSet::new(),
         next: [0; 2],
         one,
+        naming,
     };
     m.chain = Some(
         PieceChain::create_on(m.store.piece_store(), OWNER, 0, &[], m.options.clone())
@@ -131,25 +139,29 @@ pub fn run<T: ModelStore>(store: T, data: &[u8]) -> Outcome {
             0..=3 => m.write(&defs, on, u64::from(op >> 7)),
             4 => {
                 m.cut(&defs);
-                m.check();
+                m.check_op();
             }
-            5 if m.gone.is_empty() => {
+            5 if naming || m.gone.is_empty() => {
                 m.crash();
                 m.check();
             }
-            6 if m.gone.is_empty() => {
+            6 if naming || m.gone.is_empty() => {
                 m.close();
                 m.check();
             }
             7 => {
                 let at = ops.next().copied().unwrap_or(0);
-                m.remove(at);
-                m.check();
+                if naming {
+                    m.name(at);
+                } else {
+                    m.remove(at);
+                }
+                m.check_op();
             }
             _ => {}
         }
     }
-    if m.gone.is_empty() {
+    if naming || m.gone.is_empty() {
         m.close();
     }
     Outcome {
@@ -171,17 +183,20 @@ struct Model<T: ModelStore> {
     gone: BTreeSet<usize>,
     next: [u64; 2],
     one: bool,
+    /// The chain removes pieces itself: `gone` holds those it was asked to remove, their tapes there or not
+    naming: bool,
 }
 
 impl<T: ModelStore> Model<T> {
     /// The chain, resumed after a close; None after a close and a removal.
     fn chain(&mut self) -> Option<&mut PieceChain<T::Store>> {
-        if self.chain.is_none() && self.gone.is_empty() {
+        if self.chain.is_none() && (self.naming || self.gone.is_empty()) {
             let (c, _) =
                 PieceChain::resume_on(self.store.piece_store(), OWNER, 0, self.options.clone())
                     .expect("a closed chain resumes");
             // the last piece is written on after its close record
             self.pieces.last_mut().expect("a piece").closed = false;
+            self.resumed(&c);
             self.chain = Some(c);
         }
         self.chain.as_mut()
@@ -230,7 +245,58 @@ impl<T: ModelStore> Model<T> {
         let (c, _) =
             PieceChain::resume_on(self.store.piece_store(), OWNER, 0, self.options.clone())
                 .expect("a crashed chain resumes");
+        self.resumed(&c);
         self.chain = Some(c);
+    }
+
+    /// The pieces asked for that a resume finds in the chain again: a crash came before their rows were on the disk, or
+    /// they are the chain's first pieces, which no row names.
+    fn resumed(&mut self, c: &PieceChain<T::Store>) {
+        assert_eq!(c.unproven(), [], "every piece in a hole is one removed");
+        for seq in seqs(c.closed()) {
+            self.gone.remove(&seq);
+        }
+    }
+
+    /// Have the chain remove or name pieces, or delete those named, as `how` says.
+    fn name(&mut self, how: u8) {
+        let Some(c) = self.chain() else {
+            return;
+        };
+        let closed = seqs(c.closed());
+        let from = usize::from(how & 15).min(closed.len());
+        let to = (from + 1 + usize::from(how >> 4 & 3)).min(closed.len());
+        let picked = &closed[from..to];
+        let asked: Vec<u64> = picked.iter().map(|i| *i as u64).collect();
+        let mut store = self.store.piece_store();
+        let c = self.chain.as_mut().expect("the chain above");
+        match how >> 6 {
+            0 => {
+                let left = c.remove(&asked).expect("closed pieces are removed");
+                assert!(left.is_none(), "the store deletes");
+                self.gone.extend(picked);
+            }
+            1 => {
+                c.name_removed(&asked).expect("closed pieces are named");
+                self.gone.extend(picked);
+            }
+            2 => {
+                if let Some(d) = c.take_deletable() {
+                    c.deleted(d.delete_from(&mut store));
+                }
+            }
+            _ => {
+                if let Some(d) = c.take_deletable() {
+                    let mut left = d.pieces().len() - 1;
+                    let gone = d.delete_with(|key| {
+                        left = left.checked_sub(1).ok_or(())?;
+                        store.remove(key).map_err(drop).map(drop)
+                    });
+                    assert_eq!(gone.left().map(|l| l.pieces.len()), Some(1));
+                }
+                self.crash();
+            }
+        }
     }
 
     fn close(&mut self) {
@@ -275,8 +341,24 @@ impl<T: ModelStore> Model<T> {
             .collect()
     }
 
+    /// [Self::check] after an operation the chain goes on from. Where the chain removes pieces itself, only that those
+    /// it keeps are there: they are read after each crash and close.
+    fn check_op(&self) {
+        if !self.naming {
+            self.check();
+            return;
+        }
+        let keys = self.store.keys();
+        for i in (0..self.pieces.len()).filter(|i| !self.gone.contains(i)) {
+            assert!(keys.contains(&(i as u64)), "piece {i} is there");
+        }
+    }
+
     /// The pieces a reader finds in every tape against the model's.
     fn check(&self) -> Vec<Piece> {
+        if self.naming {
+            return self.check_named();
+        }
         let found: Vec<Piece> = self
             .store
             .keys()
@@ -293,6 +375,47 @@ impl<T: ModelStore> Model<T> {
         assert_eq!(found, want, "the pieces in the store");
         found
     }
+}
+
+impl<T: ModelStore> Model<T> {
+    /// The pieces the chain keeps, each in the store and the model's; the whole store reads as one chain, linked.
+    fn check_named(&self) -> Vec<Piece> {
+        let keys = self.store.keys();
+        let mut kept = Vec::new();
+        for (i, want) in self.pieces.iter().enumerate() {
+            let found = read(&self.store, i as u64);
+            if self.gone.contains(&i) {
+                continue;
+            }
+            assert_eq!(found.len(), 1, "piece {i} is there");
+            assert_eq!(found[0].1.chunks, want.chunks, "piece {i}");
+            // a removal closes the piece being written too, and the chain goes on after that close
+            if i + 1 < self.pieces.len() {
+                assert!(found[0].1.closed, "piece {i}");
+            }
+            kept.push(want.clone());
+        }
+        let bytes: Vec<u8> = keys
+            .iter()
+            .flat_map(|k| self.store.bytes(*k).expect("a tape listed").1)
+            .collect();
+        let r = TapeReader::open(&bytes[..]).expect("the pieces open");
+        let c = r.chain().expect("the heads read");
+        assert!(c.strays.is_empty(), "{c:?}");
+        assert!(c.unproven.is_empty(), "{c:?}");
+        assert!(
+            c.links
+                .iter()
+                .all(|l| matches!(l, ChainLink::Linked | ChainLink::Removed { .. })),
+            "{c:?}"
+        );
+        kept
+    }
+}
+
+/// The piece numbers of `pieces`.
+fn seqs(pieces: &[ww_tape::ChainPiece<u64>]) -> Vec<usize> {
+    pieces.iter().map(|c| c.tape as usize).collect()
 }
 
 /// The pieces of the tape under `key` with their starts.

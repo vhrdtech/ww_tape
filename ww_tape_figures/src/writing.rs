@@ -711,7 +711,7 @@ pub fn cut() -> anyhow::Result<String> {
     let i0 = r0.pieces().first().context("piece 0 read")?;
     let close_at = i0.close_offset.context("piece 0's close")?;
     let (close, ranges) = i0.close.as_ref().context("piece 0's close")?;
-    let pad = u64::try_from(close_padding(close_at, ranges.len(), i0.removed.len()))?;
+    let pad = u64::try_from(close_padding(close_at, ranges.len(), &i0.removed))?;
     let r1 = TapeReader::open(&p1[..]).or_debug()?;
     ensure!(!r1.pieces().is_empty(), "piece 1 read");
     let (h1, _) = r1
@@ -747,7 +747,7 @@ pub fn cut() -> anyhow::Result<String> {
     let to1 = first_data.at + first_data.len;
     let (v0, v1) = (View::new(from0, len0), View::new(0, to1));
     let (top, y0, y1) = (20.0, 76.0, 216.0);
-    let close_len = u64::try_from(ww_tape::piece::close_len(ranges.len(), i0.removed.len()))?;
+    let close_len = u64::try_from(ww_tape::piece::close_len(ranges.len(), &i0.removed))?;
     let tail = ww_tape::piece::TAIL_LEN as u64;
     let mut s = Svg::new(
         LEFT * 2.0 + ROW_WIDTH,

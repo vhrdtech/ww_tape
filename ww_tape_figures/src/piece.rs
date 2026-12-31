@@ -177,7 +177,10 @@ fn parts() -> anyhow::Result<(u64, Vec<Span>)> {
         // a close's padding: its length past a close of its tracks and removed pieces
         let pad = if kind == BlockKind::Close {
             let c = CloseBlock::read(&b).or_debug()?;
-            n - u64::try_from(close_len(c.tracks().count(), c.removed().count()))?
+            n - u64::try_from(close_len(
+                c.tracks().count(),
+                &c.removed().collect::<Vec<_>>(),
+            ))?
         } else {
             0
         };

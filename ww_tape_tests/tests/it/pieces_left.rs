@@ -114,7 +114,13 @@ fn a_failed_delete_leaves_the_chain_writing() {
     c.close().unwrap();
     let r = report(&files_of(&dir));
     assert_eq!(r.links[0], ChainLink::Removed { pieces: 2 });
-    assert_eq!(r.removed.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        r.removed
+            .iter()
+            .flat_map(|h| h.first..=h.last)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
     linked(&r);
     assert!(r.is_whole(), "{r:?}");
 }

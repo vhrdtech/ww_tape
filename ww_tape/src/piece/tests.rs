@@ -110,10 +110,10 @@ fn close_and_tail_round_trip() {
         records: 3,
         incomplete: true,
     }];
-    let mut buf = vec![0u8; close_len(1, 0) + 4095];
+    let mut buf = vec![0u8; close_len(1, &[]) + 4095];
     for padding in [0, 1, 1000, 4095] {
         let n = write_close(&mut buf, id(77), &close, (&tracks, &[]), padding).unwrap();
-        assert_eq!(n, close_len(1, 0) + padding);
+        assert_eq!(n, close_len(1, &[]) + padding);
         let block = Block::read(&buf[..n]).unwrap();
         let f = CloseBlock::read(&block).unwrap();
         assert_eq!(f.close(), close);
@@ -361,11 +361,16 @@ fn chains_are_checked_both_ways() {
 
 #[test]
 fn close_padding_ends_the_piece_on_4_kib() {
-    for (tracks, removed) in [(0, 0), (1, 0), (3, 2), (70, 9)] {
+    for (tracks, removed) in [
+        (0, vec![]),
+        (1, vec![]),
+        (3, vec![removed_row(1), removed_row(2)]),
+        (70, vec![removed_hole(1, 9), removed_row(12)]),
+    ] {
         for offset in [0, 1, 100, 4095, 4096, 12345, (1 << 40) + 7, u64::MAX - 5] {
-            let pad = close_padding(offset, tracks, removed);
+            let pad = close_padding(offset, tracks, &removed);
             assert!(pad < 4096);
-            let end = offset.wrapping_add((close_len(tracks, removed) + pad + TAIL_LEN) as u64);
+            let end = offset.wrapping_add((close_len(tracks, &removed) + pad + TAIL_LEN) as u64);
             assert_eq!(end % 4096, 0, "{tracks} tracks at {offset}");
         }
     }
@@ -386,7 +391,7 @@ fn close_padding_is_checked_against_the_length() {
         unlisted_keys_unknown: false,
         short: None,
     };
-    let mut buf = vec![0u8; close_len(0, 0) + 64];
+    let mut buf = vec![0u8; close_len(0, &[]) + 64];
     let n = write_close(&mut buf, id(5), &close, (&[], &[]), 64).unwrap();
     // a padding field that disagrees with the block's length, CRC made good again
     for padding in [0u32, 63, 65, 4095, 4096, u32::MAX] {
@@ -474,12 +479,18 @@ fn a_content_hash_over_crafted_headers_reads_linear_bytes() {
 }
 
 /// The removed piece of sequence number `seq` of the chain [summary] makes.
-fn removed_row(seq: u64) -> RemovedPiece {
-    let s = summary(seq, None);
-    RemovedPiece {
-        seq,
-        id: s.ident.id,
-        hash: ContentHash([seq as u8 + 100; 32]),
+fn removed_row(seq: u64) -> RemovedHole {
+    removed_hole(seq, seq)
+}
+
+/// The hole of the removed pieces `first..=last` of the chain [summary] makes.
+fn removed_hole(first: u64, last: u64) -> RemovedHole {
+    RemovedHole {
+        first,
+        last,
+        first_id: summary(first, None).ident.id,
+        last_id: summary(last, None).ident.id,
+        last_hash: ContentHash([last as u8 + 100; 32]),
     }
 }
 
@@ -516,7 +527,7 @@ fn removed_pieces_round_trip_in_the_close() {
         records: 1,
         incomplete: false,
     }];
-    let mut buf = vec![0u8; close_len(1, 3) + 4095];
+    let mut buf = vec![0u8; close_len(1, &removed) + 4095];
     for padding in [0, 7, 4095] {
         let n = write_close(
             &mut buf,
@@ -526,7 +537,7 @@ fn removed_pieces_round_trip_in_the_close() {
             padding,
         )
         .unwrap();
-        assert_eq!(n, close_len(1, 3) + padding);
+        assert_eq!(n, close_len(1, &removed) + padding);
         let block = Block::read(&buf[..n]).unwrap();
         let c = CloseBlock::read(&block).unwrap();
         assert_eq!(c.tracks().collect::<Vec<_>>(), tracks);
@@ -541,14 +552,14 @@ fn removed_pieces_round_trip_in_the_close() {
         assert!(write_close(&mut buf, id(5), &plain_close(), (&tracks, &rows), 0).is_err());
     }
     let many = vec![removed_row(1); REMOVED_PIECES_MAX + 1];
-    let mut big = vec![0u8; close_len(1, many.len())];
+    let mut big = vec![0u8; close_len(1, &many)];
     assert!(write_close(&mut big, id(5), &plain_close(), (&tracks, &many), 0).is_err());
 }
 
 #[test]
 fn a_close_with_bad_removed_rows_is_refused() {
     let removed = [removed_row(1), removed_row(2)];
-    let mut buf = vec![0u8; close_len(0, 2)];
+    let mut buf = vec![0u8; close_len(0, &removed)];
     let n = write_close(&mut buf, id(5), &plain_close(), (&[], &removed), 0).unwrap();
     let read = |b: &[u8]| CloseBlock::read(&Block::read(b).unwrap()).map(|c| c.removed().count());
     let edit = |at: usize, v: &[u8]| {
@@ -583,14 +594,12 @@ fn a_close_with_bad_removed_rows_is_refused() {
     let past = u32::try_from(REMOVED_PIECES_MAX + 1).unwrap();
     assert_eq!(
         read(&edit(REMOVED_COUNT_AT, &past.to_le_bytes())),
-        Err(IndexError::Invalid(
-            "more removed pieces than REMOVED_PIECES_MAX"
-        ))
+        Err(IndexError::Invalid(TOO_MANY_REMOVED))
     );
     assert_eq!(read(&buf[..n]), Ok(2));
 
     // a close without removed pieces and with no row length, as closes written before rows existed: read, no rows
-    let mut none = vec![0u8; close_len(0, 0)];
+    let mut none = vec![0u8; close_len(0, &[])];
     let k = write_close(&mut none, id(5), &plain_close(), (&[], &[]), 0).unwrap();
     none[REMOVED_ROW_LEN_AT..REMOVED_ROW_LEN_AT + 2].copy_from_slice(&0u16.to_le_bytes());
     crate::index::seal(&mut none[..k]);
@@ -606,7 +615,7 @@ fn a_close_with_bad_removed_rows_is_refused() {
 #[test]
 fn longer_removed_rows_read_their_first_bytes() {
     let removed = [removed_row(1), removed_row(4)];
-    let mut buf = vec![0u8; close_len(0, 2)];
+    let mut buf = vec![0u8; close_len(0, &removed)];
     let n = write_close(&mut buf, id(5), &plain_close(), (&[], &removed), 0).unwrap();
     let rows_at = CLOSE_TRACKS_AT;
     let mut b = buf[..rows_at].to_vec();
@@ -662,18 +671,19 @@ fn chains_link_over_removed_pieces() {
 
     // a removed piece whose hash isn't what the next head names: broken
     let mut forged = with(summary(3, Some(Complete)), &[1, 2]);
-    forged.removed[1].hash = ContentHash([0; 32]);
+    forged.removed[1].last_hash = ContentHash([0; 32]);
     let r = check_chain(&[summary(0, Some(Continued)), forged]);
     assert_eq!(r.links, [ChainLink::Broken]);
     // ... or whose id isn't what the piece before names
     let mut forged = with(summary(3, Some(Complete)), &[1, 2]);
-    forged.removed[0].id = PieceId([0x77; 16]);
+    forged.removed[0].first_id = PieceId([0x77; 16]);
+    forged.removed[0].last_id = PieceId([0x77; 16]);
     let r = check_chain(&[summary(0, Some(Continued)), forged]);
     assert_eq!(r.links, [ChainLink::Broken]);
 
     // two closes naming one piece differently: left out, a gap
     let mut other = with(summary(5, Some(Complete)), &[1]);
-    other.removed[0].hash = ContentHash([1; 32]);
+    other.removed[0].last_hash = ContentHash([1; 32]);
     let r = check_chain(&[
         with(summary(0, Some(Continued)), &[]),
         summary(3, Some(Continued)),
@@ -706,6 +716,151 @@ fn chains_link_over_removed_pieces() {
     assert_eq!(r.links, [ChainLink::HeadLost]);
 }
 
+/// A row that names a hole, against pieces at hand in it, beside it and rows that say otherwise.
+#[test]
+fn chains_link_over_holes() {
+    use Ends::*;
+    let with = |mut s: PieceSummary, rows: &[RemovedHole]| {
+        s.removed = rows.to_vec();
+        s
+    };
+    let links = |pieces: &[PieceSummary]| check_chain(pieces).links;
+    let first = || summary(0, Some(Continued));
+    let last = |rows: &[RemovedHole]| with(summary(9, Some(Complete)), rows);
+
+    let r = check_chain(&[first(), last(&[removed_hole(1, 8)])]);
+    assert_eq!(r.links, [ChainLink::Removed { pieces: 8 }]);
+    assert_eq!(r.removed, [removed_hole(1, 8)]);
+    assert!(r.is_whole());
+    // two rows that touch, and one inside another
+    let two = [removed_hole(1, 3), removed_hole(4, 8)];
+    assert_eq!(
+        links(&[first(), last(&two)]),
+        [ChainLink::Removed { pieces: 8 }]
+    );
+    let r = check_chain(&[first(), last(&[removed_hole(1, 8), removed_row(4)])]);
+    assert_eq!(r.removed, [removed_hole(1, 8)]);
+    assert!(r.is_whole());
+    // a piece beside the hole lost
+    for row in [removed_hole(2, 8), removed_hole(1, 7)] {
+        assert_eq!(
+            links(&[first(), last(&[row])]),
+            [ChainLink::Gap { missing: 8 }]
+        );
+    }
+    // two closes that say another end: a gap
+    let mut other = removed_hole(1, 8);
+    other.last_hash = ContentHash([0; 32]);
+    let r = check_chain(&[
+        first(),
+        with(summary(9, Some(Continued)), &[removed_hole(1, 8)]),
+        with(summary(10, Some(Complete)), &[other]),
+    ]);
+    assert_eq!(r.links[0], ChainLink::Gap { missing: 8 });
+    assert!(r.removed.is_empty(), "{:?}", r.removed);
+
+    // the hole's last pieces still there, as a crash leaves them: in the chain
+    let r = check_chain(&[
+        first(),
+        summary(7, Some(Continued)),
+        summary(8, Some(Continued)),
+        last(&[removed_hole(1, 8)]),
+    ]);
+    assert_eq!(
+        r.links,
+        [
+            ChainLink::Removed { pieces: 6 },
+            ChainLink::Linked,
+            ChainLink::Linked
+        ]
+    );
+    assert!(r.is_whole());
+    // one of its middle alone: out of the chain, no damage
+    let r = check_chain(&[
+        first(),
+        summary(4, Some(Continued)),
+        last(&[removed_hole(1, 8)]),
+    ]);
+    assert_eq!((&r.order[..], &r.unproven[..]), (&[0, 2][..], &[1][..]));
+    assert_eq!(r.links, [ChainLink::Removed { pieces: 8 }]);
+    assert!(r.is_whole());
+    // a row whose last piece is another one than that there, which the chain goes on from: the piece stays
+    let r = check_chain(&[
+        first(),
+        with(summary(1, Some(Continued)), &[]),
+        with(summary(2, Some(Complete)), &[other_row(1)]),
+    ]);
+    assert_eq!(r.links, [ChainLink::Linked, ChainLink::Linked]);
+    assert_eq!(r.unproven, []);
+}
+
+/// A row of piece `seq` with an id and a hash that aren't its own.
+fn other_row(seq: u64) -> RemovedHole {
+    RemovedHole {
+        first_id: PieceId([0x77; 16]),
+        last_id: PieceId([0x77; 16]),
+        last_hash: ContentHash([0x77; 32]),
+        ..removed_row(seq)
+    }
+}
+
+/// A hole of every sequence number costs its row alone, in a close and in a chain.
+#[test]
+fn a_hole_of_every_piece_costs_nothing_to_read() {
+    use Ends::*;
+    let all = RemovedHole {
+        last: u64::MAX,
+        ..removed_hole(0, 9)
+    };
+    let mut buf = vec![0u8; close_len(0, &[all])];
+    let n = write_close(&mut buf, id(5), &plain_close(), (&[], &[all]), 0).unwrap();
+    let block = Block::read(&buf[..n]).unwrap();
+    let c = CloseBlock::read(&block).unwrap();
+    assert_eq!(c.removed().collect::<Vec<_>>(), [all]);
+    assert_eq!(all.pieces(), u64::MAX, "saturated");
+
+    let mut last = summary(9, Some(Complete));
+    last.removed = vec![all];
+    let r = check_chain(&[summary(0, Some(Continued)), last]);
+    // no piece at hand is outside the hole: none is shown to be a removed one
+    assert_eq!(r.unproven, [0, 1]);
+    assert_eq!(r.order, []);
+    assert!(!r.is_whole());
+}
+
+/// A close with holes whose rows can't be: refused, whatever the count or the rows say.
+#[test]
+fn a_close_with_bad_holes_is_refused() {
+    let rows = [removed_row(1), removed_hole(3, 6)];
+    let mut buf = vec![0u8; close_len(0, &rows)];
+    let n = write_close(&mut buf, id(5), &plain_close(), (&[], &rows), 0).unwrap();
+    assert_eq!(buf[4], HOLE_CLOSE_VERSION);
+    let read = |at: usize, v: &[u8]| {
+        let mut b = buf[..n].to_vec();
+        b[at..at + v.len()].copy_from_slice(v);
+        crate::index::seal(&mut b);
+        CloseBlock::read(&Block::read(&b).unwrap()).map(|c| c.removed().count())
+    };
+    let second = CLOSE_TRACKS_AT + HOLE_ROW_LEN;
+    assert_eq!(read(second, &3u64.to_le_bytes()), Ok(2));
+    // a first piece inside the row before, one past the last, a hole of one with two ids
+    for (at, seq) in [
+        (second, 1u64),
+        (second, 7),
+        (second, 6),
+        (CLOSE_TRACKS_AT + 8, 3),
+    ] {
+        assert!(read(at, &seq.to_le_bytes()).is_err(), "{seq} at {at}");
+    }
+    // the shorter row of a close without holes, and more rows than its length holds
+    assert!(read(REMOVED_ROW_LEN_AT, &56u16.to_le_bytes()).is_err());
+    let past = u32::try_from(REMOVED_HOLES_MAX + 1).unwrap();
+    assert!(read(REMOVED_COUNT_AT, &past.to_le_bytes()).is_err());
+    // rows that share a piece are refused by the writer
+    let shared = [removed_hole(3, 6), removed_hole(6, 8)];
+    assert!(write_close(&mut buf, id(5), &plain_close(), (&[], &shared), 0).is_err());
+}
+
 #[test]
 fn a_head_cut_the_closes_name_reads_as_removed() {
     use Ends::*;
@@ -726,7 +881,7 @@ fn a_head_cut_the_closes_name_reads_as_removed() {
 
     // the last named piece's hash isn't what the head names: head cut
     let mut forged = with(summary(3, Some(Complete)), &[0, 1, 2]);
-    forged.removed[2].hash = ContentHash([0; 32]);
+    forged.removed[2].last_hash = ContentHash([0; 32]);
     let r = check_chain(&[forged]);
     assert!(r.head_cut);
     assert_eq!(r.head_removed, 0);

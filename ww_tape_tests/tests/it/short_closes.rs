@@ -333,7 +333,11 @@ fn the_golden_of_0_35_0_reads_whole() {
         let r = TapeReader::open(bytes).unwrap();
         let at = r.definitions_at(0, u64::MAX).unwrap();
         assert!(at.is_whole());
-        let items: Vec<_> = at.items.into_iter().map(|(s, k)| (s, k.item)).collect();
+        // the producer names the wire revision of the version that wrote it
+        let items: Vec<_> = (at.items.into_iter())
+            .filter(|(s, _)| *s != ww_tape::Slot::Producer)
+            .map(|(s, k)| (s, k.item))
+            .collect();
         (items, records_of(&in_force(bytes).1))
     };
     assert_eq!(given(&old), given(&now));

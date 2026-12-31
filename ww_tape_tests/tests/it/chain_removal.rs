@@ -214,7 +214,7 @@ fn a_failed_delete_is_made_again_at_the_next_removal() {
             .unwrap()
             .removed()
             .iter()
-            .map(|r| r.seq)
+            .flat_map(|r| r.first..=r.last)
             .collect()
     };
     assert_eq!(rows(&mut c), [1, 2]);
@@ -246,7 +246,13 @@ fn a_failed_delete_is_made_again_at_the_next_removal() {
     ));
     c.close().unwrap();
     let r = report(&bytes_of(&mem));
-    assert_eq!(r.removed.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        r.removed
+            .iter()
+            .flat_map(|h| h.first..=h.last)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
     linked(&r);
     assert!(r.is_whole(), "{r:?}");
 }
@@ -300,7 +306,7 @@ fn a_chain_resumes_over_pieces_removed_from_its_middle() {
         .unwrap()
         .removed()
         .iter()
-        .map(|r| r.seq)
+        .flat_map(|r| r.first..=r.last)
         .collect();
     assert_eq!(named, [1, 2]);
     // the rows are in a close of piece 4 before any piece goes: a crash right now reads whole
@@ -321,7 +327,13 @@ fn a_chain_resumes_over_pieces_removed_from_its_middle() {
     assert_eq!(r.links[0], ChainLink::Removed { pieces: 2 });
     linked(&r);
     assert!(r.is_whole());
-    assert_eq!(r.removed.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 2]);
+    assert_eq!(
+        r.removed
+            .iter()
+            .flat_map(|h| h.first..=h.last)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
 }
 
 /// A crash between the rows and the deletes, or between two deletes: the chain resumes and reads whole, finds the
@@ -383,7 +395,7 @@ fn removing_the_piece_that_names_a_hole_names_it_again() {
         .unwrap()
         .removed()
         .iter()
-        .map(|r| r.seq)
+        .flat_map(|r| r.first..=r.last)
         .collect();
     assert_eq!(named, [2, 4]);
     drop(c);

@@ -1,0 +1,4 @@
+holes   bytes of a close that names them
+    0        3225
+ 1000       81049
+45000     3603609

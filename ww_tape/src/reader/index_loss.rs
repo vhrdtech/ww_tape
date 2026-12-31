@@ -54,8 +54,8 @@ pub(super) fn is_unread<E>(e: &ReadError<E>) -> bool {
 impl PieceInfo {
     /// The entries held of the piece: those a scan or its checkpoints gave, or those found without a damaged index.
     pub(super) fn held(&self) -> Option<&[IndexEntry]> {
-        self.entries
-            .as_deref()
+        self.relisted()
+            .or(self.entries.as_deref())
             .or_else(|| self.found_again().map(|r| &r.entries[..]))
     }
 
@@ -99,6 +99,18 @@ impl<S: ByteSource> TapeReader<S> {
         held: impl Fn(&[IndexEntry]) -> R<T, S>,
         read: impl FnOnce() -> R<T, S>,
     ) -> R<T, S> {
+        self.relist(p)?;
+        self.held_or_read(p, held, read)
+    }
+
+    /// [Self::by_index] with the entries as the index lists them, those listed under no track too
+    /// ([relist](super::relist)).
+    pub(super) fn held_or_read<T>(
+        &self,
+        p: &PieceInfo,
+        held: impl Fn(&[IndexEntry]) -> R<T, S>,
+        read: impl FnOnce() -> R<T, S>,
+    ) -> R<T, S> {
         if let Some(entries) = p.held() {
             return held(entries);
         }
@@ -115,7 +127,10 @@ impl<S: ByteSource> TapeReader<S> {
     /// when each reads whole.
     fn recovered<'p>(&self, p: &'p PieceInfo) -> R<Option<&'p Recovered>, S> {
         if p.recovered.0.get().is_none() {
-            let found = self.recover_index(p)?;
+            let mut found = self.recover_index(p)?;
+            if let Some(found) = &mut found {
+                self.name_relisted(p, &mut found.entries)?;
+            }
             // another lookup may have put the same there meanwhile
             let _held = p.recovered.0.set(found);
         }

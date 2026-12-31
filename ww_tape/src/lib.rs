@@ -130,7 +130,8 @@
 //! | [SLOPE_MAX](times::SLOPE_MAX) | 2^55 | a start group's slope (Q16 ticks per item) |
 //! | [ITEMS_MAX](times::ITEMS_MAX) | 16 Mi | the items of an events chunk |
 //! | [CLOSE_SUMMARY_MAX](piece::CLOSE_SUMMARY_MAX) | 1 MiB | the body of the summary block a close names |
-//! | [REMOVED_PIECES_MAX] | 65536 | the removed pieces one close names |
+//! | [REMOVED_PIECES_MAX] | 65536 | the removed pieces one close names in rows of a piece each |
+//! | [REMOVED_HOLES_MAX] | 45875 | the holes of removed pieces one close names when one is longer than a piece |
 //! | [INDEX_LEN_MAX](index::INDEX_LEN_MAX) | 1 MiB | an index block a writer makes, and a reader looks for from the end |
 //! | [CHECKPOINT_ENTRIES_MAX](index::CHECKPOINT_ENTRIES_MAX) | 8737 | entries a writer puts in a checkpoint index block |
 //! | [INDEX_PAGE_ENTRIES_MAX](index::INDEX_PAGE_ENTRIES_MAX) | 65536 | the entries of one page of a final index's list |
@@ -146,6 +147,16 @@
 //! | [GRID_TILE_CELLS_MAX](grid::GRID_TILE_CELLS_MAX) | 64 Mi | the cells of one time step of a grid's tile |
 //! | [GRID_OVERVIEW_LEVELS_MAX](grid::GRID_OVERVIEW_LEVELS_MAX) | 16 | a grid chunk's overview level |
 //! | [TILE_NUMBER_BITS](grid::TILE_NUMBER_BITS) | 128 | the bits of a grid's tile number fields together |
+//! | [SIGNAL_WIDTH_MAX](levels::SIGNAL_WIDTH_MAX) | 65535 | the wires of one signal of a levels track |
+//! | [BANK_SIGNALS_MAX](levels::BANK_SIGNALS_MAX) | 1 Mi | the signals of one bank |
+//! | [BANK_WIRES_MAX](levels::BANK_WIRES_MAX) | 16 Mi | the wires of a bank's signals together |
+//! | [BANK_NAMES_MAX](bank::BANK_NAMES_MAX) | 4 Mi | the names of a bank's signals |
+//! | [BANK_SCOPES_MAX](bank::BANK_SCOPES_MAX) | 1 Mi | the scopes of a bank, and its lists of names for values |
+//! | [STRETCH_CHANGES_MAX](levels::STRETCH_CHANGES_MAX) | 4096 | the changes of one stretch of a signal |
+//! | [STRETCH_BITS_MAX](levels::STRETCH_BITS_MAX) | 4 Mi | a stretch's changes times its signal's wires |
+//! | [LEVELS_CHANGES_MAX](levels::LEVELS_CHANGES_MAX) | 4 Mi | the changes of one levels chunk |
+//! | [LEVELS_STRETCHES_MAX](levels::LEVELS_STRETCHES_MAX) | 1 Mi | the stretches of one levels chunk |
+//! | [LEVELS_COST_MAX](levels::LEVELS_COST_MAX) | 48 Mi | the bytes the stretches of one levels chunk unpack to, shared ones counted for each signal |
 //! | [GAP_MAX_MAX] | 64 MiB | a layout's gap |
 //! | [GAP_PROBES_MAX] | 8192 | the resume places a reader probes in one gap |
 //! | [GAP_CHECKS_MAX] | 4 | the blocks a reader checks whole past one gap |
@@ -249,6 +260,9 @@ use ww_tape_codecs::crc32c;
 pub use ww_tape_codecs::flag_runs;
 pub use ww_tape_codecs::from_file;
 pub use ww_tape_codecs::lz4;
+pub mod bank;
+#[cfg(feature = "alloc")]
+pub mod levels;
 #[cfg(feature = "alloc")]
 pub mod payloads;
 pub mod samples;
@@ -277,12 +291,13 @@ pub use index::{
 pub mod piece;
 #[cfg(feature = "alloc")]
 pub use piece::{
-    ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes, PiecesLeft,
+    ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, Deletable, Deleted, PieceChain, PieceTapes,
+    PiecesLeft, UnprovenPiece,
 };
 pub use piece::{
     Close, CloseReason, ContentHash, HEAD_TRACKS_MAX, Integrity, OwnerId, PIECE_ALIGN, PieceHead,
-    PieceId, PieceIdent, REMOVED_PIECES_MAX, RemovedPiece, TAIL_LEN, TRACKS_PER_PIECE_MAX, Tail,
-    TrackHash, TrackRange, TrackStart, UnitHash,
+    PieceId, PieceIdent, REMOVED_HOLES_MAX, REMOVED_PIECES_MAX, RemovedHole, RemovedPiece,
+    TAIL_LEN, TRACKS_PER_PIECE_MAX, Tail, TrackHash, TrackRange, TrackStart, UnitHash,
 };
 #[cfg(feature = "alloc")]
 pub mod reader;
@@ -347,14 +362,14 @@ pub use writer::{
 pub const MAGIC: [u8; 4] = *b"WWTP";
 /// The format version: 2. A reader refuses a piece of any other, older or newer ([reader::ReadError::Version]).
 ///
-/// Version 1, written up to ww_tape 0.27, lays out the final index otherwise. One block has a version of its own, the
-/// short close ([piece::SHORT_CLOSE_VERSION]).
+/// Version 1, written up to ww_tape 0.27, lays out the final index otherwise. Two blocks have a version of their
+/// own: the short close ([piece::SHORT_CLOSE_VERSION]) and the close with holes ([piece::HOLE_CLOSE_VERSION]).
 pub const VERSION: u8 = 2;
 /// The wire version of this crate's saved types: [Describe] and the types it names.
 ///
 /// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
 /// refuses a tape of a newer major line.
-pub const WIRE: WireVersion = WireVersion::new(2, 1);
+pub const WIRE: WireVersion = WireVersion::new(2, 2);
 /// Bytes of the block header.
 pub const HEADER_LEN: usize = 32;
 /// Longest block a reader takes (64 MiB): a longer length is damage. Blocks are small (a producer hands over 64 KiB
@@ -495,6 +510,8 @@ pub enum BlockKind {
     /// One batch of nodes of one level of the summary tree of one tile of a grid: a summary block whose tile
     /// coordinates follow its scale ([summary](crate::summary#tiles)).
     TileSummary,
+    /// One chunk of one levels track, the changes of a bank of digital signals (`levels`).
+    Levels,
     /// A kind this reader doesn't know: its body isn't read.
     Other(u8),
 }
@@ -523,6 +540,7 @@ impl BlockKind {
             15 => Self::CodedRecords,
             16 => Self::KeyedPuts,
             17 => Self::TileSummary,
+            18 => Self::Levels,
             other => Self::Other(other),
         }
     }
@@ -530,6 +548,11 @@ impl BlockKind {
     /// Whether a block of this kind holds records ([Block::records]): records blocks, coded or not, and keyed puts.
     pub fn holds_records(self) -> bool {
         matches!(self, Self::Records | Self::CodedRecords | Self::KeyedPuts)
+    }
+
+    /// Whether a block of this kind is a chunk block ([chunk]): of an events, a series or a levels track.
+    pub fn is_chunk(self) -> bool {
+        matches!(self, Self::Events | Self::Series | Self::Levels)
     }
 
     /// Whether a block of this kind is a summary block ([summary]): of a series or events tree, or of a tile's.
@@ -553,6 +576,7 @@ impl BlockKind {
             Self::CodedRecords => 15,
             Self::KeyedPuts => 16,
             Self::TileSummary => 17,
+            Self::Levels => 18,
             Self::Other(v) => v,
         }
     }
@@ -1606,7 +1630,7 @@ impl<'b> Block<'b> {
     }
 
     fn is_chunk(&self) -> bool {
-        matches!(self.kind, BlockKind::Events | BlockKind::Series)
+        self.kind.is_chunk()
     }
 
     fn is_summary(&self) -> bool {
@@ -1741,10 +1765,14 @@ impl<'b> Block<'b> {
         }
     }
 
-    /// Whether the block is of a version this reader reads: [VERSION], or [piece::SHORT_CLOSE_VERSION] for a close.
+    /// Whether the block is of a version this reader reads: [VERSION], or for a close [piece::SHORT_CLOSE_VERSION] and
+    /// [piece::HOLE_CLOSE_VERSION].
     pub(crate) fn version_known(&self) -> bool {
         self.version == VERSION
-            || (self.version == piece::SHORT_CLOSE_VERSION && self.kind == BlockKind::Close)
+            || (matches!(
+                self.version,
+                piece::SHORT_CLOSE_VERSION | piece::HOLE_CLOSE_VERSION
+            ) && self.kind == BlockKind::Close)
     }
 
     /// Whether this reader knows the block's body: its version and kind, and for a coded body the codec. A block it

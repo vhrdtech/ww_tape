@@ -33,7 +33,10 @@ pub(crate) fn walk(data: &[u8]) {
         let (first, items) = h
             .node_items(i as u64)
             .expect("every node of a read block has items");
-        assert!(items >= 1, "a node covers an item");
+        assert!(
+            items >= 1 || h.tree == Tree::Levels,
+            "a node covers an item"
+        );
         assert!(first >= h.first_item.get(), "nodes follow each other");
         let _ = s.event_node(i);
         let _ = s.series_node(i);

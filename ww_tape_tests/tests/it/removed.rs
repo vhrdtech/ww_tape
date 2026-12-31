@@ -2,7 +2,9 @@
 
 use crate::pieces::chain_in_memory;
 use crate::reclose::close;
-use ww_tape::piece::{ChainLink, ContentHash, PieceHead, PieceId, PieceIdent, RemovedPiece};
+use ww_tape::piece::{
+    ChainLink, ContentHash, PieceHead, PieceId, PieceIdent, RemovedHole, RemovedPiece,
+};
 use ww_tape::sink::TapeSink;
 use ww_tape::{
     InputError, MemPieces, MemSink, OwnerId, RemovedRefusal, SessionTag, SyncPolicy, TapeReader,
@@ -28,6 +30,11 @@ fn removed_of(bytes: &[u8]) -> RemovedPiece {
         id: s.ident.id,
         hash: s.end.unwrap().1,
     }
+}
+
+/// The rows of single pieces that name `pieces`.
+fn rows(pieces: &[RemovedPiece]) -> Vec<RemovedHole> {
+    pieces.iter().map(|p| RemovedHole::from(*p)).collect()
 }
 
 /// A writer on the closed piece `bytes`, written on after its close.
@@ -66,7 +73,7 @@ fn a_record_appended_to_the_last_piece_links_over_the_hole() {
 
     let r = TapeReader::open(&recorded[..]).unwrap();
     assert_eq!(r.closes(0).unwrap().len(), 2);
-    assert_eq!(r.pieces()[0].removed, gone);
+    assert_eq!(r.pieces()[0].removed, rows(&gone));
     assert!(r.verify(0).unwrap().holds);
 
     let mut rest = p[0].clone();
@@ -81,12 +88,12 @@ fn a_record_appended_to_the_last_piece_links_over_the_hole() {
         "{:?}",
         c.links
     );
-    assert_eq!(c.removed, gone);
+    assert_eq!(c.removed, rows(&gone));
     assert!(c.is_whole());
 
     // the same pieces named again, or nothing: no byte written
     let mut w = reopen(&recorded);
-    assert_eq!(w.removed(), gone);
+    assert_eq!(w.removed(), rows(&gone));
     w.record_removed(&gone[1..]).unwrap();
     assert_eq!(close(w), recorded);
 
@@ -111,7 +118,7 @@ fn a_later_record_keeps_the_earlier_rows() {
     assert_eq!(r.closes(0).unwrap().len(), 3);
     assert_eq!(
         r.pieces()[0].removed,
-        [removed_of(&p[1]), removed_of(&p[2])]
+        rows(&[removed_of(&p[1]), removed_of(&p[2])])
     );
     assert!(r.verify(0).unwrap().holds);
 }
@@ -161,7 +168,7 @@ fn a_record_is_refused_where_no_chain_could_read_it() {
         refusal(w.record_removed(&[removed_of(&p[2]), other]).unwrap_err()),
         RemovedRefusal::Conflict { seq: 1 }
     );
-    assert_eq!(w.removed(), [one], "a refused call takes nothing");
+    assert_eq!(w.removed(), rows(&[one]), "a refused call takes nothing");
 
     let mut plain = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     assert_eq!(
@@ -207,7 +214,7 @@ fn golden_removed() {
     w.record_removed(&gone).unwrap();
     let bytes = close(w);
     let r = TapeReader::open(&bytes[..]).unwrap();
-    assert_eq!(r.pieces()[0].removed, gone);
+    assert_eq!(r.pieces()[0].removed, rows(&gone));
     crate::reclose::golden(&bytes, "removed");
 }
 
@@ -276,7 +283,7 @@ fn a_cut_after_a_removal_keeps_the_rows_where_named() {
     let r = TapeReader::open(&cut_last[..]).unwrap();
     assert_eq!(
         r.pieces()[0].removed,
-        gone,
+        rows(&gone),
         "the cut close names the rows again"
     );
     let r = TapeReader::open(&next_bytes[..]).unwrap();
@@ -307,10 +314,12 @@ fn a_cut_after_a_removal_keeps_the_rows_where_named() {
     assert!(!c.is_whole());
 
     // named with the rows ChainReport::removed gave: whole
-    let mut rows = named;
-    rows.push(old_last);
+    let mut all = named;
+    all.push(old_last.into());
+    let mut w = reopen(&next_bytes);
+    w.record_holes(&all).unwrap();
     let mut full = before;
-    full.extend_from_slice(&record(&next_bytes, &rows));
+    full.extend_from_slice(&close(w));
     let c = TapeReader::open(&full[..]).unwrap().chain().unwrap();
     assert!(c.is_whole(), "{:?}", c.links);
 }

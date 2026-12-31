@@ -148,7 +148,7 @@ fn spans() -> anyhow::Result<(u64, Vec<Span>)> {
                 let c = ww_tape::piece::CloseBlock::read(&b).or_debug()?;
                 let used = u64::try_from(ww_tape::piece::close_len(
                     c.tracks().count(),
-                    c.removed().count(),
+                    &c.removed().collect::<Vec<_>>(),
                 ))?;
                 let pad = n - used;
                 let at = walk.offset();

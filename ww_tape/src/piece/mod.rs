@@ -47,10 +47,13 @@
 //!   index, its body the caller's and at most [CLOSE_SUMMARY_MAX] bytes. The close record names it by offset and
 //!   length ([Close::summary]) and its hash covers it, so a reader of the tail finds it with one more read
 //!   ([TapeReader::close_summary](crate::TapeReader::close_summary)) and a verify checks it.
-//! - Pieces removed on purpose: a close may name pieces of its chain that were removed on purpose, at most
-//!   [REMOVED_PIECES_MAX] ([RemovedPiece]: sequence number, id and the content hash of its close in force). The writer
-//!   names them again in every later close of the piece
-//!   ([TapeWriter::record_removed](crate::TapeWriter::record_removed)). [check_chain] links over removed pieces when
+//! - Pieces removed on purpose: a close may name the holes that pieces of its chain removed on purpose leave, a row
+//!   each ([RemovedHole]: the first and the last sequence number, the ids of both and the content hash of the last
+//!   one's close in force). A close whose holes are single pieces holds a row of 56 bytes for each, at most
+//!   [REMOVED_PIECES_MAX]; one with a longer hole has version byte 4 ([HOLE_CLOSE_VERSION]) and rows of 80 bytes, at
+//!   most [REMOVED_HOLES_MAX]. The writer names them again in every later close of the piece
+//!   ([TapeWriter::record_removed](crate::TapeWriter::record_removed),
+//!   [TapeWriter::record_holes](crate::TapeWriter::record_holes)). [check_chain] links over removed pieces when
 //!   the piece before names the first by id and the piece after names the last by hash and id
 //!   ([ChainLink::Removed]); a chain whose first pieces were removed so reads as removed, not head cut.
 //!
@@ -85,7 +88,8 @@
 //!  34 u16  track row length, 136 (a reader takes longer rows and reads their first 136 bytes)
 //!  36 u16  removed-piece row length, 56 (a reader takes longer rows and reads their first 56 bytes; 0 with no rows)
 //!  38 [2]  reserved
-//!  40 [32] content hash: BLAKE3 of the piece's bytes before this block, each chunk payload by its hash (below); of
+//!  40 [32] content hash: BLAKE3 of the piece's bytes before this block, each chunk payload by its hash (below), a levels
+//!          chunk as it is; of
 //!          a later close, BLAKE3 of the previous close's hash, then of the bytes from it to this block, the same way
 //!  72 u64  newest checkpoint index offset    80 u64 last final index offset
 //!  88 u64  previous close record's offset (u64::MAX: the piece's first close)
@@ -106,6 +110,16 @@
 //!     ...  removed pieces × 56, ascending distinct sequence numbers (RemovedPiece):
 //!            0 u64 sequence number    8 [16] piece id    24 [32] content hash of its close in force
 //!     ...  padding zeros, covered by the CRC
+//!
+//! close with holes (kind 8, version byte 4): a close, short or not, that names a hole of two or more removed pieces
+//!  32 ...  as a close, but for these:
+//!  36 u16  hole row length, 80 (a reader takes longer rows and reads their first 80 bytes)
+//! 168 u32  flags: bit 2 the close is short: bytes 192..208 are a short close's and its rows start at 208
+//! 188 u32  holes, at most REMOVED_HOLES_MAX: their rows follow the tracks
+//!     ...  holes × 80, ascending, no two of one piece (RemovedHole):
+//!            0 u64 first sequence number    8 u64 last sequence number, not below the first
+//!           16 [16] first piece's id    32 [16] last piece's id    48 [32] content hash of the last one's close in force
+//!          (a hole of one piece holds its id twice)
 //!
 //! short close (kind 8, version byte 3): a close after an append that holds the rows changed since an earlier close
 //!  32 ...  as a close, bytes 32..192; its rows start at 208
@@ -176,13 +190,15 @@ use crate::index::{IndexError, IndexKind, NONE, Rows, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
 
 #[cfg(feature = "alloc")]
+mod holes;
+#[cfg(feature = "alloc")]
 pub(crate) mod named;
 #[cfg(feature = "alloc")]
 pub(crate) mod rows;
 mod wire;
 use wire::{
-    AppendLayout, CloseLayout, CloseRow, HeadLayout, HeadRow, RemovedRow, ShortLayout, TailLayout,
-    fixed, fixed_mut,
+    AppendLayout, CloseLayout, CloseRow, HeadLayout, HeadRow, HoleRow, RemovedRow, ShortLayout,
+    TailLayout, fixed, fixed_mut,
 };
 
 /// Bytes of a tail block.
@@ -215,16 +231,28 @@ const CLOSE_FIXED_LEN: usize = 160;
 /// A reader that knows no short close takes it as a block of a later format and refuses the piece, rather than reading
 /// its rows as all there are.
 pub const SHORT_CLOSE_VERSION: u8 = 3;
+/// The version byte of a close that names a hole of two or more removed pieces ([RemovedHole]): 4, short or not.
+///
+/// A reader that knows no such row takes the close as a block of a later format and refuses the piece, rather than
+/// reading a hole as pieces lost.
+pub const HOLE_CLOSE_VERSION: u8 = 4;
 /// Bytes a short close holds between a close's fixed part and its rows.
 const SHORT_LEN: usize = 16;
 /// Bytes of a close's track row this crate writes; a reader takes longer ones.
 const CLOSE_TRACK_LEN: usize = 136;
 /// Bytes of a close's removed-piece row this crate writes; a reader takes longer ones.
 const REMOVED_ROW_LEN: usize = 56;
-/// Most pieces one close names as removed ([RemovedPiece]): 65536, 3.5 MiB of rows.
+/// Bytes of a close's hole row this crate writes; a reader takes longer ones.
+const HOLE_ROW_LEN: usize = 80;
+/// Most rows of single removed pieces one close holds ([RemovedPiece]): 65536, 3.5 MiB.
 ///
 /// A writer refuses more ([crate::RemovedRefusal::TooMany]), a reader refuses a close stating more.
 pub const REMOVED_PIECES_MAX: usize = 1 << 16;
+/// Most rows of holes one close holds ([RemovedHole]) when one of them is longer than a piece: 45875, the room of
+/// [REMOVED_PIECES_MAX] rows of single pieces.
+///
+/// A writer refuses more ([crate::RemovedRefusal::TooMany]), a reader refuses a close stating more.
+pub const REMOVED_HOLES_MAX: usize = REMOVED_PIECES_MAX * REMOVED_ROW_LEN / HOLE_ROW_LEN;
 /// Most tracks with data in one piece: the close's rows of that many and [REMOVED_PIECES_MAX] removed-piece rows,
 /// padded to [PIECE_ALIGN], fit a block ([crate::MAX_BLOCK_LEN]).
 ///
@@ -237,7 +265,9 @@ pub const TRACKS_PER_PIECE_MAX: usize = (crate::MAX_BLOCK_LEN
     - REMOVED_PIECES_MAX * REMOVED_ROW_LEN)
     / CLOSE_TRACK_LEN;
 const _: () = assert!(
-    close_len(TRACKS_PER_PIECE_MAX, REMOVED_PIECES_MAX) + u32_len(PIECE_ALIGN) - 1
+    close_len_rows(TRACKS_PER_PIECE_MAX, REMOVED_PIECES_MAX * REMOVED_ROW_LEN)
+        + u32_len(PIECE_ALIGN)
+        - 1
         <= crate::MAX_BLOCK_LEN,
     "the close of the most tracks and removed pieces fits a block"
 );
@@ -268,6 +298,8 @@ const FLAG_HAS_PREV: u32 = 1;
 /// before that piece ([PieceHead::unlisted_keys_unknown], [Close::unlisted_keys_unknown]).
 const FLAG_UNLISTED_KEYS_UNKNOWN: u32 = 2;
 const FLAG_PIECE: u8 = 1;
+/// A flag of a close of [HOLE_CLOSE_VERSION]: the close is a short one ([ShortClose]).
+const FLAG_SHORT: u32 = 4;
 
 /// Names a piece of a chain.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
@@ -377,7 +409,8 @@ pub fn columns_payload_hash<'c>(columns: impl IntoIterator<Item = &'c [u8]>) -> 
 
 #[cfg(feature = "alloc")]
 /// Feed the good block `block` to a piece's content hash: a chunk's payload by its hash, which is returned with the
-/// chunk; any other block, or one that doesn't read as a chunk, as it is. `given` is the payload's hash when the
+/// chunk; any other block, or one that doesn't read as a chunk, as it is. A levels chunk goes in as it is too, so a
+/// version from before that kind, which takes it for a block it doesn't know, comes to the same hash. `given` is the payload's hash when the
 /// caller computed it already ([columns_payload_hash]): stated, not computed again.
 pub(crate) fn hash_block<'b>(
     h: &mut blake3::Hasher,
@@ -400,9 +433,13 @@ pub(crate) fn hash_block<'b>(
             payload_hash(c.payload()),
             "a payload hash given is the payload's"
         );
-        h.update(before);
-        h.update(&p);
-        h.update(after);
+        if c.head().kind == crate::BlockKind::Levels {
+            h.update(block);
+        } else {
+            h.update(before);
+            h.update(&p);
+            h.update(after);
+        }
         Some((c, p))
     } else {
         h.update(block);
@@ -1167,31 +1204,139 @@ pub struct RemovedPiece {
     pub hash: ContentHash,
 }
 
-/// Bytes of a full close record with `tracks` and `removed` removed-piece rows, without padding.
-pub const fn close_len(tracks: usize, removed: usize) -> usize {
-    block_len_of(CLOSE_FIXED_LEN, tracks, CLOSE_TRACK_LEN)
-        .saturating_add(removed.saturating_mul(REMOVED_ROW_LEN))
+/// A run of pieces of the chain removed on purpose, as a close record names it ([Close], [check_chain]): one piece, or
+/// all of `first..=last`.
+///
+/// A reader links over the hole by the id the piece before it names and the hash and id the piece after it names. The
+/// row says nothing of the pieces between its ends but that they were removed.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct RemovedHole {
+    /// The sequence number of the first piece of the hole.
+    pub first: u64,
+    /// The sequence number of the last piece of the hole, not below [Self::first].
+    pub last: u64,
+    pub first_id: PieceId,
+    /// The id of the last piece; [Self::first_id] in a hole of one.
+    pub last_id: PieceId,
+    /// The content hash of the last piece's close in force: what the next piece's head names.
+    pub last_hash: ContentHash,
+}
+
+impl From<RemovedPiece> for RemovedHole {
+    fn from(p: RemovedPiece) -> Self {
+        Self {
+            first: p.seq,
+            last: p.seq,
+            first_id: p.id,
+            last_id: p.id,
+            last_hash: p.hash,
+        }
+    }
+}
+
+impl RemovedHole {
+    /// The pieces removed; `u64::MAX` for a hole of every sequence number there is.
+    pub fn pieces(&self) -> u64 {
+        self.last.saturating_sub(self.first).saturating_add(1)
+    }
+
+    /// Whether the piece of sequence number `seq` lies in the hole.
+    pub fn holds(&self, seq: u64) -> bool {
+        (self.first..=self.last).contains(&seq)
+    }
+
+    /// Whether every piece of `other` lies in the hole.
+    pub fn covers(&self, other: &Self) -> bool {
+        self.first <= other.first && other.last <= self.last
+    }
+
+    /// The hole's first and last piece are in order, and are one piece in a hole of one.
+    pub(crate) fn is_sound(&self) -> bool {
+        self.first < self.last || (self.first == self.last && self.first_id == self.last_id)
+    }
+
+    /// This hole and `next`, which starts right after it or inside it and ends no earlier, as one; None for any other.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn joined(&self, next: &Self) -> Option<Self> {
+        let touches = self.first <= next.first
+            && self.last <= next.last
+            && next
+                .first
+                .checked_sub(1)
+                .is_none_or(|before| before <= self.last);
+        touches.then_some(Self {
+            last: next.last,
+            last_id: next.last_id,
+            last_hash: next.last_hash,
+            ..*self
+        })
+    }
+}
+
+/// Whether a close naming `removed` holds a row of a hole's form for each ([HOLE_CLOSE_VERSION]): one of them is longer
+/// than a piece.
+fn has_holes(removed: &[RemovedHole]) -> bool {
+    removed.iter().any(|h| h.first != h.last)
+}
+
+/// Most rows a close naming `removed` holds: [REMOVED_HOLES_MAX], or [REMOVED_PIECES_MAX] when each is one piece.
+pub(crate) fn removed_max(removed: &[RemovedHole]) -> usize {
+    if has_holes(removed) {
+        REMOVED_HOLES_MAX
+    } else {
+        REMOVED_PIECES_MAX
+    }
+}
+
+/// Bytes of the rows of `removed` in a close.
+fn removed_len(removed: &[RemovedHole]) -> usize {
+    let row = if has_holes(removed) {
+        HOLE_ROW_LEN
+    } else {
+        REMOVED_ROW_LEN
+    };
+    removed.len().saturating_mul(row)
+}
+
+/// Whether `removed` is ascending with no piece in two rows, each row's ends in order.
+fn are_apart(mut removed: impl Iterator<Item = RemovedHole>) -> bool {
+    let mut last = None;
+    removed.all(|h| {
+        let after = last.is_none_or(|l| l < h.first);
+        last = Some(h.last);
+        after && h.is_sound()
+    })
+}
+
+/// Bytes of a full close record with `tracks` rows and the rows of `removed`, without padding.
+pub fn close_len(tracks: usize, removed: &[RemovedHole]) -> usize {
+    close_len_rows(tracks, removed_len(removed))
+}
+
+/// [close_len] with `removed` bytes of rows of removed pieces.
+const fn close_len_rows(tracks: usize, removed: usize) -> usize {
+    block_len_of(CLOSE_FIXED_LEN, tracks, CLOSE_TRACK_LEN).saturating_add(removed)
 }
 
 /// [close_len] of a close that is `short` or not.
-pub(crate) const fn close_len_of(short: bool, tracks: usize, removed: usize) -> usize {
+pub(crate) fn close_len_of(short: bool, tracks: usize, removed: &[RemovedHole]) -> usize {
     close_len(tracks, removed).saturating_add(if short { SHORT_LEN } else { 0 })
 }
 
 /// Zero bytes a close record is padded with, below [PIECE_ALIGN].
 ///
-/// The close is a full one, has `tracks` track rows and `removed` removed-piece rows and sits at `close_offset` in its piece; the
-/// padding ends the piece, after its tail, on a multiple of [PIECE_ALIGN].
-pub const fn close_padding(close_offset: u64, tracks: usize, removed: usize) -> usize {
+/// The close is a full one, has `tracks` track rows and the rows of `removed` and sits at `close_offset` in its piece;
+/// the padding ends the piece, after its tail, on a multiple of [PIECE_ALIGN].
+pub fn close_padding(close_offset: u64, tracks: usize, removed: &[RemovedHole]) -> usize {
     close_padding_of(false, close_offset, tracks, removed)
 }
 
 /// [close_padding] of a close that is `short` or not.
-pub(crate) const fn close_padding_of(
+pub(crate) fn close_padding_of(
     short: bool,
     close_offset: u64,
     tracks: usize,
-    removed: usize,
+    removed: &[RemovedHole],
 ) -> usize {
     // only the low bits count: the end modulo 2^64 has them
     let end = close_offset
@@ -1209,45 +1354,50 @@ fn get_opt(v: U64) -> Option<u64> {
     Some(v.get()).filter(|v| *v != NONE)
 }
 
+/// What refuses a close with too many rows of removed pieces.
+const TOO_MANY_REMOVED: &str =
+    "more removed pieces than REMOVED_PIECES_MAX, or holes than REMOVED_HOLES_MAX";
+/// What refuses a close whose rows of removed pieces are out of order.
+const REMOVED_ORDER: &str = "removed pieces not in ascending order of distinct seqs";
+
 /// Write a close record into `buf`; returns its length.
 ///
-/// The record names the pieces `removed` and has `padding` zero bytes after its rows; `buf` is at least [close_len]
-/// plus `padding` long. A short close ([Close::short]) holds the rows `tracks` alone and takes 16 bytes more. A padding
-/// of [PIECE_ALIGN] or more is refused, and so are removed pieces past [REMOVED_PIECES_MAX] or not in ascending order of
-/// distinct sequence numbers.
+/// The record names the holes `removed` and has `padding` zero bytes after its rows; `buf` is at least [close_len]
+/// plus `padding` long. A short close ([Close::short]) holds the rows `tracks` alone and takes 16 bytes more. A close
+/// with a hole of two pieces or more is of [HOLE_CLOSE_VERSION], each of its rows in that form. A padding
+/// of [PIECE_ALIGN] or more is refused, and so are holes past [REMOVED_HOLES_MAX] ([REMOVED_PIECES_MAX] when each is
+/// one piece), out of ascending order, or two that hold one piece.
 pub fn write_close(
     buf: &mut [u8],
     id: BlockId,
     close: &Close,
-    (tracks, removed): (&[TrackRange], &[RemovedPiece]),
+    (tracks, removed): (&[TrackRange], &[RemovedHole]),
     padding: usize,
 ) -> Result<usize, IndexError> {
     let pad = u32::try_from(padding)
         .ok()
         .filter(|p| *p < PIECE_ALIGN)
         .ok_or(IndexError::Invalid("close padding of 4 KiB or more"))?;
-    if removed.len() > REMOVED_PIECES_MAX {
-        return Err(IndexError::Invalid(
-            "more removed pieces than REMOVED_PIECES_MAX",
-        ));
+    if removed.len() > removed_max(removed) {
+        return Err(IndexError::Invalid(TOO_MANY_REMOVED));
     }
-    if !removed.is_sorted_by(|a, b| a.seq < b.seq) {
-        return Err(IndexError::Invalid(
-            "removed pieces not in ascending order of distinct seqs",
-        ));
+    if !are_apart(removed.iter().copied()) {
+        return Err(IndexError::Invalid(REMOVED_ORDER));
     }
     if !close.short.is_none_or(|s| s.fits(close, tracks.len())) {
         return Err(IndexError::Invalid("a short close that rests on no close"));
     }
-    let len =
-        close_len_of(close.short.is_some(), tracks.len(), removed.len()).saturating_add(padding);
+    let len = close_len_of(close.short.is_some(), tracks.len(), removed).saturating_add(padding);
     let (b, count) = block_buf(buf, len, tracks.len())?;
     put_header(b, BlockKind::Close, len, count, id)
         .ok_or(IndexError::Invalid("longer than a block"))?;
-    if close.short.is_some()
-        && let Some(version) = b.get_mut(4)
-    {
-        *version = SHORT_CLOSE_VERSION;
+    let own_version = match (has_holes(removed), close.short) {
+        (true, _) => Some(HOLE_CLOSE_VERSION),
+        (false, Some(_)) => Some(SHORT_CLOSE_VERSION),
+        (false, None) => None,
+    };
+    if let (Some(own), Some(version)) = (own_version, b.get_mut(4)) {
+        *version = own;
     }
     fill_close(b, close, (tracks, removed), pad).ok_or(IndexError::Invalid("close layout"))?;
     seal(b);
@@ -1258,7 +1408,7 @@ pub fn write_close(
 fn fill_close(
     b: &mut [u8],
     close: &Close,
-    (tracks, removed): (&[TrackRange], &[RemovedPiece]),
+    (tracks, removed): (&[TrackRange], &[RemovedHole]),
     pad: u32,
 ) -> Option<()> {
     b.get_mut(HEADER_LEN..)?.fill(0);
@@ -1272,6 +1422,14 @@ fn fill_close(
         Some(ident) => (ident, u32::from(FLAG_PIECE)),
         None => (PieceIdent::default(), 0),
     };
+    let holes = has_holes(removed);
+    // a short close without holes says so by its version
+    let short = if holes && close.short.is_some() {
+        FLAG_SHORT
+    } else {
+        0
+    };
+    let removed_row = if holes { HOLE_ROW_LEN } else { REMOVED_ROW_LEN };
     *fixed_mut(b)? = CloseLayout {
         reason: close.reason.to_u8(),
         final_kind: match close.final_index {
@@ -1279,7 +1437,7 @@ fn fill_close(
             None => 0,
         },
         row_len: U16::new(u16::try_from(CLOSE_TRACK_LEN).ok()?),
-        removed_row_len: U16::new(u16::try_from(REMOVED_ROW_LEN).ok()?),
+        removed_row_len: U16::new(u16::try_from(removed_row).ok()?),
         reserved: [0; 2],
         hash: close.hash.0,
         checkpoint: opt(close.checkpoint),
@@ -1289,7 +1447,7 @@ fn fill_close(
         next: close.next.unwrap_or(PieceId::NONE).0,
         owner: ident.owner.0,
         seq: U64::new(ident.seq),
-        flags: U32::new(piece | unlisted),
+        flags: U32::new(piece | unlisted | short),
         padding: U32::new(pad),
         summary_at: U64::new(summary_at),
         summary_len: U32::new(summary_len),
@@ -1328,17 +1486,26 @@ fn fill_close(
             reserved: U32::new(0),
         });
     }
-    for (row, r) in rest
-        .as_chunks_mut::<REMOVED_ROW_LEN>()
-        .0
-        .iter_mut()
-        .zip(removed)
-    {
-        *row = zerocopy::transmute!(RemovedRow {
-            seq: U64::new(r.seq),
-            id: r.id.0,
-            hash: r.hash.0,
-        });
+    if holes {
+        let rows = rest.as_chunks_mut::<HOLE_ROW_LEN>().0.iter_mut();
+        for (row, h) in rows.zip(removed) {
+            *row = zerocopy::transmute!(HoleRow {
+                first: U64::new(h.first),
+                last: U64::new(h.last),
+                first_id: h.first_id.0,
+                last_id: h.last_id.0,
+                hash: h.last_hash.0,
+            });
+        }
+    } else {
+        let rows = rest.as_chunks_mut::<REMOVED_ROW_LEN>().0.iter_mut();
+        for (row, h) in rows.zip(removed) {
+            *row = zerocopy::transmute!(RemovedRow {
+                seq: U64::new(h.first),
+                id: h.first_id.0,
+                hash: h.last_hash.0,
+            });
+        }
     }
     Some(())
 }
@@ -1362,8 +1529,10 @@ pub struct CloseBlock<'b> {
     close: Close,
     /// The tracks, each at least [CLOSE_TRACK_LEN] bytes
     rows: Rows<'b, CloseRow>,
-    /// The removed pieces, each at least [REMOVED_ROW_LEN] bytes, ascending distinct seqs
+    /// The removed pieces, each at least [REMOVED_ROW_LEN] bytes, ascending distinct seqs; none in a close with holes
     removed: Rows<'b, RemovedRow>,
+    /// The holes of a close of [HOLE_CLOSE_VERSION], each at least [HOLE_ROW_LEN] bytes, ascending and apart
+    holes: Rows<'b, HoleRow>,
 }
 
 impl<'b> CloseBlock<'b> {
@@ -1376,26 +1545,32 @@ impl<'b> CloseBlock<'b> {
             .filter(|p| *p < PIECE_ALIGN)
             .map(u32_len)
             .ok_or(IndexError::BadHead)?;
+        let has_holes = block.version == HOLE_CLOSE_VERSION;
+        let (removed_max, removed_row_min) = if has_holes {
+            (REMOVED_HOLES_MAX, HOLE_ROW_LEN)
+        } else {
+            (REMOVED_PIECES_MAX, REMOVED_ROW_LEN)
+        };
         let removed_n = Some(u32_len(c.removed.get()))
-            .filter(|n| *n <= REMOVED_PIECES_MAX)
-            .ok_or(IndexError::Invalid(
-                "more removed pieces than REMOVED_PIECES_MAX",
-            ))?;
+            .filter(|n| *n <= removed_max)
+            .ok_or(IndexError::Invalid(TOO_MANY_REMOVED))?;
         // a close without removed pieces may state no row length: closes written before rows existed hold 0 there
         let removed_row = Some(usize::from(c.removed_row_len.get()))
             .map(|r| {
                 if removed_n == 0 {
-                    r.max(REMOVED_ROW_LEN)
+                    r.max(removed_row_min)
                 } else {
                     r
                 }
             })
-            .filter(|r| *r >= REMOVED_ROW_LEN)
+            .filter(|r| *r >= removed_row_min)
             .ok_or(IndexError::BadHead)?;
         let removed_len = removed_n
             .checked_mul(removed_row)
             .ok_or(IndexError::BadHead)?;
-        let short = (block.version == SHORT_CLOSE_VERSION)
+        let is_short =
+            block.version == SHORT_CLOSE_VERSION || (has_holes && c.flags.get() & FLAG_SHORT != 0);
+        let short = is_short
             .then(|| {
                 let s = b.get(CLOSE_TRACKS_AT..)?.first_chunk::<SHORT_LEN>()?;
                 let s: ShortLayout = zerocopy::transmute!(*s);
@@ -1435,19 +1610,19 @@ impl<'b> CloseBlock<'b> {
             return Err(IndexError::Invalid("a short close that rests on no close"));
         }
         known_row_flags(rows, |r: &CloseRow| r.flags.get(), ROW_INCOMPLETE)?;
+        let (pieces, holes): (&[u8], &[u8]) = if has_holes {
+            (&[], removed)
+        } else {
+            (removed, &[])
+        };
         let c = CloseBlock {
             close,
             rows,
-            removed: Rows::new(removed, removed_row),
+            removed: Rows::new(pieces, removed_row),
+            holes: Rows::new(holes, removed_row),
         };
-        let mut seqs = c.removed().map(|r| r.seq);
-        let ascending = seqs
-            .next()
-            .is_none_or(|first| seqs.try_fold(first, |a, b| (a < b).then_some(b)).is_some());
-        if !ascending {
-            return Err(IndexError::Invalid(
-                "removed pieces not in ascending order of distinct seqs",
-            ));
+        if !are_apart(c.removed()) {
+            return Err(IndexError::Invalid(REMOVED_ORDER));
         }
         Ok(c)
     }
@@ -1456,13 +1631,24 @@ impl<'b> CloseBlock<'b> {
         self.close
     }
 
-    /// The pieces of the chain the close names as removed, ascending by sequence number.
-    pub fn removed(&self) -> impl Iterator<Item = RemovedPiece> + '_ {
-        self.removed.iter().map(|row| RemovedPiece {
-            seq: row.seq.get(),
-            id: PieceId(row.id),
-            hash: ContentHash(row.hash),
-        })
+    /// The holes of the chain the close names as removed on purpose, ascending, no piece in two; a row for a single
+    /// piece is a hole of one.
+    pub fn removed(&self) -> impl Iterator<Item = RemovedHole> + '_ {
+        let pieces = self.removed.iter().map(|row| {
+            RemovedHole::from(RemovedPiece {
+                seq: row.seq.get(),
+                id: PieceId(row.id),
+                hash: ContentHash(row.hash),
+            })
+        });
+        let holes = self.holes.iter().map(|row| RemovedHole {
+            first: row.first.get(),
+            last: row.last.get(),
+            first_id: PieceId(row.first_id),
+            last_id: PieceId(row.last_id),
+            last_hash: ContentHash(row.hash),
+        });
+        pieces.chain(holes)
     }
 
     /// The rows the record holds: of every track, or of a short close ([Close::short]) of those that changed since
@@ -1697,15 +1883,16 @@ pub(crate) fn chained(prev: &ContentHash) -> blake3::Hasher {
 #[cfg(feature = "alloc")]
 mod chain;
 #[cfg(feature = "alloc")]
-pub(crate) use chain::Removed;
-#[cfg(feature = "alloc")]
 pub use chain::{ChainEnd, ChainLink, ChainReport, HeadStatus, PieceSummary, check_chain};
+#[cfg(feature = "alloc")]
+pub(crate) use holes::{AtHand, ChainHoles, Holes, Place};
 
 #[cfg(feature = "alloc")]
 pub(crate) mod writer;
 #[cfg(feature = "alloc")]
 pub use writer::{
-    CUT_SLACK, ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, PieceChain, PieceTapes, PiecesLeft,
+    CUT_SLACK, ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, Deletable, Deleted, PieceChain,
+    PieceTapes, PiecesLeft, UnprovenPiece,
 };
 
 #[cfg(test)]

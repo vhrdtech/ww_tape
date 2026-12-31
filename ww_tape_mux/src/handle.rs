@@ -266,6 +266,7 @@ impl<T: PieceStore> ChunkSender<T> {
     ) -> Self {
         let kind = match facts.period {
             Some(_) => BlockKind::Series,
+            None if facts.levels => BlockKind::Levels,
             None => BlockKind::Events,
         };
         Self {

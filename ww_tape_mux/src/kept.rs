@@ -27,6 +27,10 @@ struct Covers {
 impl Covers {
     fn of_block(block: &[u8]) -> Option<Self> {
         let h = Block::read(block).ok()?.summary_head()?;
+        // a levels track's summaries are of no tree here
+        if h.tree == ww_tape_summary::Tree::Levels {
+            return None;
+        }
         Some(Self {
             number: h.track_number,
             tile: h.tile,

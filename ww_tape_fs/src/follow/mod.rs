@@ -55,7 +55,7 @@ use ww_tape::{
 
 pub use files::{ChainFiles, ChainWake, FollowedFile, LocalChain, TaskWake};
 pub use merge::{Merged, TimeMerge};
-pub use track::{SeriesSamples, TrackError, TrackFollower, TrackItem, TrackItems};
+pub use track::{LevelsBlock, SeriesSamples, TrackError, TrackFollower, TrackItem, TrackItems};
 
 pub use wake::FollowWake;
 

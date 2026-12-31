@@ -1,9 +1,9 @@
 //! [check_chain]: how the pieces at hand of one recording link up.
 
-use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
-use super::{CloseReason, ContentHash, Integrity, PieceId, PieceIdent, RemovedPiece};
+use super::holes::{AtHand, Holes, Place};
+use super::{CloseReason, ContentHash, Integrity, PieceId, PieceIdent, RemovedHole};
 use crate::index::IndexError;
 
 /// What a reader knows of one piece: its head and, when it was closed, its end.
@@ -19,9 +19,8 @@ pub struct PieceSummary {
     pub unclosed: bool,
     /// How the head read.
     pub head: HeadStatus,
-    /// The pieces of the chain its close in force names as removed on purpose ([RemovedPiece]), ascending by sequence
-    /// number.
-    pub removed: Vec<RemovedPiece>,
+    /// The holes of the chain its close in force names, of pieces removed on purpose, ascending by sequence number.
+    pub removed: Vec<RemovedHole>,
     /// The piece's level, from its head; None when the head didn't read. Below [Integrity::Full] its content hash is
     /// absent: a link from it is by id and sequence number only ([ChainLink::Unproven]).
     pub integrity: Option<Integrity>,
@@ -59,7 +58,7 @@ pub enum ChainLink {
     /// The earlier piece's end names the later one's id, but the later piece's head is lost ([HeadStatus::Lost]):
     /// linked one way only.
     HeadLost,
-    /// The `pieces` between them were removed on purpose: a close at hand names each of them ([RemovedPiece]), the
+    /// The `pieces` between them were removed on purpose: closes at hand name each of them ([RemovedHole]), the
     /// earlier piece's last close, a cut, names the first one's id, and the later head names the last one's hash and
     /// id.
     Removed { pieces: u64 },
@@ -85,7 +84,7 @@ pub struct ChainReport {
     /// the pieces before it were removed on purpose ([Self::head_removed]).
     pub head_cut: bool,
     /// Pieces before the first at hand removed on purpose: a close at hand names each of them from sequence number 0
-    /// on ([RemovedPiece]), and the first head at hand names the last one's hash and id. 0 for none.
+    /// on ([RemovedHole]), and the first head at hand names the last one's hash and id. 0 for none.
     pub head_removed: u64,
     /// `links[i]` is between `order[i]` and `order[i + 1]`.
     pub links: Vec<ChainLink>,
@@ -95,13 +94,17 @@ pub struct ChainReport {
     /// Pieces whose head is of an integrity level this build doesn't know ([HeadStatus::Refused]): linked as their
     /// heads say, their contents unread.
     pub refused: Vec<usize>,
-    /// The pieces the closes at hand name as removed, ascending by sequence number.
+    /// Pieces at hand inside a hole ([Self::removed]) that nothing shows to be the pieces removed: no row names them by
+    /// id and hash, and their links lead to no piece one names. A copy put back alone is one. They are left out of
+    /// `order` and are no damage: the chain reads as if they were gone.
+    pub unproven: Vec<usize>,
+    /// The holes the closes at hand name, ascending by sequence number, none inside another.
     ///
-    /// A piece named by two closes with another id or hash is left out, and links over it read as a gap. A piece still
-    /// at hand is left out too: a row naming it plays no part in a link. A writer naming more removed pieces in a
-    /// later piece gives these again ([TapeWriter::record_removed](crate::TapeWriter::record_removed)), so they
-    /// outlive the piece naming them.
-    pub removed: Vec<RemovedPiece>,
+    /// A hole whose first or last piece another close names with another id or hash is left out, and links over it read
+    /// as a gap. A hole whose pieces are all still at hand is left out too: a row plays no part in a link between
+    /// pieces that are there. A writer naming more removed pieces in a later piece gives these again
+    /// ([TapeWriter::record_holes](crate::TapeWriter::record_holes)), so they outlive the piece naming them.
+    pub removed: Vec<RemovedHole>,
 }
 
 impl ChainReport {
@@ -145,7 +148,8 @@ pub fn check_chain(pieces: &[PieceSummary]) -> ChainReport {
             order.push((i, p));
         }
     }
-    let removed = Removed::of(order.iter().map(|(_, p)| *p));
+    let unproven = take_unproven(&mut order);
+    let removed = holes_of(&order);
     let links = order
         .iter()
         .zip(order.iter().skip(1))
@@ -154,8 +158,9 @@ pub fn check_chain(pieces: &[PieceSummary]) -> ChainReport {
     let head_removed = order
         .first()
         .and_then(|(_, f)| {
-            let last = removed.covering(0, f.ident.seq)?;
-            (f.prev == Some((last.hash, last.id))).then_some(f.ident.seq)
+            let ends = removed.ends(0, f.ident.seq.checked_sub(1)?)?;
+            ends.leads_to(f.prev, removed.holds(f.ident.seq))
+                .then_some(f.ident.seq)
         })
         .unwrap_or(0);
     // a first piece whose head is lost was the chain's first only at sequence number 0
@@ -178,11 +183,11 @@ pub fn check_chain(pieces: &[PieceSummary]) -> ChainReport {
         .filter(|(_, p)| matches!(p.head, HeadStatus::Refused(_)))
         .map(|(i, _)| i)
         .collect();
-    let at_hand: BTreeSet<u64> = order.iter().map(|(_, p)| p.ident.seq).collect();
-    let removed = removed
-        .agreed()
-        .filter(|r| !at_hand.contains(&r.seq))
-        .collect();
+    let removed = removed.to_name(|first, last| {
+        let from = order.partition_point(|(_, p)| p.ident.seq < first);
+        let to = order.partition_point(|(_, p)| p.ident.seq <= last);
+        u64::try_from(to.saturating_sub(from)).unwrap_or(u64::MAX)
+    });
     ChainReport {
         order: order.into_iter().map(|(i, _)| i).collect(),
         head_cut,
@@ -191,86 +196,84 @@ pub fn check_chain(pieces: &[PieceSummary]) -> ChainReport {
         end,
         strays,
         refused,
+        unproven,
         removed,
     }
 }
 
-/// The removed pieces the closes at hand name, by sequence number; None for one two closes name differently.
-pub(crate) struct Removed(BTreeMap<u64, Option<RemovedPiece>>);
+/// The holes the closes of `order` name.
+fn holes_of(order: &[(usize, &PieceSummary)]) -> Holes {
+    Holes::of(order.iter().flat_map(|(_, p)| &p.removed))
+}
 
-impl Removed {
-    fn of<'p>(pieces: impl Iterator<Item = &'p PieceSummary>) -> Self {
-        Self::of_rows(pieces.flat_map(|p| &p.removed))
-    }
-
-    /// The rows `rows` of the closes at hand.
-    pub(crate) fn of_rows<'r>(rows: impl Iterator<Item = &'r RemovedPiece>) -> Self {
-        let mut m: BTreeMap<u64, Option<RemovedPiece>> = BTreeMap::new();
-        for r in rows {
-            m.entry(r.seq)
-                .and_modify(|e| {
-                    if *e != Some(*r) {
-                        *e = None;
-                    }
-                })
-                .or_insert(Some(*r));
+/// Take the pieces out of `order` that lie in a hole and are not shown to be the pieces removed
+/// ([ChainReport::unproven]); their indices.
+fn take_unproven(order: &mut Vec<(usize, &PieceSummary)>) -> Vec<usize> {
+    let at_hand: Vec<AtHand> = order.iter().map(|(_, p)| p.at_hand()).collect();
+    let mut places = holes_of(order).place(&at_hand).into_iter();
+    let mut unproven = Vec::new();
+    order.retain(|(i, _)| {
+        let is_out = places.next() == Some(Place::Unproven);
+        if is_out {
+            unproven.push(*i);
         }
-        Self(m)
-    }
+        !is_out
+    });
+    unproven
+}
 
-    /// The first and the last of the pieces of sequence numbers `from..to` when every one of them is named, agreed.
-    pub(crate) fn span(&self, from: u64, to: u64) -> Option<(RemovedPiece, RemovedPiece)> {
-        let mut expect = from;
-        let mut ends: Option<(RemovedPiece, RemovedPiece)> = None;
-        // keys are distinct and ascending: each must be the next seq
-        for (seq, r) in self.0.range(from..to) {
-            let r = (*seq == expect).then_some(*r).flatten()?;
-            ends = Some((ends.map_or(r, |(first, _)| first), r));
-            expect = expect.checked_add(1)?;
+impl PieceSummary {
+    /// What tells whether the piece is one of a hole's.
+    fn at_hand(&self) -> AtHand {
+        AtHand {
+            seq: self.ident.seq,
+            id: self.ident.id,
+            prev: self.prev,
+            end: self
+                .end
+                .filter(|_| !self.unclosed)
+                .and_then(|(_, hash, next)| Some((hash, next?))),
         }
-        ends.filter(|_| expect == to)
-    }
-
-    /// The last of the pieces of sequence numbers `from..to` when every one of them is named, agreed.
-    fn covering(&self, from: u64, to: u64) -> Option<RemovedPiece> {
-        self.span(from, to).map(|(_, last)| last)
-    }
-
-    fn agreed(&self) -> impl Iterator<Item = RemovedPiece> + '_ {
-        self.0.values().filter_map(|r| *r)
     }
 }
 
-fn link(a: &PieceSummary, b: &PieceSummary, removed: &Removed) -> ChainLink {
+fn link(a: &PieceSummary, b: &PieceSummary, removed: &Holes) -> ChainLink {
     // `order` holds distinct seqs, ascending: b's is past a's
     let missing = b.ident.seq.abs_diff(a.ident.seq).saturating_sub(1);
-    // the pieces removed between them, their first and last; pieces missing otherwise are a gap
-    let span = match missing {
+    // what the rows say of the pieces removed between them; pieces missing otherwise are a gap
+    let ends = match missing {
         0 => None,
-        _ => match removed.span(a.ident.seq.saturating_add(1), b.ident.seq) {
-            Some(span) => Some(span),
+        _ => match removed.ends(a.ident.seq.saturating_add(1), b.ident.seq.saturating_sub(1)) {
+            Some(ends) => Some(ends),
             None => return ChainLink::Gap { missing },
         },
     };
     let Some((_, hash, next)) = a.end.filter(|_| !a.unclosed) else {
         return ChainLink::Unclosed;
     };
-    // what a's cut names, and what b's head names: each other, or the ends of the pieces removed between them
-    let (named, before, linked) = match span {
-        None => (b.ident.id, (hash, a.ident.id), ChainLink::Linked),
-        Some((first, last)) => (
-            first.id,
-            (last.hash, last.id),
-            ChainLink::Removed { pieces: missing },
-        ),
+    // only a close by a cut names a piece after it: the later one, or the first of the pieces removed between them
+    let names_next = match ends {
+        None => next == Some(b.ident.id),
+        Some(ends) => ends.follows(next, removed.holds(a.ident.seq)),
     };
+    if !names_next {
+        return ChainLink::Broken;
+    }
+    if b.head == HeadStatus::Lost {
+        return ChainLink::HeadLost;
+    }
+    if let Some(ends) = ends {
+        return if ends.leads_to(b.prev, removed.holds(b.ident.seq)) {
+            ChainLink::Removed { pieces: missing }
+        } else {
+            ChainLink::Broken
+        };
+    }
     // below Integrity::Full a's hash is absent: b's head is checked by the id it names, never by a zero hash
-    let unhashed = span.is_none() && a.integrity.is_some_and(|l| l != Integrity::Full);
-    // only a close by a cut names a piece after it
-    match (next == Some(named), b.head) {
-        (true, HeadStatus::Lost) => ChainLink::HeadLost,
-        (true, _) if unhashed && b.prev.map(|(_, id)| id) == Some(before.1) => ChainLink::Unproven,
-        (true, _) if !unhashed && b.prev == Some(before) => linked,
+    let unhashed = a.integrity.is_some_and(|l| l != Integrity::Full);
+    match b.prev {
+        Some((_, id)) if unhashed && id == a.ident.id => ChainLink::Unproven,
+        Some(prev) if !unhashed && prev == (hash, a.ident.id) => ChainLink::Linked,
         _ => ChainLink::Broken,
     }
 }

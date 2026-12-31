@@ -278,6 +278,8 @@ pub(super) struct Replay<L> {
     hashes: BTreeMap<Key, TrackHash>,
     /// Tracks a block of data was folded into
     touched: BTreeSet<Key>,
+    /// Those of [Self::touched] with levels chunks: a writer from before that track kind closes without their rows.
+    levels: BTreeSet<Key>,
     /// Tracks whose hash leaves units out: by the head, or a damaged block kept
     incomplete: BTreeSet<Key>,
     /// The top of each monotone relation of each track so far, by relation index
@@ -324,6 +326,7 @@ impl<L: Listed> Replay<L> {
             facts: BTreeMap::new(),
             hashes: BTreeMap::new(),
             touched: BTreeSet::new(),
+            levels: BTreeSet::new(),
             incomplete: BTreeSet::new(),
             tops: BTreeMap::new(),
             order: None,
@@ -511,7 +514,7 @@ impl<L: Listed> Replay<L> {
         let extras = crate::index::ChunkExtras { unit, range, tile };
         let mut expected: Vec<IndexEntry> = match chunk {
             Some((c, _)) => extras.entry(at, block.len(), c).into_iter().collect(),
-            None if matches!(b.kind, BlockKind::Events | BlockKind::Series) => Vec::new(),
+            None if b.kind.is_chunk() => Vec::new(),
             None => extras.summary_entries(at, &b),
         };
         for e in &mut expected {
@@ -530,6 +533,13 @@ impl<L: Listed> Replay<L> {
         self.steps = self
             .steps
             .saturating_add(wide(listed.len().saturating_add(expected.len())));
+        // an older writer listed a block of a levels track under no track, its place right
+        if let ([l], [e]) = (&mut listed[..], &expected[..])
+            && super::relist::is_relisted(l)
+            && (l.offset, l.len, l.kind, l.unhashed) == (e.offset, e.len, e.kind, e.unhashed)
+        {
+            *l = *e;
+        }
         if !same_entries(&mut listed, &mut expected) {
             self.same = false;
             return;
@@ -543,6 +553,9 @@ impl<L: Listed> Replay<L> {
                 self.fold(key, |h| h.then(&unit));
                 if head.kind == BlockKind::Events {
                     self.order_of(at, key, c);
+                }
+                if head.kind == BlockKind::Levels {
+                    self.levels.insert(key);
                 }
                 self.grid_of(at, c);
             }
@@ -628,7 +641,7 @@ impl<L: Listed> Replay<L> {
         self.stretches.damaged(e);
         if !e.repeat {
             match e.kind {
-                BlockKind::Events | BlockKind::Series => {
+                BlockKind::Events | BlockKind::Series | BlockKind::Levels => {
                     if let Some(track) = e.track()
                         && let Some(key) = self.key_of(track, Some(e.track_id))
                     {
@@ -649,7 +662,7 @@ impl<L: Listed> Replay<L> {
                     let takes = |n: &TrackNum| {
                         self.facts
                             .get(n)
-                            .is_none_or(|f| f.period.is_none() && f.state.is_none())
+                            .is_none_or(crate::TrackFacts::takes_records)
                     };
                     let keys: Vec<Key> = self
                         .carried
@@ -726,7 +739,12 @@ impl<L: Listed> Replay<L> {
                 return false;
             }
         }
-        self.touched.iter().all(|k| rowed.contains(k))
+        // a levels track has no row where a writer that doesn't know the kind closed the piece: the content hash covers
+        // its chunks, and none of them may be damaged
+        let left_out = |k: &Key| self.levels.contains(k) && !self.incomplete.contains(k);
+        self.touched
+            .iter()
+            .all(|k| rowed.contains(k) || left_out(k))
     }
 }
 

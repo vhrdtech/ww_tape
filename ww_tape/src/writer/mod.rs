@@ -56,8 +56,8 @@ use crate::open::{RecordRef, write_blocks_of};
 use crate::piece::rows::CloseRows;
 use crate::piece::{
     Close, CloseReason, ContentHash, Integrity, OwnerId, PIECE_ALIGN, PieceHead, PieceId,
-    PieceIdent, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len, close_len_of,
-    close_padding_of, hash_block, piece_head_len, write_close, write_piece_head,
+    PieceIdent, RemovedHole, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len,
+    close_len_of, close_padding_of, hash_block, piece_head_len, write_close, write_piece_head,
 };
 use crate::reader::wide;
 use crate::sink::{PieceStore, TapeSink, sink_err};
@@ -135,6 +135,7 @@ fn caller_flags(kind: BlockKind) -> u16 {
         // a chunk of a unit as another writer made it ([TapeWriter::write_chunk_unit])
         BlockKind::Events => crate::FLAG_RELATION_BREAK | crate::FLAG_WITH_NEXT,
         BlockKind::Series => crate::FLAG_GRID_START | crate::FLAG_WITH_NEXT,
+        BlockKind::Levels => crate::FLAG_WITH_NEXT,
         _ => 0,
     }
 }
@@ -291,10 +292,10 @@ pub struct TapeWriter<S: TapeSink> {
     /// The append head of a resumed closed piece, accounted for but not yet written: it goes out before the first
     /// block, so a writer that closes again with nothing appended leaves the bytes as they were
     append_head: Option<[u8; crate::piece::APPEND_HEAD_LEN]>,
-    /// The pieces of the chain the next close names as removed, ascending by seq: those of the close in force, and
-    /// those [Self::record_removed] added
-    removed: Vec<crate::piece::RemovedPiece>,
-    /// [Self::record_removed] added a piece since the close in force: a close writes even with nothing else appended
+    /// The holes of the chain the next close names, ascending, no piece in two: those of the close in force, and those
+    /// [Self::record_removed] and [Self::record_holes] added
+    removed: Vec<RemovedHole>,
+    /// [Self::record_removed] or [Self::record_holes] added a hole since the close in force: a close writes even with nothing else appended
     removed_added: bool,
     /// The definitions of the tracks the piece head carries are not in the piece yet: the next call given
     /// definitions puts them first ([Self::ensure_carried])
@@ -353,8 +354,24 @@ pub(crate) struct Fits {
     pub(crate) short: bool,
 }
 
-/// Where a piece ends whose close record at `at`, `short` or not, holds `rows` track rows and `removed` removed pieces.
-fn close_end(at: u64, short: bool, rows: usize, removed: usize) -> u64 {
+/// The piece by which two holes that share a piece can't both be named: one that both name with another id or hash, or
+/// the first one shared when neither holds all of the other. None when one goes into the other.
+fn disagree(a: &RemovedHole, b: &RemovedHole) -> Option<u64> {
+    if !a.covers(b) && !b.covers(a) {
+        return Some(a.first.max(b.first));
+    }
+    if a.first == b.first && a.first_id != b.first_id {
+        return Some(a.first);
+    }
+    let ends_apart = a.last == b.last && (a.last_id, a.last_hash) != (b.last_id, b.last_hash);
+    // a hole of one names its piece at both ends
+    let crossed = (a.first == b.last && a.first_id != b.last_id)
+        || (a.last == b.first && a.last_id != b.first_id);
+    (ends_apart || crossed).then_some(a.last.min(b.last))
+}
+
+/// Where a piece ends whose close record at `at`, `short` or not, holds `rows` track rows and the rows of `removed`.
+fn close_end(at: u64, short: bool, rows: usize, removed: &[RemovedHole]) -> u64 {
     at.saturating_add(wide(close_len_of(short, rows, removed)))
         .saturating_add(wide(close_padding_of(short, at, rows, removed)))
 }
@@ -2343,7 +2360,7 @@ impl<S: TapeSink> TapeWriter<S> {
     pub(crate) fn closed_past(&self, bytes: u64) -> u64 {
         let index = u64::try_from(self.indexer.final_bytes_upper()).unwrap_or(u64::MAX);
         let close =
-            u64::try_from(close_len(self.indexer.rows(), self.removed.len())).unwrap_or(u64::MAX);
+            u64::try_from(close_len(self.indexer.rows(), &self.removed)).unwrap_or(u64::MAX);
         bytes.saturating_add(index).saturating_add(close)
     }
 
@@ -2522,10 +2539,7 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         let offset = self.offset();
         let with_next = u16::from_le_bytes([header[6], header[7]]) & crate::FLAG_WITH_NEXT != 0;
-        let chunk = matches!(
-            crate::BlockKind::from_u8(header[5]),
-            crate::BlockKind::Events | crate::BlockKind::Series
-        );
+        let chunk = crate::BlockKind::from_u8(header[5]).is_chunk();
         // a marked chunk was checked against UNIT_CHUNKS_MAX ([Self::check_unit]): never near usize::MAX
         self.unit_chunks = match (with_next, chunk) {
             (false, _) => 0,
@@ -2566,6 +2580,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 | BlockKind::CodedRecords
                 | BlockKind::Events
                 | BlockKind::Series
+                | BlockKind::Levels
                 | BlockKind::Summary
                 | BlockKind::TileSummary
         );
@@ -2683,13 +2698,13 @@ impl<S: TapeSink> TapeWriter<S> {
         self.blocks = self.blocks.saturating_add(1);
         let data = match kind {
             BlockKind::Records | BlockKind::CodedRecords => !tracks.is_empty(),
-            BlockKind::Events | BlockKind::Series => true,
+            BlockKind::Events | BlockKind::Series | BlockKind::Levels => true,
             _ => false,
         };
         if counted && data {
             self.holds_data = true;
         }
-        if counted && matches!(kind, BlockKind::Events | BlockKind::Series) {
+        if counted && kind.is_chunk() {
             self.chunks = self.chunks.saturating_add(1);
         }
         // every block is of the writer's session, as a block of another session starts that session
@@ -3283,7 +3298,7 @@ impl<S: TapeSink> TapeWriter<S> {
         kind: crate::BlockKind,
         with_next: bool,
     ) -> Result<(), WriteError<S::Error>> {
-        let chunk = matches!(kind, crate::BlockKind::Events | crate::BlockKind::Series);
+        let chunk = kind.is_chunk();
         if with_next && chunk && self.unit_chunks.saturating_add(2) > UNIT_CHUNKS_MAX {
             return Err(WriteError::Input(InputError::UnitTooLong {
                 max: UNIT_CHUNKS_MAX,
@@ -4209,42 +4224,74 @@ impl<S: TapeSink> TapeWriter<S> {
     ///
     /// Refused ([InputError::Removed]), with nothing taken: a piece without a head, a piece not before this one, a
     /// piece named before with another id or hash, or more than
-    /// [REMOVED_PIECES_MAX](crate::piece::REMOVED_PIECES_MAX) in all.
+    /// [REMOVED_PIECES_MAX](crate::piece::REMOVED_PIECES_MAX) in all
+    /// ([REMOVED_HOLES_MAX](crate::piece::REMOVED_HOLES_MAX) once one is a longer hole).
+    ///
+    /// Each piece takes a row of its own. [Self::record_holes] takes a run of pieces in one row.
     pub fn record_removed(
         &mut self,
         pieces: &[crate::piece::RemovedPiece],
     ) -> Result<(), WriteError<S::Error>> {
+        let holes: Vec<RemovedHole> = pieces.iter().map(|p| RemovedHole::from(*p)).collect();
+        self.record_holes(&holes)
+    }
+
+    /// [Self::record_removed] for runs of removed pieces, a row each ([RemovedHole]). A hole named before that lies
+    /// inside one of `holes` goes into it.
+    ///
+    /// Refused as there, and for a hole whose first piece is past its last ([RemovedRefusal::Backwards]) or that shares
+    /// some pieces of one named before but not all ([RemovedRefusal::Conflict]).
+    pub fn record_holes(&mut self, holes: &[RemovedHole]) -> Result<(), WriteError<S::Error>> {
         let refuse = |why| Err(WriteError::Input(InputError::Removed(why)));
         let Some((head, _)) = &self.head else {
             return refuse(RemovedRefusal::NoChain);
         };
         let own = head.ident.seq;
         let mut all = self.removed.clone();
-        for p in pieces {
-            if p.seq >= own {
-                return refuse(RemovedRefusal::NotBefore { seq: p.seq });
+        let mut added = false;
+        for h in holes {
+            if h.last >= own {
+                return refuse(RemovedRefusal::NotBefore { seq: h.last });
             }
-            match all.binary_search_by_key(&p.seq, |r| r.seq) {
-                Ok(i) if all.get(i) == Some(p) => {}
-                Ok(_) => return refuse(RemovedRefusal::Conflict { seq: p.seq }),
-                Err(i) => all.insert(i, *p),
+            if !h.is_sound() {
+                return refuse(RemovedRefusal::Backwards {
+                    first: h.first,
+                    last: h.last,
+                });
             }
+            // the rows that share a piece with it
+            let from = all.partition_point(|r| r.last < h.first);
+            let to = all.partition_point(|r| r.first <= h.last);
+            let shared = all.get(from..to).unwrap_or_default();
+            if let Some(seq) = shared.iter().find_map(|r| disagree(r, h)) {
+                return refuse(RemovedRefusal::Conflict { seq });
+            }
+            if shared.iter().any(|r| r.covers(h)) {
+                continue;
+            }
+            all.splice(from..to, [*h]);
+            added = true;
         }
-        let max = crate::piece::REMOVED_PIECES_MAX;
+        let max = crate::piece::removed_max(&all);
         if all.len() > max {
             return refuse(RemovedRefusal::TooMany { max });
         }
-        if all.len() > self.removed.len() {
+        if added {
             self.removed = all;
             self.removed_added = true;
         }
         Ok(())
     }
 
-    /// The pieces of the chain the next close names as removed, ascending by sequence number: those the close in force
-    /// names, and those [Self::record_removed] added.
-    pub fn removed(&self) -> &[crate::piece::RemovedPiece] {
+    /// The holes of the chain the next close names, ascending by sequence number: those the close in force names, and
+    /// those [Self::record_removed] and [Self::record_holes] added.
+    pub fn removed(&self) -> &[RemovedHole] {
         &self.removed
+    }
+
+    /// Whether a hole was named since the close in force: only the next close holds its row.
+    pub(crate) fn has_unclosed_removed(&self) -> bool {
+        self.removed_added
     }
 
     /// Close the piece now ([CloseReason::Closed]), synced, and go on writing after that close: the writer a resume
@@ -4704,7 +4751,7 @@ impl<S: TapeSink> TapeWriter<S> {
             finals.push(b);
         }
         let ranges = self.indexer.track_ranges();
-        let removed = self.removed.len();
+        let removed = self.removed.as_slice();
         let continues = matches!(how, End::Cut | End::CutInPlace);
         let short = self
             .closed_rows
@@ -4887,7 +4934,7 @@ impl<S: TapeSink> TapeWriter<S> {
         at: u64,
         tail: u64,
         close: &Close,
-        removed: Vec<crate::piece::RemovedPiece>,
+        removed: Vec<RemovedHole>,
     ) {
         self.removed = removed;
         self.removed_added = false;

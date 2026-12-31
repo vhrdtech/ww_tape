@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use shrink_wrap::prelude::*;
 use ww_tape::chunk::{ChunkHead, ColumnKind};
+use ww_tape::levels::{BankShape, LevelsChunk, LevelsReadError};
 use ww_tape::payloads::{Payloads, PayloadsError};
 use ww_tape::piece::PieceHeadBlock;
 use ww_tape::times::{EventTimes, TimesError};
@@ -31,6 +32,8 @@ pub enum TrackItem {
     },
     /// The samples of a series chunk.
     Samples(Box<SeriesSamples>),
+    /// A chunk of a levels track, also one without a change: it says up to when nothing changed.
+    Levels(Box<LevelsBlock>),
     /// Items the chunks skip: a writer dropped them ([ww_tape_mux::Pressure::Drop]), or their chunk was lost.
     Lost { first: ItemNum, count: u64 },
 }
@@ -76,6 +79,26 @@ impl SeriesSamples {
     }
 }
 
+/// One chunk of a levels track, read on demand ([Self::chunk]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LevelsBlock {
+    /// The first change's number on the track, and how many there are.
+    pub first: ItemNum,
+    pub count: u32,
+    /// The tick the chunk starts at, and the one it is known up to.
+    pub start: i64,
+    pub end: i64,
+    block: BlockBuf,
+}
+
+impl LevelsBlock {
+    /// The chunk, of a bank of `shape` ([ww_tape::levels::bank_of] the definitions held).
+    pub fn chunk<'a>(&'a self, shape: &'a BankShape) -> Result<LevelsChunk<'a, 'a>, TrackError> {
+        let chunk = self.block.block().chunk().ok_or(TrackError::NoSamples)?;
+        LevelsChunk::read(chunk, shape).map_err(TrackError::Levels)
+    }
+}
+
 /// Why a chunk of the track did not decode.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -84,6 +107,7 @@ pub enum TrackError {
     Payloads(PayloadsError),
     Samples(SampleError),
     FlagRuns(FlagRunsError),
+    Levels(LevelsReadError),
     /// A series chunk whose track's definition isn't held, or names no numbers: its samples have no shape.
     NoShape,
     /// A series chunk without a samples column.
@@ -97,6 +121,7 @@ impl core::fmt::Display for TrackError {
             Self::Payloads(_) => write!(f, "the chunk's payloads don't decode"),
             Self::Samples(_) => write!(f, "the chunk's samples don't decode"),
             Self::FlagRuns(_) => write!(f, "the chunk's flag runs don't decode"),
+            Self::Levels(_) => write!(f, "the chunk's levels don't decode"),
             Self::NoShape => write!(f, "a series chunk of a track whose definition isn't held"),
             Self::NoSamples => write!(f, "a series chunk without samples"),
         }
@@ -110,6 +135,7 @@ impl core::error::Error for TrackError {
             Self::Payloads(e) => Some(e),
             Self::Samples(e) => Some(e),
             Self::FlagRuns(e) => Some(e),
+            Self::Levels(e) => Some(e),
             Self::NoShape | Self::NoSamples => None,
         }
     }
@@ -187,7 +213,9 @@ impl TrackItems {
         }
         let end = head.first_item.checked_add(u64::from(head.count));
         if let Some(next) = self.next_item {
-            if end.is_none_or(|e| e <= next) {
+            // a levels chunk may hold no change and still says how far the track is known
+            let is_quiet = head.kind == BlockKind::Levels && head.count == 0 && end == Some(next);
+            if end.is_none_or(|e| e <= next) && !is_quiet {
                 return Ok(());
             }
             let skipped = next.offset_to(head.first_item).unwrap_or(0);
@@ -204,6 +232,17 @@ impl TrackItems {
             .unwrap_or(0);
         match head.kind {
             BlockKind::Series => self.series(block, &head, defs, out)?,
+            BlockKind::Levels => {
+                if self.from_tick.is_none_or(|t| head.latest_end >= t) {
+                    out.push_back(TrackItem::Levels(Box::new(LevelsBlock {
+                        first: head.first_item,
+                        count: head.count,
+                        start: head.first_tick,
+                        end: head.latest_end,
+                        block: block.clone(),
+                    })));
+                }
+            }
             _ => self.events(&b, &head, skip, out)?,
         }
         self.next_item = end;

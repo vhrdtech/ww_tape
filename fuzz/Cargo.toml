@@ -240,3 +240,17 @@ path = "src/tape_bytes_hostile.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tape-levels"
+path = "src/tape_levels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tape-levels-hostile"
+path = "src/tape_levels_hostile.rs"
+test = false
+doc = false
+bench = false

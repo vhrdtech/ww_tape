@@ -945,7 +945,7 @@ impl<S: MapSource> MappedTape<S> {
         let b = Block::read_unverified(bytes).map_err(refused)?;
         let chunk = b
             .chunk()
-            .filter(|_| matches!(b.kind, BlockKind::Events | BlockKind::Series))
+            .filter(|_| b.kind.is_chunk())
             .ok_or(refused(BlockError::NotChunk))?;
         let segments = match self.segments.get(&offset) {
             Some(s) if s.same_crcs(&chunk) => Arc::clone(s),

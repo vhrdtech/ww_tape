@@ -8,6 +8,7 @@ mod grid;
 mod hostile;
 mod index;
 mod keyed;
+mod levels;
 mod payloads;
 mod reader;
 mod reclose;
@@ -32,6 +33,7 @@ pub use hostile::{
 pub use index::index;
 pub(crate) use keyed::torn_carry_inputs;
 pub use keyed::{keyed, keyed_hostile};
+pub use levels::{levels, levels_hostile};
 pub use payloads::payloads;
 pub use reader::reader;
 pub(crate) use reclose::carrying;
@@ -55,7 +57,7 @@ pub use times::times;
 pub type Target = fn(&[u8]);
 
 /// Every ww_tape fuzz target by its name in `fuzz/Cargo.toml`.
-pub const ALL: [(&str, Target); 32] = [
+pub const ALL: [(&str, Target); 34] = [
     ("tape-chunk", chunk),
     ("tape-index", index),
     ("tape-payloads", payloads),
@@ -88,6 +90,8 @@ pub const ALL: [(&str, Target); 32] = [
     ("tape-runs-hostile", runs_hostile),
     ("tape-bytes", bytes),
     ("tape-bytes-hostile", bytes_hostile),
+    ("tape-levels", levels),
+    ("tape-levels-hostile", levels_hostile),
 ];
 
 /// The target named `name`.
