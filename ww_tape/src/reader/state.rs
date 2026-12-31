@@ -710,7 +710,7 @@ impl<S: ByteSource> TapeReader<S> {
                 }
             }
         }
-        found.uncovered = uncovered(self.piece(i)?, 0..u64::MAX);
+        found.uncovered = self.uncovered(self.piece(i)?, 0..u64::MAX)?;
         if let Slot::Keyed { track, .. } = slot {
             found.not_carried = self.key_not_carried(i, track, &found)?;
         }
@@ -723,7 +723,7 @@ impl<S: ByteSource> TapeReader<S> {
         let candidates: Vec<&(IndexEntry, StateEntry)> = ix.of_slot(slot, offset).rev().collect();
         let mut found = self.first_good(i, &candidates)?;
         let from = found.item.as_ref().map_or(0, |s| s.offset);
-        found.uncovered = uncovered(self.piece(i)?, from..offset);
+        found.uncovered = self.uncovered(self.piece(i)?, from..offset)?;
         if let Slot::Keyed { track, .. } = slot {
             found.not_carried = self.key_not_carried(i, track, &found)?;
         }
@@ -744,7 +744,7 @@ impl<S: ByteSource> TapeReader<S> {
         let candidates: Vec<&(IndexEntry, StateEntry)> = ix.of_hash(hash).rev().collect();
         let mut found = self.first_good(i, &candidates)?;
         let from = found.item.as_ref().map_or(0, |s| s.offset);
-        found.uncovered = uncovered(self.piece(i)?, from..u64::MAX);
+        found.uncovered = self.uncovered(self.piece(i)?, from..u64::MAX)?;
         Ok(found)
     }
 
@@ -760,7 +760,7 @@ impl<S: ByteSource> TapeReader<S> {
     /// Whether the entries a lookup gave of piece `i` may lack a block that starts before `before`: its index doesn't
     /// cover a stretch there and no scan reached it. The newest record of a value found may then be an older one.
     pub(crate) fn misses_blocks(&self, i: usize, before: u64) -> R<bool, S> {
-        Ok(!uncovered(self.piece(i)?, 0..before).is_empty())
+        Ok(!self.uncovered(self.piece(i)?, 0..before)?.is_empty())
     }
 
     /// The index entries of the definitions of piece `i`, in file order, from the index alone.
@@ -818,7 +818,7 @@ impl<S: ByteSource> TapeReader<S> {
             }
         }
         let piece = self.piece(i)?;
-        out.uncovered = uncovered(piece, 0..offset);
+        out.uncovered = self.uncovered(piece, 0..offset)?;
         let head = self.head_of(piece)?;
         let (after_another, rows) = head.head.as_ref().map_or((false, &[][..]), |(h, rows)| {
             (h.prev.is_some(), rows.as_slice())
@@ -857,10 +857,13 @@ impl<S: ByteSource> TapeReader<S> {
                 ix.of_slot(slot, before).rev().collect();
             let found = self.first_good(i, &candidates)?;
             // a newer record may lie in a stretch no index covers
-            let known = |s: &StateItem| {
-                found.lost.is_empty() && uncovered(piece, s.offset..before).is_empty()
+            let known = match &found.item {
+                Some(s) if found.lost.is_empty() => {
+                    self.uncovered(piece, s.offset..before)?.is_empty()
+                }
+                _ => false,
             };
-            out.push((track, found.item.filter(known)));
+            out.push((track, found.item.filter(|_| known)));
         }
         Ok(out)
     }
@@ -926,7 +929,7 @@ impl<S: ByteSource> TapeReader<S> {
             }
         }
         let from = found.item.as_ref().map_or(0, |s| s.offset);
-        found.uncovered = uncovered(self.piece(i)?, from..offset);
+        found.uncovered = self.uncovered(self.piece(i)?, from..offset)?;
         found.not_carried = self.key_not_carried(i, track, &found)?;
         Ok(found)
     }
@@ -957,7 +960,7 @@ impl<S: ByteSource> TapeReader<S> {
                 }
             }
         }
-        out.uncovered = uncovered(self.piece(i)?, 0..before);
+        out.uncovered = self.uncovered(self.piece(i)?, 0..before)?;
         Ok(out)
     }
 
@@ -1047,7 +1050,7 @@ impl<S: ByteSource> TapeReader<S> {
                 }
             }
         }
-        out.uncovered = uncovered(self.piece(i)?, 0..offset);
+        out.uncovered = self.uncovered(self.piece(i)?, 0..offset)?;
         out.not_carried = self.keys_not_carried(i, track)?;
         Ok((out, deleted))
     }
@@ -1313,12 +1316,14 @@ fn is_key(item: &StateItem, key: &[u8]) -> bool {
 }
 
 /// The stretches of `stretch` (offsets in piece `p`) that `p`'s index doesn't cover: the gaps a scan read past, those a
-/// damaged index left, what lies past a cut, and a place past the piece's end (`u64::MAX` stands for its end).
-fn uncovered(p: &PieceInfo, stretch: Range<u64>) -> Vec<Range<u64>> {
+/// damaged index left, those its writer couldn't read, what lies past a cut, and a place past the piece's end
+/// (`u64::MAX` stands for its end).
+pub(super) fn uncovered(p: &PieceInfo, stretch: Range<u64>) -> Vec<Range<u64>> {
     let mut out: Vec<Range<u64>> = p
         .gaps
         .iter()
         .chain(p.index_gaps())
+        .chain(p.unlisted())
         .map(|(at, len)| {
             let from = at.saturating_sub(p.start);
             from..from.saturating_add(*len)

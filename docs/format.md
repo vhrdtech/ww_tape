@@ -1312,6 +1312,18 @@ A track without a row in such a head may have keys in the pieces before. This ha
 defined after the damage never reads whole in a piece alone, for the rest of the chain. Its definition may lie in
 the damaged bytes with older keys, so a new track and a lost one look the same.
 
+The bit also tells a reader of the piece itself that the index leaves something out. A lookup in a closed piece with
+the bit reads the bytes that no entry lists, once. It names the stretches that hold no good block in `uncovered`. Where
+the index itself doesn't read, it names the whole piece up to its close.
+
+Two kinds of stretch hold no record and are not named:
+
+- a damaged block that a later index block or close names;
+- a torn end behind its pad.
+
+Without this look an older record reads as the newest one: a reader of version 0.35.0 or older gives it as whole.
+Only the bit warns there.
+
 ### 5.5 Deferred blocks {#deferred-blocks}
 
 `TapeWriter::defer_block` puts the definitions of a deferred block when the block is deferred, and places the block

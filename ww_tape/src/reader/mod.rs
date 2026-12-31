@@ -57,6 +57,7 @@ mod runs;
 mod state;
 mod stretches;
 mod unknown_final;
+mod unlisted;
 mod verify;
 pub use grid::GridTile;
 pub use index_loss::IndexLoss;
@@ -430,6 +431,8 @@ pub struct PieceInfo {
     /// The entries of a closed piece found without a final index block that doesn't read, once a lookup met it; None
     /// inside when each index block reads
     recovered: Kept<Option<index_loss::Recovered>>,
+    /// The stretches its writer couldn't read and its index doesn't list, once a lookup looked for them
+    unlisted: Kept<Vec<(u64, u64)>>,
 }
 
 /// A close record of a piece with its rows, offset and tail.
@@ -574,6 +577,7 @@ impl PieceInfo {
             close_end,
             final_heads: _,
             recovered,
+            unlisted,
         } = self;
         Self {
             start: *start,
@@ -600,6 +604,7 @@ impl PieceInfo {
             close_end: *close_end,
             final_heads: Kept::default(),
             recovered: recovered.clone(),
+            unlisted: unlisted.clone(),
         }
     }
 
@@ -657,6 +662,7 @@ impl PieceInfo {
             close_end: None,
             final_heads: Kept::default(),
             recovered: Kept::default(),
+            unlisted: Kept::default(),
         }
     }
 
@@ -1968,7 +1974,11 @@ impl<S: ByteSource> TapeReader<S> {
     /// that overlap, but for a block's state records, are refused ([IndexError::BadEntries]): from a final index,
     /// checkpoints or a scan alike.
     pub fn entries(&self, i: usize) -> R<Vec<IndexEntry>, S> {
-        let p = self.piece(i)?;
+        self.entries_in(self.piece(i)?)
+    }
+
+    /// [Self::entries] of piece `p`.
+    fn entries_in(&self, p: &PieceInfo) -> R<Vec<IndexEntry>, S> {
         let out = self.by_index(
             p,
             |held| Ok(held.to_vec()),

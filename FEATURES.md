@@ -478,6 +478,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - A state track's newest item is carried beside its definition.
 - After a resume too: the item is read from before the close of the piece resumed, or from the pieces before it.
 - Bytes that no block or entry explains leave every plain state item unknown to a resumed writer until its next put.
+- A lookup in the piece closed after them names those bytes (`uncovered`), for items, definitions and keys.
 - Lives in: `ww_tape::writer::carried`.
 - Tested: golden files `v1-not-carried.hex`, `v1-carried-state.hex`; `quiet.rs`, `state_carry.rs`, `gap_resume.rs`; bench `carried`.
 - Docs: [The definitions a new piece carries](docs/carried_definitions.md),

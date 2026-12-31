@@ -5,7 +5,7 @@ use ww_tape::{
     ChainOptions, ChainPiece, MemPieces, PieceChain, PieceTapes, Slot, TapeReader, TapeSink,
 };
 
-use crate::keyed::{PLAIN, defs};
+use crate::keyed::{KEYED, PLAIN, defs};
 use crate::keyed_carry::{
     OWNER, blocks_of, boundaries, checkpointed, flip, piece_bytes, wide_options,
 };
@@ -240,11 +240,13 @@ fn unclosed(cut: bool) -> MemPieces {
     let mut chain = PieceChain::create_on(mem.clone(), OWNER, 0, &[], checkpointed()).unwrap();
     let mut block = 0;
     put(&mut chain, 1, b"idle");
+    chain.put_key(&defs(), KEYED, 1, b"/a", b"old").unwrap();
     if cut {
         chain.cut_now(&defs()).unwrap();
     }
     let key = u64::from(cut);
     to_checkpoint(&mut chain, &mem, key, &mut block, 1);
+    chain.put_key(&defs(), KEYED, 2, b"/a", b"new").unwrap();
     assert!(chain.put(&labeled("renamed"), PLAIN, 2, b"run").unwrap());
     to_checkpoint(&mut chain, &mem, key, &mut block, 3);
     mem
@@ -259,20 +261,49 @@ fn newest(mem: &MemPieces, slot: Slot) -> (Option<ww_tape::reader::StateItem>, b
     (found.item, whole)
 }
 
+/// The last piece of `mem` gives the item, the label and the key put last, or tells that a newer one may be lost.
+fn tells(mem: &MemPieces, what: &str) {
+    let (item, whole) = newest(mem, Slot::State { track: PLAIN });
+    let new = item.is_some_and(|s| s.item == b"run");
+    assert!(new || !whole, "an older item told as the newest: {what}");
+    let (label, whole) = newest(mem, Slot::Track { number: PLAIN });
+    let new = label.is_some_and(|s| is_renamed(&s.item));
+    assert!(new || !whole, "an older label told as the newest: {what}");
+    let (_, bytes) = last_tape(mem);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let keys = r
+        .keys_at(r.pieces().len() - 1, KEYED, b"", u64::MAX)
+        .unwrap();
+    let new = keys
+        .items
+        .values()
+        .any(|s| s.keyed().unwrap().value == Some(b"new"));
+    assert!(
+        new || !keys.is_whole(),
+        "an older key told as whole: {what}"
+    );
+}
+
+/// Whether the definition `item` is the one [labeled] "renamed".
+fn is_renamed(item: &[u8]) -> bool {
+    item.windows(7).any(|w| w == b"renamed")
+}
+
 /// Each block of an unclosed piece damaged in turn, alone and with the checkpoint that lists it: a reader never gives
-/// an older item without telling of the damage, and the cut after a resume carries the newest item or none, never an
-/// older one. The older item and the older definition put again after the damage are written.
+/// an older item, definition or key without telling of the damage, also once the piece is resumed and closed. The cut after a resume carries the newest item or none, and the copies
+/// a close writes are of the newest records, never of older ones. The older item and the older definition put again after the damage are written.
 #[test]
 fn a_damaged_block_of_an_unclosed_piece_brings_back_no_older_item() {
     const ITEM: Slot = Slot::State { track: PLAIN };
     const NAME: Slot = Slot::Track { number: PLAIN };
-    let (mut kept, mut lost, mut refused) = (0, 0, 0);
+    let (mut kept, mut lost, mut refused, mut copies) = (0, 0, 0, 0);
     for (cut, unlisted) in [(false, false), (false, true), (true, false), (true, true)] {
         let mem = unclosed(cut);
         let (key, bytes) = last_tape(&mem);
         let checkpoints = blocks_of(&bytes, ww_tape::BlockKind::Index);
         let run = usize::try_from(newest(&mem, ITEM).0.unwrap().offset).unwrap();
         assert!(checkpoints[0] < run && run < checkpoints[1]);
+        let end = bytes.len() as u64;
         let mut all = boundaries(&bytes);
         all.pop();
         for at in all {
@@ -293,9 +324,33 @@ fn a_damaged_block_of_an_unclosed_piece_brings_back_no_older_item() {
                 refused += 1;
                 continue;
             };
-            let (found, whole) = newest(&mem, ITEM);
-            if found.is_none_or(|s| s.item != b"run") {
-                assert!(!whole, "an older item told as the newest: {what}");
+            tells(&mem, &format!("resumed, {what}"));
+            {
+                let mem = damaged();
+                let (chain, _) =
+                    PieceChain::resume_on(mem.clone(), OWNER, 0, checkpointed()).unwrap();
+                chain.close().unwrap();
+                tells(&mem, &format!("closed, {what}"));
+                // damage before the newest item leaves it known
+                let (item, whole) = newest(&mem, ITEM);
+                let known = whole && item.is_some_and(|s| s.item == b"run");
+                assert!(known || at >= run, "closed, {what}");
+            }
+            {
+                let mem = damaged();
+                // every first copy is due at the close
+                let mut o = checkpointed();
+                o.writer.near.copy_first = exact_units::Bytes::new(1);
+                let (chain, _) = PieceChain::resume_on(mem.clone(), OWNER, 0, o).unwrap();
+                chain.close().unwrap();
+                tells(&mem, &format!("closed with copies, {what}"));
+                let copied = |slot| newest(&mem, slot).0.filter(|s| s.offset >= end);
+                let item = copied(ITEM);
+                assert!(item.as_ref().is_none_or(|s| s.item == b"run"), "{what}");
+                let name = copied(NAME);
+                let new = name.as_ref().is_none_or(|s| is_renamed(&s.item));
+                assert!(new, "a copy of the older label: {what}");
+                copies += usize::from(item.is_some() && name.is_some());
             }
             chain.cut_now(&defs()).unwrap();
             let pieces = chain.close().unwrap();
@@ -316,8 +371,7 @@ fn a_damaged_block_of_an_unclosed_piece_brings_back_no_older_item() {
             let (item, _) = newest(&mem, ITEM);
             assert_eq!(item.unwrap().item, b"idle", "{what}");
             let (name, _) = newest(&mem, NAME);
-            let name = name.unwrap().item;
-            let renamed = name.windows(7).any(|w| w == b"renamed");
+            let renamed = is_renamed(&name.unwrap().item);
             assert!(!renamed, "the label put last isn't the newest: {what}");
             chain.cut_now(&defs()).unwrap();
             let pieces = chain.close().unwrap();
@@ -325,7 +379,8 @@ fn a_damaged_block_of_an_unclosed_piece_brings_back_no_older_item() {
             assert_eq!(unknown(&pieces), 0, "{what}");
         }
     }
-    eprintln!("kept {kept}, lost {lost}, refused {refused}");
+    eprintln!("kept {kept}, lost {lost}, refused {refused}, with copies {copies}");
     assert!(kept > 0, "no damage left the item known");
     assert!(lost > 2, "no damage hid the item");
+    assert!(copies > 0, "no close copied the newest records");
 }

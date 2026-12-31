@@ -3,6 +3,7 @@
 
 use std::io::Write as _;
 
+use ww_tape::Slot;
 use ww_tape::{
     Block, BlockKind, Definitions, FileBlocks, FileError, GroupItem, GroupPut, Layout, MemError,
     MemPieces, MemSink, PieceTapes, Recovery, Resumed, SyncPolicy, TapeReader, TapeSink,
@@ -322,6 +323,11 @@ fn a_state_item_stays_known_past_a_pad() {
             let erased = on_sector && end <= resumed.padded_to.unwrap();
             write(&mut w, [2]);
             let bytes = crashed(&w);
+            let (over, _) = resume_refusing(&bytes, layout).unwrap();
+            let done = closed(over);
+            let r = TapeReader::open(&done[..]).unwrap();
+            let found = r.state_at(0, Slot::State { track }, u64::MAX).unwrap();
+            assert_eq!(found.is_whole(), !erased, "{what}: read once closed");
             let (mut again, _) = resume_refusing(&bytes, layout).unwrap();
             for w in [&mut w, &mut again] {
                 let written = w.put(&defs, track, 3, &[7; 40]).unwrap();

@@ -76,6 +76,8 @@
 
 mod pad;
 
+pub(crate) use pad::torn_and_padded;
+
 use alloc::borrow::ToOwned;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -85,6 +87,7 @@ use core::ops::Range;
 
 use super::{InputError, ResumeError, TapeWriter, WriteError, WriterOptions};
 use crate::index::{IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural};
+use crate::piece::named::NamedBlocks;
 use crate::piece::rows::CloseRows;
 use crate::piece::{
     AppendHead, Close, CloseBlock, CloseReason, PieceHeadBlock, TAIL_LEN, Tail, TrackRange,
@@ -1227,8 +1230,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let start = base.map_or(0, |b| b.close_at);
         let mut hash = blake3::Hasher::new();
         let mut walked: Vec<Walk> = Vec::new();
-        // where the index blocks lie that the good index blocks after them name
-        let mut indexes = alloc::collections::BTreeSet::new();
+        let mut names = NamedBlocks::default();
         let mut pos = start;
         let tries = walk_piece(
             start,
@@ -1241,7 +1243,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 let (len, good) = match s {
                     Walked::Block(b) => {
                         hash_block(&mut hash, b, None);
-                        indexes.extend(index_before(b));
+                        names.saw(b);
                         (wide(b.len()), true)
                     }
                     Walked::Raw(r) => {
@@ -1351,9 +1353,15 @@ impl<S: TapeSink> TapeWriter<S> {
                 // what a crash left of an append, and the pad behind it, was never part of the piece
                 let torn = pad::torn_and_padded(&w.sink, done, s.end(), &options.layout)?;
                 // nor does a damaged index block hold a record
-                let index = indexes.contains(&done)
-                    && header_step(&w.sink, done, s.end())?.is_some_and(|b| b.end() == s.end());
-                w.replay_junk(&Step::junk(done, s.end()), !torn && !index, &mut buf)?;
+                let len = s.end().saturating_sub(done);
+                let mut header = [0u8; HEADER_LEN];
+                let n = usize::try_from(len).map_or(HEADER_LEN, |n| n.min(HEADER_LEN));
+                let header = header.get_mut(..n).unwrap_or_default();
+                w.sink
+                    .read_at(done, header)
+                    .map_err(sink_err("reading back a damaged header"))?;
+                let damage = !torn && !names.explains(done, len, header);
+                w.replay_junk(&Step::junk(done, s.end()), damage, &mut buf)?;
             }
         }
         // a group the replay leaves open is no group a reader takes whole
@@ -1735,15 +1743,6 @@ fn read_layout<S: TapeSink>(
         gap_max: u64::from(options.layout.gap_max.get()),
     };
     Ok((layout, p.cut, base))
-}
-
-/// Where the index block before the one in the good block `bytes` starts, when it is one and names one.
-fn index_before(bytes: &[u8]) -> Option<u64> {
-    if bytes.get(5).copied().map(BlockKind::from_u8) != Some(BlockKind::Index) {
-        return None;
-    }
-    let block = Block::read(bytes).ok()?;
-    IndexBlock::read(&block).ok()?.prev()
 }
 
 /// The block at `at` in `src` as its header says, when it ends by `end`.

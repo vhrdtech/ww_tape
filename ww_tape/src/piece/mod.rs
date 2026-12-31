@@ -176,6 +176,8 @@ use crate::index::{IndexError, IndexKind, NONE, Rows, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
 
 #[cfg(feature = "alloc")]
+pub(crate) mod named;
+#[cfg(feature = "alloc")]
 pub(crate) mod rows;
 mod wire;
 use wire::{

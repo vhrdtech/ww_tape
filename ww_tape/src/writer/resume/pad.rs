@@ -174,7 +174,7 @@ pub(super) fn torn_end_padded<S: TapeSink>(
 /// Whether the bytes of `src` from `from` to `to`, where a good block or the end of the piece follows, are torn ends a
 /// resume wrote on behind in a `layout` with gaps, each before its pad, and not damage. Where a block's last sectors
 /// read as a pad does (FFh, an erased flash) up to a block on a resume place, it is taken for damage.
-pub(super) fn torn_and_padded<S: TapeSink>(
+pub(crate) fn torn_and_padded<S: TapeSink>(
     src: &S,
     from: u64,
     to: u64,
