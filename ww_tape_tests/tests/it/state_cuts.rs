@@ -206,6 +206,12 @@ fn a_track_new_since_a_close_is_carried_after_a_crash() {
     check_both(&["aLCb", "aLbCc", "aLCbC."]);
 }
 
+/// A crash right after a cut, then a close without a put: the piece has its keys all the same.
+#[test]
+fn a_piece_closed_after_a_crash_in_its_carry_has_its_keys() {
+    check_both(&["aCLRb", "aCLR.", "aCLLR."]);
+}
+
 /// A tape 0.35.0 left with a piece that doesn't carry its keys and holds the newer value in its first group.
 #[test]
 fn a_stored_piece_without_its_keys_keeps_its_newer_value() {

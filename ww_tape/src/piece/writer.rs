@@ -13,7 +13,7 @@ use super::{
     TrackStart, UnitHash,
 };
 use crate::index::{IndexEntry, IndexError, TrackIdent};
-use crate::reader::{ByteSource, TapeReader};
+use crate::reader::{ByteSource, ReadError, TapeReader};
 use crate::sink::{PieceStore, TapeSink, sink_err};
 use crate::writer::grids::Grids;
 use crate::writer::kept::Kept;
@@ -124,6 +124,9 @@ pub struct PieceChain<T: PieceStore> {
     closed: Vec<ChainPiece<T::Key>>,
     /// Pieces removed whose tapes are still in the store, by sequence number: taken out at the next removal
     left: Vec<ChainPiece<T::Key>>,
+    /// The definitions of the piece before in the one tape of a chain, read by a resume that found the last piece
+    /// without the carry of its cut ([Self::put_lost_carry]): the writer holds the tape from then on
+    before: Option<Definitions>,
 }
 
 /// Options of a new [PieceChain].
@@ -174,6 +177,7 @@ impl<T: PieceStore> PieceChain<T> {
             seq: 0,
             closed: Vec::new(),
             left: Vec::new(),
+            before: None,
         })
     }
 
@@ -349,6 +353,7 @@ impl<T: PieceStore> PieceChain<T> {
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left,
+                before: None,
             },
             resumed,
         ))
@@ -371,7 +376,7 @@ impl<T: PieceStore> PieceChain<T> {
         let size = sink
             .size()
             .map_err(crate::sink::sink_err("reading the length to resume"))?;
-        let (mut closed, numbers) = closed_in(&sink, &key)?;
+        let (mut closed, numbers, before) = closed_in(&sink, &key)?;
         // a last piece the chain doesn't go on from is written on, after its last close record
         if closed.last().is_some_and(|(_, last)| !last.continued) {
             closed.pop();
@@ -446,6 +451,7 @@ impl<T: PieceStore> PieceChain<T> {
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left: Vec::new(),
+                before,
             },
             resumed,
         ))
@@ -1031,6 +1037,28 @@ impl<T: PieceStore> PieceChain<T> {
         Ok(())
     }
 
+    /// Put the carry a crash took from the piece being written, when no call did, from the definitions of the piece
+    /// before: of a tape of its own they are read here, so a resume reads no definition for it.
+    fn put_lost_carry(&mut self) -> Result<(), WriteError<T::Error>> {
+        let Some(w) = self.writer.as_mut().filter(|w| w.lacks_carry()) else {
+            return Ok(());
+        };
+        let before = match (self.pieces, self.closed.last()) {
+            (PieceTapes::Each, Some(done)) => self
+                .store
+                .closed(&done.tape)
+                .map_err(sink_err("opening a closed piece"))?
+                .map(|src| definitions_in(&TapeReader::open(&src).map_err(WriteError::Read)?, 0))
+                .transpose()?
+                .flatten(),
+            _ => self.before.take(),
+        };
+        match before {
+            Some(defs) => w.put_lost_carry(&defs),
+            None => Ok(()),
+        }
+    }
+
     /// Take the pieces [Self::left] out of the store, oldest first, up to the first the store fails to take: it and
     /// those after it stay left, and are named with the store's error. In a chain in one tape they go as its front.
     fn take_out(&mut self) -> Option<LeftIn<T>> {
@@ -1080,6 +1108,7 @@ impl<T: PieceStore> PieceChain<T> {
         if let Some(w) = self.writer.as_mut() {
             w.flush_deferred()?;
         }
+        self.put_lost_carry()?;
         let tape = self.tape_of(self.seq);
         let piece = self
             .writer
@@ -1364,7 +1393,8 @@ fn too_many<E>() -> WriteError<E> {
 
 /// The closed pieces at the start of the tape `key` in `sink`, in order, read from their tails: every piece but
 /// an unclosed last one. A piece without its end before another is refused. With them the numbers of every piece,
-/// an unclosed last one's up to its last close.
+/// an unclosed last one's up to its last close, and the definitions of the last closed piece when the piece after it
+/// lacks the carry of its cut.
 fn closed_in<S: TapeSink, K: Clone>(
     sink: &S,
     key: &K,
@@ -1388,10 +1418,33 @@ fn closed_in<S: TapeSink, K: Clone>(
         closed.push((ChainPiece { tape, piece }, last));
     }
     // an unclosed last piece written on after a close: its resume reads only what follows that close
-    if done < pieces.len() {
+    let lacks_carry = if done < pieces.len() {
         numbers.take(&reader, done)?;
-    }
-    Ok((closed, numbers))
+        reader.head(done).map_err(WriteError::Read)?.head.is_none()
+            || reader.is_head_alone(done).map_err(WriteError::Read)?
+    } else {
+        closed.last().is_some_and(|(_, last)| last.continued)
+    };
+    let before = match done.checked_sub(1) {
+        Some(last) if lacks_carry => definitions_in(&reader, last)?,
+        _ => None,
+    };
+    Ok((closed, numbers, before))
+}
+
+/// The definitions piece `i` of `reader` holds at its end; None when they don't read as a batch a writer may hold.
+fn definitions_in<B: ByteSource>(
+    reader: &TapeReader<B>,
+    i: usize,
+) -> Result<Option<Definitions>, WriteError<B::Error>> {
+    let found = match reader.definitions_at(i, u64::MAX) {
+        Ok(found) => found,
+        Err(e @ ReadError::Source(_)) => return Err(WriteError::Read(e)),
+        Err(_) => return Ok(None),
+    };
+    let mut defs = Definitions::new();
+    let taken = defs.take_items(found.items.values().map(|s| s.item.as_slice()));
+    Ok(taken.is_ok().then_some(defs))
 }
 
 /// The keys and plain items `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't
@@ -1413,8 +1466,9 @@ fn kept_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
 /// A closed piece of a chain, and what the piece after it starts from.
 type Done<K> = (ChainPiece<K>, LastPiece);
 
-/// The closed pieces of a tape of pieces, and the numbers of every piece in it ([closed_in]).
-type ClosedIn<K> = (Vec<Done<K>>, ChainNumbers);
+/// The closed pieces of a tape of pieces, the numbers of every piece in it, and the definitions of the last closed one
+/// ([closed_in]).
+type ClosedIn<K> = (Vec<Done<K>>, ChainNumbers, Option<Definitions>);
 
 /// Each track's last chunk in a piece, by its entry.
 type LastChunks = BTreeMap<TrackIdent, IndexEntry>;

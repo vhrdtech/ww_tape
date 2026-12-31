@@ -528,6 +528,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   (`DescribeError::KeyCollision`).
 - A resume tells the first group of puts after a cut from the cut's carry; a carried record is stale only behind a later
   one.
+- The end of a piece puts the carry again that a crash took and no call put.
 - Lives in: `ww_tape::writer::keyed`, `ww_tape::state`, `ww_tape::reader::state`.
 - Tested: golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; `keyed.rs`, `keyed_carry.rs`, `keyed_carry_torn.rs`,
   `keyed_groups.rs`, `state_cuts.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.

@@ -29,6 +29,7 @@ benchmarks, golden files and book pages.
 - A long item put with a use no longer brings the copies of definitions right behind them (TRACK-12).
 - A resume keeps the first group of puts after a cut, never an older value called whole (TRACK-8).
 - A keyed track first put after a close keeps its keys whole through a crash and a cut (TRACK-8).
+- A piece ended right after a crash in its cut holds the definitions, state and keys again (TRACK-5, TRACK-8).
 
 ### Changed
 

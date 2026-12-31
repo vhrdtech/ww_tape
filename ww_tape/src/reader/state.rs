@@ -1085,6 +1085,16 @@ impl<S: ByteSource> TapeReader<S> {
         })
     }
 
+    /// Whether piece `i`, unclosed, holds nothing a resume keeps but its head: every block after it belongs with a next
+    /// one that isn't there or doesn't read, its carry among them, or is of a close a crash tore.
+    pub(crate) fn is_head_alone(&self, i: usize) -> R<bool, S> {
+        let p = self.piece(i)?;
+        let end = self.head_run_end(i, u64::MAX, |b| {
+            b.flags & crate::FLAG_WITH_NEXT != 0 || crate::index::is_structural(b.kind)
+        })?;
+        Ok(end >= p.end.saturating_sub(p.start))
+    }
+
     /// Where the blocks right after piece `i`'s head that `run` takes end, see [Self::carry_end].
     fn head_run_end(&self, i: usize, limit: u64, run: impl Fn(&Block<'_>) -> bool) -> R<u64, S> {
         let p = self.piece(i)?;

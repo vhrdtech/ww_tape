@@ -1229,7 +1229,8 @@ value, in key order. Blocks of keyed puts hold them, each at most `CARRIED_BLOCK
 blocks. A deleted key is not carried.
 
 The carry belongs with the first block of data
-(`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again.
+(`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again. So does the end of a piece that
+no call followed.
 
 The next head marks the track's row `TrackStart::keys_carried` (row flag bit 2) when the writer knew every live key.
 It knows them when it saw every record of the track since its first. It sees them in this piece, in the carry of the

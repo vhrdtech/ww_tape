@@ -2047,6 +2047,26 @@ impl<S: TapeSink> TapeWriter<S> {
         self.put_carried(&blocks)
     }
 
+    /// Whether the piece still lacks the carry its head promises: a crash took it, and no call put it again.
+    pub(crate) fn lacks_carry(&self) -> bool {
+        self.carried_due
+    }
+
+    /// Put the carry the piece lacks ([Self::lacks_carry]) before its end, from `defs`: those of a cut, or at a close
+    /// the definitions of the piece before. Definitions that don't hold a keyed track of the head, or keys not known, leave the piece without it: a
+    /// reader names its keys as not carried.
+    pub(crate) fn put_lost_carry(
+        &mut self,
+        defs: &Definitions,
+    ) -> Result<(), WriteError<S::Error>> {
+        match self.carry_head(defs) {
+            Err(WriteError::Resume(
+                ResumeError::KeysUndefined { .. } | ResumeError::KeysUnknown { .. },
+            )) => Ok(()),
+            r => r,
+        }
+    }
+
     /// Put `blocks`, the definitions of the tracks the piece head carries, after the layout and the producer, every
     /// one of them, each block as it is, belonging with the next block.
     fn put_carried(&mut self, blocks: &[Vec<Candidate<'_>>]) -> Result<(), WriteError<S::Error>> {
@@ -4320,6 +4340,12 @@ impl<S: TapeSink> TapeWriter<S> {
     fn next_rows(mut self, defs: &Definitions) -> Result<(Self, NextRows), CutError<S>> {
         // the next piece starts from every key known
         self.load_keys(defs, true);
+        // the piece keeps the carry a crash took from it, as if nothing had been lost
+        if self.lacks_carry()
+            && let Err(e) = self.put_lost_carry(defs)
+        {
+            return Err(self.refuse(e));
+        }
         let Some((head, starts)) = self.head.as_ref() else {
             return Err(self.refuse(WriteError::Index(IndexError::Invalid(
                 "a cut needs a piece head",
