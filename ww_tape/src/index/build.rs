@@ -562,6 +562,15 @@ impl Indexer {
         self.last_checkpoint = checkpoint;
     }
 
+    /// The bytes before the place `at` hold damage up to a close whose final index doesn't read: the next checkpoint
+    /// points at `at`, where no index block reads, so a reader's walk back stops and scans what is before. The next
+    /// final index lists every block since the last close whose index read ([Self::closed]), and points at that one.
+    pub(crate) fn broken_at(&mut self, at: u64) {
+        self.pending.clear();
+        self.since = 0;
+        self.chained = Some(at);
+    }
+
     /// The final index block the next close's final index points back at: the last one of the close the writer went
     /// on after.
     pub(crate) fn final_before(&self) -> Option<u64> {
