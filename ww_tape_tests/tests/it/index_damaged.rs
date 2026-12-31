@@ -319,6 +319,37 @@ fn the_scan_is_short_and_runs_once() {
     assert_eq!(src.1.get(), before, "the entries are held");
 }
 
+/// A page listed before is read without its reader, its piece kept without entries: a damaged index costs it nothing, with
+/// one scan for all the pages, also where the head of the index is lost and its pages come from what was found.
+#[test]
+fn a_page_reads_long_after_its_reader() {
+    let bytes = closed(&options(Layout::UNALIGNED, true), 2, 200);
+    let (from, to) = finals(&bytes)[1];
+    for at in [from + 40, to - 200] {
+        let mut bad = bytes.clone();
+        bad[at] ^= 0x55;
+        let (pages, piece) = {
+            let r = TapeReader::open(&bad[..]).unwrap();
+            let pages = r.piece_pages(0).unwrap();
+            (pages, r.pieces()[0].without_entries())
+        };
+        let src = Counted(&bad, std::cell::Cell::new(0));
+        let read = |p: &ww_tape::IndexPage| p.read_entries(&src, &piece).unwrap();
+        let mut got: Vec<IndexEntry> = pages.iter().flat_map(read).collect();
+        got.sort_by_key(|e| e.offset);
+        let whole = TapeReader::open(&bytes[..]).unwrap().entries(0).unwrap();
+        assert_eq!(unhashed(got), unhashed(whole), "a byte at {at}");
+        assert!(piece.index_loss().unwrap().is_whole());
+        let first = src.1.replace(0);
+        for p in &pages {
+            read(p);
+        }
+        // of a lost head they were found before the pages were given, else at the first page that doesn't read
+        assert_eq!(first == 0, at == from + 40);
+        assert!(src.1.get() <= first / 2, "found once: {first}");
+    }
+}
+
 /// A closed piece with puts of `A`, then of `B`, to state track 5, whose final index and a block between the two puts
 /// are damaged: the scan finds `A`, and not `B`.
 fn value_in_the_lost_stretch() -> Vec<u8> {

@@ -73,9 +73,24 @@ fn a_closed_piece_reads_a_track_a_page_at_a_time() {
     assert_eq!(r.track_pages(0, chunk_id(0)).unwrap().len(), 2);
 }
 
-/// A flipped bit in one page's entries refuses that page alone: the other pages read, and so do the rows.
+/// `bytes` with a block damaged that its index lists and no checkpoint does, so a scan ends there.
+fn end_the_scan(bytes: &mut [u8]) {
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let start = r.pieces()[0].start;
+    let entries = r.entries(0).unwrap();
+    let hit = entries
+        .iter()
+        .rfind(|e| e.kind == ww_tape::BlockKind::Events)
+        .unwrap();
+    let at = start + hit.offset + 33;
+    drop(r);
+    bytes[at as usize] ^= 1;
+}
+
+/// A flipped bit in one page's entries costs that page alone: the other pages read, and so do the rows. Its entries are
+/// found by a scan, and where that doesn't reach every block the page is refused.
 #[test]
-fn a_damaged_page_is_refused_alone() {
+fn a_damaged_page_is_found_again_or_refused_alone() {
     let good = write(true);
     let r = TapeReader::open(&good[..]).unwrap();
     let track = chunk_id(1);
@@ -86,23 +101,27 @@ fn a_damaged_page_is_refused_alone() {
     let needle = entries[3].offset.to_le_bytes();
     let at = (start + ix) as usize;
     let hit = at + good[at..].windows(8).position(|w| w == needle).unwrap();
+    let offsets = |e: &[ww_tape::index::IndexEntry]| e.iter().map(|e| e.offset).collect::<Vec<_>>();
     let mut bytes = good.clone();
-    bytes[hit] ^= 1;
-    let r = TapeReader::open(&bytes[..]).unwrap();
-    let pages = r.track_pages(0, track).unwrap();
-    assert_eq!(pages.len(), 4, "the rows read without the entries");
-    for (k, page) in pages.iter().enumerate() {
-        let got = page.read_entries(r.source(), &r.pieces()[0]);
-        if k == 1 {
-            assert!(got.is_err(), "the damaged page");
-        } else {
-            assert_eq!(got.unwrap(), entries[k * 3..k * 3 + page.count]);
+    for scanned in [false, true] {
+        bytes.copy_from_slice(&good);
+        if !scanned {
+            end_the_scan(&mut bytes);
+        }
+        bytes[hit] ^= 1;
+        let r = TapeReader::open(&bytes[..]).unwrap();
+        let pages = r.track_pages(0, track).unwrap();
+        assert_eq!(pages.len(), 4, "the rows read without the entries");
+        for (k, page) in pages.iter().enumerate() {
+            let got = page.read_entries(r.source(), &r.pieces()[0]);
+            match (k, scanned) {
+                (1, false) => assert!(got.is_err(), "the damaged page"),
+                (1, true) => assert_eq!(offsets(&got.unwrap()), offsets(&entries[3..6])),
+                _ => assert_eq!(got.unwrap(), entries[k * 3..k * 3 + page.count]),
+            }
         }
     }
-    // the reader finds its blocks without it
-    let offsets = |e: &[ww_tape::index::IndexEntry]| e.iter().map(|e| e.offset).collect::<Vec<_>>();
-    let found = r.page_entries(0, &pages[1]).unwrap();
-    assert_eq!(offsets(&found), offsets(&entries[3..6]));
+    let r = TapeReader::open(&bytes[..]).unwrap();
     let whole = r.track_entries(0, track).unwrap();
     assert_eq!(offsets(&whole), offsets(&entries), "the whole list");
 }
@@ -241,12 +260,13 @@ fn a_span_names_a_damaged_page() {
     }
     let (at, n) = spans[2];
     let mut bytes = good.clone();
+    end_the_scan(&mut bytes);
     bytes[(start + at + n / 2) as usize] ^= 1;
     let r = TapeReader::open(&bytes[..]).unwrap();
     let pages = r.track_pages(0, chunk_id(1)).unwrap();
     let damaged: Vec<_> = pages
         .iter()
-        .filter(|p| p.read_entries(r.source(), &r.pieces()[0]).is_err())
+        .filter(|p| r.page_entries(0, p).is_err())
         .map(|p| p.span().unwrap())
         .collect();
     assert_eq!(damaged, [(at, n)]);

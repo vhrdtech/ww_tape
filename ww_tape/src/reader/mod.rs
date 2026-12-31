@@ -547,6 +547,7 @@ impl PieceInfo {
 
     /// The piece as found, without the index entries its scan or checkpoints gave, which are not copied: what a
     /// caller keeps that holds the entries elsewhere or needs none. A scanned piece's entries are most of what it holds.
+    /// What was found without a damaged final index stays ([Self::index_loss]): it is not found twice.
     pub fn without_entries(&self) -> Self {
         let Self {
             start,
@@ -572,7 +573,7 @@ impl PieceInfo {
             in_force,
             close_end,
             final_heads: _,
-            recovered: _,
+            recovered,
         } = self;
         Self {
             start: *start,
@@ -598,7 +599,7 @@ impl PieceInfo {
             in_force: in_force.clone(),
             close_end: *close_end,
             final_heads: Kept::default(),
-            recovered: Kept::default(),
+            recovered: recovered.clone(),
         }
     }
 
@@ -892,6 +893,23 @@ impl<S: ByteSource> TapeReader<S> {
         Self::open_with(src, OpenOptions::default())
     }
 
+    /// A reader of `src` that knows none of its pieces: what reads a piece found before.
+    fn over(src: S) -> R<Self, S> {
+        let options = OpenOptions::default();
+        let len = src.size().map_err(ReadError::Source)?;
+        let front = src.start().map_err(ReadError::Source)?.min(len);
+        let check_payloads = options.check_payloads.checks(&src);
+        Ok(Self {
+            src,
+            len,
+            front,
+            check_payloads,
+            pieces: Vec::new(),
+            state_read_max: options.state_read_max.get(),
+            states: state::StateCache::new(crate::cap_usize(options.state_cache_max.get())),
+        })
+    }
+
     /// Find the pieces of `src` as `options` say.
     ///
     /// # Panics
@@ -909,18 +927,11 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// [Self::open_with], the rows of a short close as its record holds them.
     fn find_pieces(src: S, options: OpenOptions) -> R<Self, S> {
-        let len = src.size().map_err(ReadError::Source)?;
-        let front = src.start().map_err(ReadError::Source)?.min(len);
-        let check_payloads = options.check_payloads.checks(&src);
-        let mut r = Self {
-            src,
-            len,
-            front,
-            check_payloads,
-            pieces: Vec::new(),
-            state_read_max: options.state_read_max.get(),
-            states: state::StateCache::new(crate::cap_usize(options.state_cache_max.get())),
-        };
+        let mut r = Self::over(src)?;
+        let (len, front) = (r.len, r.front);
+        r.check_payloads = options.check_payloads.checks(&r.src);
+        r.state_read_max = options.state_read_max.get();
+        r.states = state::StateCache::new(crate::cap_usize(options.state_cache_max.get()));
         if options.medium == Medium::Raw {
             let mut walk = SessionState::new(Medium::Raw);
             if let Some(l) = &options.layout {

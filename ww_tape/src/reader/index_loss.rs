@@ -40,7 +40,7 @@ pub(super) struct Recovered {
 }
 
 /// Whether `e` says bytes of an index block don't read: damage, or an index that contradicts itself.
-fn is_unread<E>(e: &ReadError<E>) -> bool {
+pub(super) fn is_unread<E>(e: &ReadError<E>) -> bool {
     match e {
         ReadError::Block { .. } => true,
         ReadError::Index(e) => !matches!(
@@ -64,6 +64,16 @@ impl PieceInfo {
         self.found_again().map_or(&[], |r| &r.loss.gaps)
     }
 
+    /// What the lookups so far did without in this closed piece, as [TapeReader::index_loss] gives it.
+    pub fn index_loss(&self) -> Option<&IndexLoss> {
+        self.found_again().map(|r| &r.loss)
+    }
+
+    /// Whether the piece was found by its tail: its final index lists its blocks.
+    pub(super) fn is_listed(&self) -> bool {
+        self.found == Found::Tail
+    }
+
     /// What was found without a final index block that doesn't read, once a lookup met it.
     fn found_again(&self) -> Option<&Recovered> {
         self.recovered.0.get().and_then(Option::as_ref)
@@ -78,7 +88,7 @@ impl<S: ByteSource> TapeReader<S> {
     /// It reads nothing itself: ask it after a lookup. A caller that needs every block of the piece, to copy or count
     /// them, takes [Self::entries] as all of them only where this is None or [whole](IndexLoss::is_whole).
     pub fn index_loss(&self, i: usize) -> R<Option<&IndexLoss>, S> {
-        Ok(self.piece(i)?.found_again().map(|r| &r.loss))
+        Ok(self.piece(i)?.index_loss())
     }
 
     /// `held` of the entries held of piece `p`; of a closed piece `read`, which reads its final index, and where that
@@ -214,9 +224,9 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(entries.collect())
     }
 
-    /// The entries of `page` of closed piece `p` among those found without the damaged index block it lies in: at the
-    /// page's place in its list, when every block was found and they fit its row. `unread`, why the page doesn't
-    /// read, else.
+    /// The entries of `page` of closed piece `p` among those found without a damaged index block. A page of the block's
+    /// own lies at its place in its list, taken when every block was found and they fit its row. One of the entries
+    /// found so is taken from them. `unread`, why the page doesn't read, else.
     pub(super) fn page_again(
         &self,
         p: &PieceInfo,
@@ -227,6 +237,7 @@ impl<S: ByteSource> TapeReader<S> {
             return Err(unread);
         }
         let found = match self.recovered(p)? {
+            Some(_) if page.span().is_none() => return page.read_alone(&self.src, p),
             Some(r) if r.loss.is_whole() => self.page_among(p, page, r)?,
             _ => None,
         };

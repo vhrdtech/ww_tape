@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 
+use super::index_loss::is_unread;
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece, wide};
 use crate::chunk::u32_len;
 use crate::index::{
@@ -56,7 +57,25 @@ impl IndexPage {
     /// piece. A page of another piece, track or list is refused. The range relation is checked over a whole track by
     /// [TapeReader::track_entries], not within a page; [in_file_order](crate::index::in_file_order) checks the
     /// entries of several pages merged.
+    ///
+    /// A page that doesn't read, of a final index or of the entries found without a damaged one, is looked for among
+    /// the entries found without that index, where all of them were found and they fit its row. They are found once
+    /// and kept in `piece` ([PieceInfo::index_loss]).
     pub fn read_entries<S: ByteSource + ?Sized>(
+        &self,
+        src: &S,
+        piece: &PieceInfo,
+    ) -> Result<Vec<IndexEntry>, ReadError<S::Error>> {
+        match self.read_alone(src, piece) {
+            Err(e) if is_unread(&e) && piece.is_listed() => {
+                TapeReader::over(src)?.page_again(piece, self, e)
+            }
+            other => other,
+        }
+    }
+
+    /// [Self::read_entries] of the page's own bytes, or of the entries the piece holds.
+    pub(super) fn read_alone<S: ByteSource + ?Sized>(
         &self,
         src: &S,
         piece: &PieceInfo,
@@ -280,14 +299,9 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The entries of `page` of piece `i` ([Self::track_pages]), in file order, as [IndexPage::read_entries] reads
-    /// them from this reader's bytes. A page of a final index that doesn't read gives its entries as found without
-    /// that index ([Self::index_loss]), where all of them were and they fit its row.
+    /// them from this reader's bytes.
     pub fn page_entries(&self, i: usize, page: &IndexPage) -> R<Vec<IndexEntry>, S> {
-        let p = self.piece(i)?;
-        match page.read_entries(&self.src, p) {
-            Err(e) if page.span().is_some() => self.page_again(p, page, e),
-            other => other,
-        }
+        page.read_entries(&self.src, self.piece(i)?)
     }
 }
 

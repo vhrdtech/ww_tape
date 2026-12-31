@@ -74,6 +74,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Where an older index block is damaged, a reader scans the blocks before it and names each stretch it could not read.
 - Where a final index block of a closed piece is damaged, a reader finds its blocks the same way, once per piece.
   `TapeReader::index_loss` names the block, the bytes scanned and each stretch not read.
+  A page read later without the reader (`IndexPage::read_entries`) is found so too.
 - A writer that resumes such a piece takes no value as the newest where a stretch was not read.
 - A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
 - The close holds a BLAKE3 hash of the piece's content.
