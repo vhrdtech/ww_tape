@@ -374,6 +374,34 @@ impl Kept {
         keys.carried.insert(keyed.key.to_vec(), state);
     }
 
+    /// The live keys of tracks whose keys are complete that `older`, the keys before them, holds a record at a later
+    /// time of: put again at an earlier time, or a carry that held stale records.
+    pub(crate) fn keys_behind<'k>(
+        &'k self,
+        older: &'k Self,
+    ) -> impl Iterator<Item = (TrackNum, TrackIdent, &'k [u8])> {
+        let ticks = |s: &State| s.at.map(|t| t.ticks);
+        self.keyed
+            .iter()
+            .filter(|(_, k)| k.complete)
+            .filter_map(|(n, k)| Some((n, k, older.keys(*n, k.key)?)))
+            .flat_map(move |(n, k, old)| {
+                k.live.iter().filter_map(move |(key, st)| {
+                    let before = old.live.get(key)?;
+                    (ticks(before) > ticks(st)).then_some((*n, k.key, key.as_slice()))
+                })
+            })
+    }
+
+    /// Hold the keys `from` has of keyed state track `number` instead of these.
+    pub(crate) fn replace_keys(&mut self, number: TrackNum, mut from: Self) {
+        match from.keyed.remove(&number) {
+            Some(k) => self.keyed.insert(number, k),
+            None => self.keyed.remove(&number),
+        };
+        self.sum_keyed();
+    }
+
     /// The keys of track `number` may miss some: a record of it doesn't read.
     pub(crate) fn keys_doubted(&mut self, number: TrackNum, key: TrackIdent) {
         self.keys_entry(number, key, false).doubt();

@@ -31,6 +31,7 @@ benchmarks, golden files and book pages.
 - A keyed track first put after a close keeps its keys whole through a crash and a cut (TRACK-8).
 - A piece ended right after a crash in its cut holds the definitions, state and keys again (TRACK-5, TRACK-8).
 - Removing every older piece right after a cut no longer lets a crash take the keys (TRACK-8).
+- A chain's resume mends stale keys that 0.17.0 to 0.35.0 carried, from the piece before (TRACK-8).
 
 ### Changed
 

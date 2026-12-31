@@ -1728,7 +1728,8 @@ impl<S: TapeSink> TapeWriter<S> {
                     for track in lost {
                         inherited.forget(track);
                     }
-                    resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base)
+                    resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base)?;
+                    resume::distrust_stale(&r, 0, before, bytes_max, &mut base, &inherited)
                 })
             }
             Err(e) => Err(e),
@@ -4526,7 +4527,24 @@ impl<S: TapeSink> TapeWriter<S> {
             inherited.after(older, bytes_max);
             return;
         }
+        self.distrust_stale(&older);
         self.kept.after(older, bytes_max);
+    }
+
+    /// Check the keys a resume replayed against `older`, those of the pieces before ([resume::distrust_stale]). The
+    /// keys of a piece that doesn't read again are doubted.
+    fn distrust_stale(&mut self, older: &kept::Kept) {
+        if self.kept.keys_behind(older).next().is_none() {
+            return;
+        }
+        let bytes_max = self.kept_bytes_max();
+        let src = resume::SinkSource(&self.sink);
+        let read = crate::TapeReader::open(&src).and_then(|r| {
+            resume::distrust_stale(&r, 0, u64::MAX, bytes_max, &mut self.kept, older)
+        });
+        if read.is_err() {
+            self.kept.all_keys_doubted([]);
+        }
     }
 
     /// Go on from `older`, the grids of the series tracks' newest chunks in the pieces before: a resume's.

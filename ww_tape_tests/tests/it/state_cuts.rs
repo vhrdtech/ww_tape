@@ -5,7 +5,8 @@
 //! the key's value alone, `.` puts a record alone, `C` cuts, `L` leaves the writer without a close and resumes, `R`
 //! closes and resumes, `X` removes every piece but the last. The chain was closed once before it starts.
 //!
-//! `data_v2/stale-carry` holds the tapes ww_tape 0.35.0 wrote for the sequence `aLCb`.
+//! `data_v2/stale-carry` holds the tapes ww_tape 0.35.0 wrote for four sequences, three of them with the older value
+//! carried as whole.
 
 use std::path::Path;
 
@@ -219,6 +220,22 @@ fn a_stored_piece_without_its_keys_keeps_its_newer_value() {
         let tape = s.chars().fold(Tape::stored("unmarked.wwt"), Tape::act);
         assert_eq!(tape.newest().0, Some('b'), "{s}");
         assert_eq!(tape.newest().1, s != "R.", "{s}");
+    }
+}
+
+/// A tape 0.35.0 left with the older value carried as whole: the next cut carries the newer one, which the piece
+/// before still holds.
+#[test]
+fn a_stale_carry_is_mended_by_the_next_cut() {
+    for name in ["unclosed.wwt", "closed.wwt", "cut-again.wwt"] {
+        for s in ["C.", "RC.", ".RC.", "CC.", "LCRC."] {
+            let tape = Tape::stored(name);
+            assert_eq!(tape.newest(), (Some('a'), true), "{name}");
+            let tape = s.chars().fold(tape, Tape::act);
+            assert_eq!(tape.newest(), (Some('b'), true), "{name} {s}");
+        }
+        let tape = "cC.".chars().fold(Tape::stored(name), Tape::act);
+        assert_eq!(tape.newest(), (Some('c'), true), "{name}");
     }
 }
 

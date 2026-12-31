@@ -152,24 +152,26 @@ pub(crate) fn read_keys<B: ByteSource>(
     );
     for n in tracks {
         if let Some(ident) = idents.get(&n).copied() {
-            read_track_keys(reader, i, (n, ident), before, bytes_max, kept)?;
+            read_track_keys(reader, i, (n, ident), before, bytes_max, true, kept)?;
         }
     }
     Ok(())
 }
 
-/// [read_keys] of keyed state track `track` alone.
+/// [read_keys] of keyed state track `track` alone. Unless `trusted`, the piece counts as one that doesn't carry its
+/// keys, whatever its head says.
 fn read_track_keys<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
     (n, ident): (crate::TrackNum, crate::index::TrackIdent),
     before: u64,
     bytes_max: usize,
+    trusted: bool,
     kept: &mut super::kept::Kept,
 ) -> Result<(), ReadError<B::Error>> {
     let (keys, deleted) = reader.keys_with_deletions(i, n, b"", before)?;
     let read = keys.lost.is_empty() && keys.uncovered.is_empty() && !keys.spent;
-    let whole = read && !keys.not_carried;
+    let whole = read && trusted && !keys.not_carried;
     let mut items: Vec<_> = keys.items.values().collect();
     if read && !whole {
         // the piece's own records over the keys of the pieces before; a record in its carry may be stale, but a
@@ -190,6 +192,39 @@ fn read_track_keys<B: ByteSource>(
         // the live keys alone: the piece's deletions of older keys aren't among them, so older keys never make
         // these complete
         kept.keys_doubted(n, ident);
+    }
+    Ok(())
+}
+
+/// Check the keys `kept` of piece `i` of `reader`, in force at `before`, against `older`, the keys of the pieces before
+/// it. A writer up to 0.35.0 could carry a stale record of a key and mark the track's row
+/// [TrackStart::keys_carried]: a record in the piece's carry that is older than the one the piece before holds. Such a
+/// track is read again as one the piece doesn't carry, so that the keys of the pieces before go under its own records.
+/// A sound piece costs no read, unless a key was put again at an earlier time.
+pub(crate) fn distrust_stale<B: ByteSource>(
+    reader: &TapeReader<B>,
+    i: usize,
+    before: u64,
+    bytes_max: usize,
+    kept: &mut super::kept::Kept,
+    older: &super::kept::Kept,
+) -> Result<(), ReadError<B::Error>> {
+    let mut behind: BTreeMap<_, alloc::collections::BTreeSet<Vec<u8>>> = BTreeMap::new();
+    for (n, ident, key) in kept.keys_behind(older) {
+        behind.entry((n, ident)).or_default().insert(key.to_vec());
+    }
+    if behind.is_empty() {
+        return Ok(());
+    }
+    let carry_end = reader.carry_end(i, u64::MAX)?;
+    for ((n, ident), keys) in behind {
+        let found = reader.keys_at(i, n, b"", before)?;
+        let stale = |k: &Vec<u8>| found.items.get(k).is_some_and(|s| s.offset < carry_end);
+        if keys.iter().any(stale) {
+            let mut own = super::kept::Kept::default();
+            read_track_keys(reader, i, (n, ident), before, bytes_max, false, &mut own)?;
+            kept.replace_keys(n, own);
+        }
     }
     Ok(())
 }

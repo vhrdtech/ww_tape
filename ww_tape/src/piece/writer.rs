@@ -17,7 +17,7 @@ use crate::reader::{ByteSource, ReadError, TapeReader};
 use crate::sink::{PieceStore, TapeSink, sink_err};
 use crate::writer::grids::Grids;
 use crate::writer::kept::Kept;
-use crate::writer::resume::{SinkSource, refuse_headless};
+use crate::writer::resume::{SinkSource, distrust_stale, refuse_headless};
 use crate::writer::{
     Closed, Newest, NextPiece, Placed, ResumeError, Resumed, TapeWriter, WriteError, WriterOptions,
     block_id,
@@ -1272,10 +1272,15 @@ fn walk_each<T: PieceStore>(
                 .closed(&key)
                 .map_err(sink_err("opening a closed piece"))?
         };
+        // keys and items after a piece missing before this one can't go on from those before the gap
+        let before = match walk.gaps.last() {
+            Some(g) if g.1 == walk.seq => &[],
+            _ => walk.closed.as_slice(),
+        };
         // a piece the chain goes on from: cut, closed by its last close record
         let (cut, seen) = match &named {
             Some(src) => {
-                let cut = cut_piece(src, &mut walk.numbers)?;
+                let cut = cut_piece(src, before, &mut walk.numbers)?;
                 if cut.as_ref().is_some_and(|c| c.torn) {
                     walk.repair.push(key.clone());
                 }
@@ -1290,7 +1295,7 @@ fn walk_each<T: PieceStore>(
             {
                 Some(sink) => {
                     let src = SinkSource(&sink);
-                    let cut = cut_piece(&src, &mut walk.numbers)?;
+                    let cut = cut_piece(&src, before, &mut walk.numbers)?;
                     if cut.is_some() {
                         walk.repair.push(key.clone());
                     }
@@ -1301,16 +1306,7 @@ fn walk_each<T: PieceStore>(
             },
         };
         match (cut, seen) {
-            (
-                Some(CutPiece {
-                    piece, mut last, ..
-                }),
-                _,
-            ) => {
-                // keys and items after a piece missing before this one can't go on from those before the gap
-                if walk.gaps.last().is_none_or(|g| g.1 != walk.seq) {
-                    kept_over(&walk.closed, &mut last);
-                }
+            (Some(CutPiece { piece, last, .. }), _) => {
                 walk.closed.push((ChainPiece { tape: key, piece }, last));
                 walk.seq = walk.seq.checked_add(1).ok_or_else(too_many)?;
             }
@@ -1419,7 +1415,7 @@ fn closed_in<S: TapeSink, K: Clone>(
     let mut closed = Vec::new();
     for i in 0..done {
         let (piece, mut last) = read_closed_at(&reader, i)?;
-        kept_over(&closed, &mut last);
+        kept_over(&closed, &mut last, &reader, i)?;
         numbers.take(&reader, i)?;
         let tape = key.clone();
         closed.push((ChainPiece { tape, piece }, last));
@@ -1457,8 +1453,23 @@ fn definitions_in<B: ByteSource>(
 /// The keys and plain items `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't
 /// carry those in force at its start, its carry torn by a crash or its keys doubted at its cut, goes on from those
 /// before it ([Kept::after]). An item whose newest record in the piece doesn't read stays unknown.
-fn kept_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
+/// Keys the piece says it carries are checked against those before it ([distrust_stale]).
+fn kept_over<K, B: ByteSource>(
+    closed: &[Done<K>],
+    last: &mut LastPiece,
+    reader: &TapeReader<B>,
+    i: usize,
+) -> Result<(), WriteError<B::Error>> {
     if let Some((_, before)) = closed.last() {
+        distrust_stale(
+            reader,
+            i,
+            u64::MAX,
+            usize::MAX,
+            &mut last.kept,
+            &before.kept,
+        )
+        .map_err(WriteError::Read)?;
         let mut older = before.kept.clone();
         for track in &last.unread {
             older.forget(*track);
@@ -1468,6 +1479,7 @@ fn kept_over<K>(closed: &[Done<K>], last: &mut LastPiece) {
         last.kept.after(older, usize::MAX);
         last.kept.set_puts(puts);
     }
+    Ok(())
 }
 
 /// A closed piece of a chain, and what the piece after it starts from.
@@ -1520,9 +1532,11 @@ struct CutPiece {
 }
 
 /// The piece in `src` when the chain goes on from it: closed by a cut (its last close record names the next piece);
-/// None for any other. The numbers of a piece it returns go into `numbers`.
-fn cut_piece<B: ByteSource>(
+/// None for any other. Its keys and items go over those of `before`, the pieces right before it. The numbers of a piece
+/// it returns go into `numbers`.
+fn cut_piece<B: ByteSource, K>(
     src: &B,
+    before: &[Done<K>],
     numbers: &mut ChainNumbers,
 ) -> Result<Option<CutPiece>, WriteError<B::Error>> {
     let reader = TapeReader::open(src).map_err(WriteError::Read)?;
@@ -1540,7 +1554,8 @@ fn cut_piece<B: ByteSource>(
         .size()
         .map_err(crate::sink::sink_err("reading a piece's length"))?;
     let torn = reader.pieces().len() > 1 || size > end;
-    let (piece, last) = read_closed_at(&reader, 0)?;
+    let (piece, mut last) = read_closed_at(&reader, 0)?;
+    kept_over(before, &mut last, &reader, 0)?;
     numbers.take(&reader, 0)?;
     Ok(Some(CutPiece { piece, last, torn }))
 }
