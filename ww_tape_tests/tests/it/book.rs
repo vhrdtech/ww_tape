@@ -586,6 +586,7 @@ fn format_page_kinds_are_block_kinds() {
         (15, Some(BlockKind::CodedRecords), "coded records"),
         (16, Some(BlockKind::KeyedPuts), "keyed puts"),
         (17, Some(BlockKind::TileSummary), "tile summary"),
+        (18, Some(BlockKind::Levels), "levels chunk"),
     ];
     assert_eq!(rows.len(), kinds.len());
     for (row, (n, kind, name)) in rows.iter().zip(kinds) {
@@ -682,6 +683,25 @@ fn page_caps() -> Vec<(&'static str, u64)> {
             u64::from(ww_tape::grid::GRID_OVERVIEW_LEVELS_MAX),
         ),
         ("TILE_NUMBER_BITS", ww_tape::grid::TILE_NUMBER_BITS.into()),
+        ("SIGNAL_WIDTH_MAX", ww_tape::levels::SIGNAL_WIDTH_MAX as u64),
+        ("BANK_SIGNALS_MAX", ww_tape::levels::BANK_SIGNALS_MAX as u64),
+        ("BANK_WIRES_MAX", ww_tape::levels::BANK_WIRES_MAX as u64),
+        ("BANK_NAMES_MAX", ww_tape::bank::BANK_NAMES_MAX as u64),
+        ("BANK_SCOPES_MAX", ww_tape::bank::BANK_SCOPES_MAX as u64),
+        (
+            "STRETCH_CHANGES_MAX",
+            ww_tape::levels::STRETCH_CHANGES_MAX as u64,
+        ),
+        ("STRETCH_BITS_MAX", ww_tape::levels::STRETCH_BITS_MAX as u64),
+        (
+            "LEVELS_CHANGES_MAX",
+            ww_tape::levels::LEVELS_CHANGES_MAX as u64,
+        ),
+        (
+            "LEVELS_STRETCHES_MAX",
+            ww_tape::levels::LEVELS_STRETCHES_MAX as u64,
+        ),
+        ("LEVELS_COST_MAX", ww_tape::levels::LEVELS_COST_MAX as u64),
         ("GAP_MAX_MAX", ww_tape::GAP_MAX_MAX.into()),
         ("GAP_PROBES_MAX", ww_tape::GAP_PROBES_MAX.into()),
         ("GAP_CHECKS_MAX", ww_tape::GAP_CHECKS_MAX.into()),

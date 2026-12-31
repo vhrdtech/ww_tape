@@ -85,9 +85,9 @@ A [[reader]] addresses an item by its [[track id]] and item number, never by whe
 keeps only some tracks of the recording, or that joins several files into one, moves the bytes. The track id and the
 item number stay the same.
 
-## Events, series or values { #events-or-series }
+## Events, series, values or signals { #events-or-series }
 
-A [[track]] keeps its [[items]] in one of three ways, and the [[producer]] picks the way per track. The way follows
+A [[track]] keeps its [[items]] in one of four ways, and the [[producer]] picks the way per track. The way follows
 from how the items are timed and how a reader takes them.
 
 | | Events | Series | Bytes track |
@@ -132,6 +132,36 @@ host's:
 ```
 
 [Series](series.md) shows how a reader reads samples.
+
+### Digital signals { #digital-signals }
+
+A logic analyser or a simulator watches thousands of signals at once, and most of them stand still most of
+the time. As a series each would cost a sample per period. As an events track each would need a definition and an
+index of its own.
+
+A [[levels track]] holds such signals together as a [[bank]] and stores a signal only where its level changes. Each
+signal has its own width. Each of its wires takes 2, 4, or 9 levels: 0, 1, Z, and X are the four. A test bench that
+records a bus and its strobe defines the bank like this:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/levels.rs:define"
+```
+
+[`LevelsWriter`] takes the changes of any signal in the order of that signal's time, and writes a [[chunk]] when the
+caller ends one:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/levels.rs:write"
+```
+
+A reader asks for one signal, and the changes of the others stay packed. [`LevelsReader`] gives its level at a tick,
+or its changes in a range of ticks:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/levels.rs:read"
+```
+
+[Levels tracks](format.md#levels-tracks) in the format reference has the layout, the summaries, and what damage costs.
 
 ### Values read whole { #values-read-whole }
 
