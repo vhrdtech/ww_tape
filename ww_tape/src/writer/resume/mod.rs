@@ -284,8 +284,9 @@ pub struct Resumed {
     pub after_close: Option<Close>,
     /// The bytes up to the tail of a piece closed whole whose close record, or more before it, doesn't read: the
     /// writer goes on behind that tail and leaves them. Blocks may have lain there: the items, definitions and keys
-    /// in them are unknown to the writer, and [Self::entries] doesn't count their items. Only the close record when
-    /// they start with it, and then no block of data was lost.
+    /// in them are unknown to the writer, and [Self::entries] doesn't count their items. A caller that counts on from
+    /// those entries all the same gives the numbers of lost items again, and places samples too early with no gap.
+    /// Where the range holds the close record alone, no block was lost.
     pub lost_close: Option<core::ops::Range<u64>>,
     /// Which number stands for which track and clock in the definitions the resume read: the walked blocks, and the
     /// puts after the head of a piece written on after its close. A chain's resume ([crate::PieceChain::resume_on])

@@ -2370,8 +2370,20 @@ index block reads, so a reader scans what lies before it. Where the final index 
 `prev` names that index instead.
 
 Blocks may have lain in the lost bytes. The writer then knows no state item, definition or key from before them, as
-[after other damage](#after-damage-inside-a-piece). The ids of lost blocks are not given again. The item numbers are not known: an
-application takes them from its own records. With the close record alone lost, no block is missing.
+[after other damage](#after-damage-inside-a-piece). The ids of lost blocks are not given again. With the close
+record alone lost, no block is missing.
+
+##### Item numbers after a lost close {#item-numbers-after-a-lost-close}
+
+The writer does not know the item numbers of lost chunks, and nothing refuses a number given twice. A caller that
+ignores `Resumed::lost_close` and counts on from `Resumed::entries` does harm where a chunk was lost:
+
+- new items get the numbers of the lost ones, so a link to a lost item now names another item;
+- samples placed by their count lie too early, by the length of what was lost, and no gap shows it.
+
+A caller takes the next number from its own records. Without them it leaves the piece as it is and starts a new tape.
+
+##### What stays lost {#what-stays-lost}
 
 The piece never verifies again, since its append head goes on from a close that no reader finds. The pieces that the
 lost close named as removed are no longer named.
