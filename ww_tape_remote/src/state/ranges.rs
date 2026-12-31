@@ -161,6 +161,25 @@ impl State {
         !keys.is_empty()
     }
 
+    /// The bytes of the exact ranges that views wait for, without those of blocks that are waited for too.
+    pub(super) fn awaited_ranges(&self) -> u64 {
+        let mut len: u64 = 0;
+        for ((no, start), want) in &self.range_wants {
+            if want.views.is_empty() {
+                continue;
+            }
+            for block in of_range(&(*start..want.end)) {
+                if self.awaited_of_block((*no, block)) > 0 {
+                    continue;
+                }
+                let from = start_of(block).max(*start);
+                let to = start_of(block.saturating_add(1)).min(want.end);
+                len = len.saturating_add(to.saturating_sub(from));
+            }
+        }
+        len
+    }
+
     /// Drop the ranges no view wants any more, and wake who waits for one of them: it asks for itself then.
     pub(super) fn drop_unwanted_ranges(&mut self) {
         let before = self.range_wants.len();

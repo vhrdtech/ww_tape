@@ -507,3 +507,109 @@ fn a_view_that_moved_on_wants_no_range() {
     drop((file, folder));
     remove(&dir);
 }
+
+/// [ww_tape_remote::RemoteStats::awaited] of a folder.
+fn awaited(folder: &RemoteFolder) -> u64 {
+    folder.stats().awaited.get()
+}
+
+/// Bytes that several wait for count once, a request made again adds nothing, and none are left when all came.
+#[test]
+fn awaited_bytes_count_once_and_end_at_zero() {
+    let bytes = small(90);
+    let dir = scratch("remote_awaited");
+    let home = Home::of("a", &bytes);
+    let link = Many::new(&home, RANGES_MAX);
+    let folder = link.open(&dir, 1 << 30);
+    let file = folder.file("a", WAIT).unwrap();
+    assert_eq!(awaited(&folder), 0);
+    home.shut();
+    home.fail(0, Fault::Link, 2);
+    let (one, two) = (folder.view(), folder.view());
+    file.ask(&one, 0..10).unwrap();
+    assert_eq!(awaited(&folder), BLOCK, "a block comes whole");
+    file.ask(&two, 5..20).unwrap();
+    file.ask_ranges(&two, &APART[..1]).unwrap();
+    assert_eq!(awaited(&folder), BLOCK, "the same block");
+    for view in [&one, &two] {
+        file.ask_ranges(view, &APART[1..]).unwrap();
+        assert_eq!(awaited(&folder), BLOCK + 100 + 1993);
+    }
+    // a block asked for over a range already asked for
+    file.ask(&one, 3 * BLOCK..3 * BLOCK + 1).unwrap();
+    assert_eq!(awaited(&folder), 2 * BLOCK + 100);
+    home.open_gate();
+    for range in [&(0..BLOCK), &APART[1], &APART[2]] {
+        same(&read(&file, range).unwrap(), &part(&bytes, range), "came");
+    }
+    // the range under the last block comes for itself
+    while awaited(&folder) > 0 {
+        std::thread::yield_now();
+    }
+    assert!(home.asked().iter().filter(|r| r.start == 0).count() >= 3);
+    drop((file, folder));
+    remove(&dir);
+}
+
+/// What was asked for and dropped is not awaited, though its request is under way still.
+#[test]
+fn a_dropped_request_is_not_awaited() {
+    let bytes = small(91);
+    let dir = scratch("remote_awaited_dropped");
+    let home = Home::of("a", &bytes);
+    let link = Many::new(&home, RANGES_MAX);
+    let folder = link.open(&dir, 1 << 30);
+    let file = folder.file("a", WAIT).unwrap();
+    home.shut();
+    let view = folder.view();
+    file.ask_ranges(&view, &APART[..1]).unwrap();
+    home.wait_asked(1);
+    file.ask_ranges(&view, &APART[1..]).unwrap();
+    file.ask(&view, 4 * BLOCK..4 * BLOCK + 1).unwrap();
+    assert_eq!(awaited(&folder), 200 + 100 + 1993 + 1000);
+    view.renew();
+    assert_eq!(awaited(&folder), 0, "nobody waits");
+    home.open_gate();
+    same(
+        &read(&file, &APART[2]).unwrap(),
+        &part(&bytes, &APART[2]),
+        "read after",
+    );
+    assert_eq!(awaited(&folder), 0);
+    drop((view, file, folder));
+    remove(&dir);
+}
+
+/// Neither a home that gives no more nor a reader that gave up leaves bytes awaited.
+#[test]
+fn a_failed_request_is_not_awaited() {
+    let bytes = small(92);
+    let dir = scratch("remote_awaited_failed");
+    let home = Home::of("a", &bytes);
+    let link = Many::new(&home, RANGES_MAX);
+    let folder = link.open(&dir, 1 << 30);
+    let file = folder.file("a", WAIT).unwrap();
+    home.set_down(true);
+    let late = file.reading(Reading::Wait(Duration::from_millis(20)));
+    assert!(matches!(
+        read(&late, &APART[1]),
+        Err(RemoteError::Late { .. })
+    ));
+    assert_eq!(awaited(&folder), 0, "the reader gave up");
+
+    home.fail(APART[0].start, Fault::Gone, usize::MAX);
+    let view = folder.view();
+    file.ask_ranges(&view, &APART[..1]).unwrap();
+    file.ask(&view, 3 * BLOCK..3 * BLOCK + 1).unwrap();
+    assert_eq!(
+        awaited(&folder),
+        200 + BLOCK,
+        "tried until the link is back"
+    );
+    home.set_down(false);
+    while awaited(&folder) > 0 {
+        std::thread::yield_now();
+    }
+    drop((view, late, file, folder));
+    remove(&dir);
+}

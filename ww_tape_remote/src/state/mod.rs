@@ -492,6 +492,27 @@ impl State {
         (!left.is_zero()).then_some(left)
     }
 
+    /// The bytes that reads and views wait for, each once: counted from what is wanted now, so nothing is left over from a
+    /// request that failed, was repeated or came for nobody.
+    pub(crate) fn awaited(&self) -> u64 {
+        let blocks = self
+            .wants
+            .keys()
+            .map(|key| self.awaited_of_block(*key))
+            .fold(0, u64::saturating_add);
+        blocks.saturating_add(self.awaited_ranges())
+    }
+
+    /// The bytes of a block that a read or a view waits for: a request brings all that the home has of it.
+    fn awaited_of_block(&self, key: Key) -> u64 {
+        let wanted = self.wants.get(&key);
+        let waited = wanted.is_some_and(|w| !w.views.is_empty() || self.waiting.contains_key(&key));
+        match self.files.get(&key.0) {
+            Some(file) if waited => len_in(key.1, file.home_len),
+            _ => 0,
+        }
+    }
+
     /// The next blocks to fetch, at most `blocks_max` neighbours: what a view shows now first, the newest ask before
     /// the older ones; then what readers wait for, in the order they asked; then growth. Or exact ranges, at most
     /// `ranges_max`, when a view asked for them last.

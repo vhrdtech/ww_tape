@@ -1093,6 +1093,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - `RemoteFile::ask_ranges` fetches exactly the places named, many in one request where `Transport::ranges_max` says so.
 - The default is one range a request: near ones are joined, so there are no more requests than for whole blocks.
 - An answer is checked for the number of ranges and the length of each before a byte is kept.
+- `RemoteStats::awaited` is what is asked for now and has not come yet, each byte once.
 - `check_ranges` is the home's check of a request: at most 1024 ranges, 4 MiB, in order, inside the final length.
 - A new length is shown once its bytes are here, and only the new bytes are fetched.
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.

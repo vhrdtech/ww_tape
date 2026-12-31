@@ -95,7 +95,7 @@ pub struct FileStatus {
     pub standing: Standing,
 }
 
-/// What a folder did since it was opened.
+/// What a folder did since it was opened, and what it still waits for.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct RemoteStats {
     /// Bytes the transport brought.
@@ -108,6 +108,11 @@ pub struct RemoteStats {
     pub damaged: u64,
     /// Blocks and exact ranges fetched that the cache didn't keep: no room, a disk that refused, or a file another process keeps.
     pub not_kept: u64,
+    /// Bytes asked for that have not come yet, for all reads that wait and all views, each byte once.
+    ///
+    /// This is what is asked for at this moment, not all that is left: a reader asks for more once these are here. The new
+    /// bytes of a growing file, which no read asked for, are not in it.
+    pub awaited: Bytes<u64>,
 }
 
 /// An open file, shared by its handles.
@@ -283,9 +288,13 @@ impl RemoteFolder {
         &self.threads
     }
 
-    /// What the folder did so far.
+    /// What the folder did so far, and what it still waits for.
     pub fn stats(&self) -> RemoteStats {
-        self.shared.lock().stats
+        let state = self.shared.lock();
+        RemoteStats {
+            awaited: Bytes::new(state.awaited()),
+            ..state.stats
+        }
     }
 }
 

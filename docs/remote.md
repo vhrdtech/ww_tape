@@ -58,6 +58,10 @@ The callback `RemoteOptions::on_news` tells when bytes arrive, so that the windo
 Each request belongs to a [`View`], such as one lane of a window. The newest request of a view goes first. When the
 lane scrolls on, [`View::renew`] drops its older requests, and the crate no longer fetches what nobody looks at.
 
+[`RemoteFolder::stats`] says for a progress line how many bytes came (`fetched`) and how many are asked for and have not
+come yet (`awaited`). The second number is what is asked for now, not all that is left: a reader often asks for more once
+these bytes are here.
+
 ## Places known from an index
 
 The crate fetches parts of 256 KiB, which suits a reader that goes through a file in order. An [[index]] often names a
