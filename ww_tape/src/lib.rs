@@ -147,6 +147,16 @@
 //! | [GRID_TILE_CELLS_MAX](grid::GRID_TILE_CELLS_MAX) | 64 Mi | the cells of one time step of a grid's tile |
 //! | [GRID_OVERVIEW_LEVELS_MAX](grid::GRID_OVERVIEW_LEVELS_MAX) | 16 | a grid chunk's overview level |
 //! | [TILE_NUMBER_BITS](grid::TILE_NUMBER_BITS) | 128 | the bits of a grid's tile number fields together |
+//! | [SIGNAL_WIDTH_MAX](levels::SIGNAL_WIDTH_MAX) | 65535 | the wires of one signal of a levels track |
+//! | [BANK_SIGNALS_MAX](levels::BANK_SIGNALS_MAX) | 1 Mi | the signals of one bank |
+//! | [BANK_WIRES_MAX](levels::BANK_WIRES_MAX) | 16 Mi | the wires of a bank's signals together |
+//! | [BANK_NAMES_MAX](bank::BANK_NAMES_MAX) | 4 Mi | the names of a bank's signals |
+//! | [BANK_SCOPES_MAX](bank::BANK_SCOPES_MAX) | 1 Mi | the scopes of a bank, and its lists of names for values |
+//! | [STRETCH_CHANGES_MAX](levels::STRETCH_CHANGES_MAX) | 4096 | the changes of one stretch of a signal |
+//! | [STRETCH_BITS_MAX](levels::STRETCH_BITS_MAX) | 4 Mi | a stretch's changes times its signal's wires |
+//! | [LEVELS_CHANGES_MAX](levels::LEVELS_CHANGES_MAX) | 4 Mi | the changes of one levels chunk |
+//! | [LEVELS_STRETCHES_MAX](levels::LEVELS_STRETCHES_MAX) | 1 Mi | the stretches of one levels chunk |
+//! | [LEVELS_COST_MAX](levels::LEVELS_COST_MAX) | 48 Mi | the bytes the stretches of one levels chunk unpack to, shared ones counted for each signal |
 //! | [GAP_MAX_MAX] | 64 MiB | a layout's gap |
 //! | [GAP_PROBES_MAX] | 8192 | the resume places a reader probes in one gap |
 //! | [GAP_CHECKS_MAX] | 4 | the blocks a reader checks whole past one gap |
@@ -250,6 +260,9 @@ use ww_tape_codecs::crc32c;
 pub use ww_tape_codecs::flag_runs;
 pub use ww_tape_codecs::from_file;
 pub use ww_tape_codecs::lz4;
+pub mod bank;
+#[cfg(feature = "alloc")]
+pub mod levels;
 #[cfg(feature = "alloc")]
 pub mod payloads;
 pub mod samples;
@@ -356,7 +369,7 @@ pub const VERSION: u8 = 2;
 ///
 /// `Cargo.toml` declares it under `[package.metadata.wire_weaver]`. Every tape states it in its [Producer]; a reader
 /// refuses a tape of a newer major line.
-pub const WIRE: WireVersion = WireVersion::new(2, 1);
+pub const WIRE: WireVersion = WireVersion::new(2, 2);
 /// Bytes of the block header.
 pub const HEADER_LEN: usize = 32;
 /// Longest block a reader takes (64 MiB): a longer length is damage. Blocks are small (a producer hands over 64 KiB
@@ -497,6 +510,8 @@ pub enum BlockKind {
     /// One batch of nodes of one level of the summary tree of one tile of a grid: a summary block whose tile
     /// coordinates follow its scale ([summary](crate::summary#tiles)).
     TileSummary,
+    /// One chunk of one levels track, the changes of a bank of digital signals (`levels`).
+    Levels,
     /// A kind this reader doesn't know: its body isn't read.
     Other(u8),
 }
@@ -525,6 +540,7 @@ impl BlockKind {
             15 => Self::CodedRecords,
             16 => Self::KeyedPuts,
             17 => Self::TileSummary,
+            18 => Self::Levels,
             other => Self::Other(other),
         }
     }
@@ -532,6 +548,11 @@ impl BlockKind {
     /// Whether a block of this kind holds records ([Block::records]): records blocks, coded or not, and keyed puts.
     pub fn holds_records(self) -> bool {
         matches!(self, Self::Records | Self::CodedRecords | Self::KeyedPuts)
+    }
+
+    /// Whether a block of this kind is a chunk block ([chunk]): of an events, a series or a levels track.
+    pub fn is_chunk(self) -> bool {
+        matches!(self, Self::Events | Self::Series | Self::Levels)
     }
 
     /// Whether a block of this kind is a summary block ([summary]): of a series or events tree, or of a tile's.
@@ -555,6 +576,7 @@ impl BlockKind {
             Self::CodedRecords => 15,
             Self::KeyedPuts => 16,
             Self::TileSummary => 17,
+            Self::Levels => 18,
             Self::Other(v) => v,
         }
     }
@@ -1608,7 +1630,7 @@ impl<'b> Block<'b> {
     }
 
     fn is_chunk(&self) -> bool {
-        matches!(self.kind, BlockKind::Events | BlockKind::Series)
+        self.kind.is_chunk()
     }
 
     fn is_summary(&self) -> bool {

@@ -135,6 +135,7 @@ fn caller_flags(kind: BlockKind) -> u16 {
         // a chunk of a unit as another writer made it ([TapeWriter::write_chunk_unit])
         BlockKind::Events => crate::FLAG_RELATION_BREAK | crate::FLAG_WITH_NEXT,
         BlockKind::Series => crate::FLAG_GRID_START | crate::FLAG_WITH_NEXT,
+        BlockKind::Levels => crate::FLAG_WITH_NEXT,
         _ => 0,
     }
 }
@@ -2538,10 +2539,7 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         let offset = self.offset();
         let with_next = u16::from_le_bytes([header[6], header[7]]) & crate::FLAG_WITH_NEXT != 0;
-        let chunk = matches!(
-            crate::BlockKind::from_u8(header[5]),
-            crate::BlockKind::Events | crate::BlockKind::Series
-        );
+        let chunk = crate::BlockKind::from_u8(header[5]).is_chunk();
         // a marked chunk was checked against UNIT_CHUNKS_MAX ([Self::check_unit]): never near usize::MAX
         self.unit_chunks = match (with_next, chunk) {
             (false, _) => 0,
@@ -2582,6 +2580,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 | BlockKind::CodedRecords
                 | BlockKind::Events
                 | BlockKind::Series
+                | BlockKind::Levels
                 | BlockKind::Summary
                 | BlockKind::TileSummary
         );
@@ -2699,13 +2698,13 @@ impl<S: TapeSink> TapeWriter<S> {
         self.blocks = self.blocks.saturating_add(1);
         let data = match kind {
             BlockKind::Records | BlockKind::CodedRecords => !tracks.is_empty(),
-            BlockKind::Events | BlockKind::Series => true,
+            BlockKind::Events | BlockKind::Series | BlockKind::Levels => true,
             _ => false,
         };
         if counted && data {
             self.holds_data = true;
         }
-        if counted && matches!(kind, BlockKind::Events | BlockKind::Series) {
+        if counted && kind.is_chunk() {
             self.chunks = self.chunks.saturating_add(1);
         }
         // every block is of the writer's session, as a block of another session starts that session
@@ -3299,7 +3298,7 @@ impl<S: TapeSink> TapeWriter<S> {
         kind: crate::BlockKind,
         with_next: bool,
     ) -> Result<(), WriteError<S::Error>> {
-        let chunk = matches!(kind, crate::BlockKind::Events | crate::BlockKind::Series);
+        let chunk = kind.is_chunk();
         if with_next && chunk && self.unit_chunks.saturating_add(2) > UNIT_CHUNKS_MAX {
             return Err(WriteError::Input(InputError::UnitTooLong {
                 max: UNIT_CHUNKS_MAX,

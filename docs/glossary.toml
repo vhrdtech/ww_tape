@@ -49,6 +49,12 @@ short = "A search of the index for the chunks of a time range and a box of cells
 chapter = "../grids/"
 
 [[term]]
+name = "bank"
+forms = ["banks"]
+short = "The digital signals of one levels track, numbered from 0 and fixed by its definition."
+chapter = "../tracks/"
+
+[[term]]
 name = "bytes track"
 forms = ["bytes tracks"]
 short = "A track whose items are values made elsewhere, such as a firmware image, each written as parts and read whole with its hash checked."
@@ -303,6 +309,12 @@ name = "keyed state track"
 forms = ["keyed state tracks", "keyed track", "keyed tracks"]
 short = "A state track with one slot per key, such as a parameter path, whose newest value or deletion is in force."
 chapter = "../state/"
+
+[[term]]
+name = "levels track"
+forms = ["levels tracks"]
+short = "A track that holds a bank of digital signals, each stored where its level changes."
+chapter = "../tracks/"
 
 [[term]]
 name = "layout"

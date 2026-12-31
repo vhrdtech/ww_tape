@@ -7,6 +7,9 @@ use shrink_wrap::prelude::*;
 
 #[cfg(feature = "std")]
 use crate::FullVersionOwned;
+use crate::bank::LevelsDef;
+#[cfg(feature = "std")]
+use crate::bank::LevelsDefOwned;
 use crate::series::GridDef;
 #[cfg(feature = "std")]
 use crate::series::GridDefOwned;
@@ -1103,6 +1106,10 @@ pub enum TrackKind<'i> {
     /// events chunk ([BlockKind::Events](crate::BlockKind::Events)) of one item, the last a seal holding the value's
     /// length and BLAKE3 hash ([bytes_track](crate::bytes_track)).
     Bytes,
+    /// The levels of a bank of digital signals, stored by change: in levels chunks
+    /// ([BlockKind::Levels](crate::BlockKind::Levels)), an item one change of one signal ([bank](crate::bank)).
+    #[since = "w2.2"]
+    Levels(LevelsDef<'i>),
 }
 
 /// An events track: what its chunks may hold besides starts and payloads.
@@ -1184,6 +1191,29 @@ impl<'i> TrackDef<'i> {
             TrackKind::Series(s) => Some(s),
             _ => None,
         }
+    }
+
+    /// The signals of a levels track, None for another.
+    pub fn levels(&self) -> Option<&LevelsDef<'i>> {
+        match &self.kind {
+            TrackKind::Levels(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    /// Check what a levels track asks of its definition: a stream without relations, its items
+    /// [RawBytes](Items::RawBytes), its bank valid ([LevelsDef::check]). Any other track passes.
+    pub fn check_levels(&self) -> Result<(), crate::bank::BankError> {
+        let Some(l) = self.levels() else {
+            return Ok(());
+        };
+        if self.repeat != TrackRepeat::Stream
+            || !self.relations.is_empty()
+            || !matches!(self.items, Items::RawBytes)
+        {
+            return Err(crate::bank::BankError::Track);
+        }
+        l.check()
     }
 
     /// Whether the track holds values written as parts ([TrackKind::Bytes]).

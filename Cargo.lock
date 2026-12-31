@@ -1630,6 +1630,7 @@ dependencies = [
  "exact_units",
  "shrink_wrap",
  "ww_tape",
+ "ww_tape_codecs",
  "ww_tape_fs",
  "ww_tape_summary",
  "ww_tape_testalloc",

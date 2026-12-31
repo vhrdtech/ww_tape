@@ -380,7 +380,7 @@ impl Indexer {
     pub(crate) fn placed_entries(&mut self, entries: &[IndexEntry], len: usize) {
         self.placed_unlisted(len);
         for e in entries {
-            if matches!(e.kind, BlockKind::Events | BlockKind::Series)
+            if e.kind.is_chunk()
                 && let Some(track) = e.track()
                 && let Some(key) = self.key_of(track, Some(e.track_id))
             {
@@ -448,7 +448,7 @@ impl Indexer {
         }
         self.all.retain(|e| e.offset != offset);
         self.pending.retain(|e| e.offset != offset);
-        if matches!(gone.kind, BlockKind::Events | BlockKind::Series)
+        if gone.kind.is_chunk()
             && let Some(track) = gone.track()
             && let Some(key) = self.key_of(track, Some(gone.track_id))
         {
@@ -457,7 +457,7 @@ impl Indexer {
                 .all
                 .iter()
                 .filter(|e| {
-                    matches!(e.kind, BlockKind::Events | BlockKind::Series)
+                    e.kind.is_chunk()
                         && e.track().and_then(|t| self.key_of(t, Some(e.track_id))) == Some(key)
                 })
                 .copied()
@@ -925,9 +925,7 @@ fn of_placed(
 ) -> (Vec<IndexEntry>, Option<ChunkHead>) {
     let chunk = bytes.len() > HEADER_LEN
         && le_u8(bytes, 4) == Some(VERSION)
-        && le_u8(bytes, 5).is_some_and(|k| {
-            matches!(BlockKind::from_u8(k), BlockKind::Events | BlockKind::Series)
-        });
+        && le_u8(bytes, 5).is_some_and(|k| BlockKind::from_u8(k).is_chunk());
     if chunk {
         let Ok(c) = Chunk::read_head(bytes) else {
             return (Vec::new(), None);

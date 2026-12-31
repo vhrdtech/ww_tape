@@ -46,7 +46,7 @@ impl<'b> Summary<'b> {
     pub fn scale(&self) -> Option<Magnitude> {
         match self.head.layout {
             Layout::Series { scale, .. } => Some(scale),
-            Layout::Events(_) | Layout::Bits { .. } => None,
+            Layout::Events(_) | Layout::Bits { .. } | Layout::Levels { .. } => None,
         }
     }
 
@@ -261,7 +261,7 @@ impl<'b> Summary<'b> {
                     bits,
                 })
             }
-            Layout::Events(_) => None,
+            Layout::Events(_) | Layout::Levels { .. } => None,
         }
     }
 }

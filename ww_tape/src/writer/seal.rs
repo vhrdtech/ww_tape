@@ -237,9 +237,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 at = sealed.len;
                 last = Some(sealed);
             } else {
-                if matches!(kind, BlockKind::Events | BlockKind::Series)
-                    && block.flags & crate::FLAG_PAYLOAD_UNCHECKED != 0
-                {
+                if kind.is_chunk() && block.flags & crate::FLAG_PAYLOAD_UNCHECKED != 0 {
                     crate::chunk::fill_payload_crcs(&mut buf)
                         .map_err(|_bad| WriteError::Seal(SealError::Damaged { offset: at }))?;
                 }

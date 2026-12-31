@@ -210,7 +210,7 @@ impl Relations {
     pub(crate) fn takes_records(&self, number: TrackNum) -> bool {
         self.facts
             .get(&number)
-            .is_none_or(|f| f.period.is_none() && f.state.is_none())
+            .is_none_or(TrackFacts::takes_records)
     }
 
     /// The policy of state track number `number`, by its definition placed; None for another or an unknown one.

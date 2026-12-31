@@ -182,6 +182,7 @@ The header's kind byte says what the body holds (`BlockKind`):
 | 15 | coded records ([Records blocks](#records-blocks)) |
 | 16 | keyed puts ([Keyed state tracks](#keyed-state-tracks)) |
 | 17 | tile summary ([Summaries of tiles](#summaries-of-tiles)) |
+| 18 | levels chunk ([Levels tracks](#levels-tracks)) |
 
 A reader reads a block of kind 2, or of a kind not in this table, as a block whose body it doesn't know. It skips such a
 block by its length, and the block is not damage.
@@ -360,6 +361,9 @@ The column kinds (`ColumnKind`):
 | 9 | `OverviewMin` | an overview chunk's smallest value per cell and channel ([Space overviews](#space-overviews)) |
 | 10 | `OverviewMax` | an overview chunk's largest value per cell and channel |
 | 11 | `OverviewMean` | an overview chunk's mean per cell and channel |
+| 12 | `LEVEL_FRAME` | a levels chunk's level of every signal at its start ([Levels chunks](#levels-chunks)) |
+| 13 | `LEVEL_DIRECTORY` | what each stretch of a levels chunk holds, and where |
+| 14 | `LEVEL_STRETCHES` | the changes of a levels chunk, a stretch of one signal after the other |
 
 The codec ids (`Codec`):
 
@@ -369,6 +373,7 @@ The codec ids (`Codec`):
 | 1 to 3 | the event time codec: `STARTS`, `DURATIONS`, `FLAGS` |
 | 4 | payload lengths, `LENGTHS` |
 | 5 | a series chunk's flag runs, `FLAG_RUNS` |
+| 6 | a levels chunk's stretches, `LEVEL_STRETCHES` |
 | 16 to 47 | the sample codecs |
 | 48 | `LZ4` payloads |
 | 49 | `SERIES`, reserved |
@@ -702,6 +707,120 @@ hash that differs from the seal's is `ValueError::Mismatch`.
 Under `Integrity::None` a piece has no payload CRCs, so only the value's hash catches a changed byte, and the error
 names the value, not the part.
 
+### 3.11 Levels tracks {#levels-tracks}
+
+A track of `TrackKind::Levels` holds a **bank**: digital signals that are recorded together. Every signal of a
+simulated chip can be one bank, or the inputs of a logic analyser. A signal has 1 to 65,535 wires. Each wire takes one of 2, 4, or 9
+levels, and the track stores a signal only where its level changes ([`levels` module
+docs](https://github.com/vhrdtech/ww_tape/blob/main/ww_tape/src/levels/mod.rs)).
+
+One track per signal would not work: a design has thousands of signals, and most of them change rarely. A bank gives
+them one definition, one list of chunks in the index, and one place to look up a tick.
+
+#### 3.11.1 The bank {#the-bank}
+
+The definition (`LevelsDef`) numbers the signals from 0 and says of each its wires, its levels, and the name of its
+type in the source. It cannot grow: a source that learns of more signals later defines another track.
+
+| Levels | A wire is |
+|---|---|
+| `Two` | 0 or 1 |
+| `Four` | 0, 1, Z (not driven), or X (not known), as in Verilog |
+| `Nine` | one of the nine values of IEEE 1164: 0, 1, Z, X, L, H, W, U, or - |
+
+Names are apart from signals, since a design gives one signal many names. A clock that a hundred modules take is one
+signal with a hundred names. Each name stands in a scope, such as a module, and the scopes form a tree. A definition
+can also name the values of a signal, such as the states of a state machine.
+
+The field `early` says how exact the times are. A change at tick `t` happened in `(t - early, t]`: `early` is one
+sample period where the signals were sampled, and 0 where the source knew the exact time.
+
+A levels track takes the plain policy and no relations. Its items are `Items::RawBytes`, and an item number counts
+changes over all signals.
+
+#### 3.11.2 Levels chunks {#levels-chunks}
+
+A chunk (block kind 18) speaks for the ticks from its first tick to its latest end. It reads without the chunks before
+it, and one signal reads without the others:
+
+| Field | Encoding | Meaning |
+|---|---|---|
+| header count | u32 | the changes in the chunk, 0 where nothing changed |
+| first item | u64 | the changes of the track before the chunk |
+| first tick | i64 | the start: the tick the frame says the levels at |
+| last tick | i64 | the tick of the last change; the start in a chunk without one |
+| latest end | i64 | the end: every change before it is in this chunk or an earlier one |
+| *columns, in this order:* | | |
+| LEVEL_FRAME | column | the level of every signal at the start |
+| LEVEL_DIRECTORY | column | for each stretch its signal, changes, first and last tick, levels seen, and place |
+| LEVEL_STRETCHES | column | the stretches: up to 4,096 changes of one signal each |
+
+A reader passes over columns after these three that it doesn't know, so a later version can add a fourth.
+
+A change at the end tick itself may be in either chunk. A writer whose chunk is full in the middle of an instant ends
+the chunk at that instant and goes on in the next one.
+
+The directory starts with a check of the bank, a CRC-32C over the wires and levels of each signal. A chunk of a bank
+of other signals is therefore refused, even where a later definition replaced the one it was written with.
+
+Stretches with equal bytes are stored once, so a clock that many signals follow costs the bytes of one. A reader
+counts such bytes for every signal that names them (`LEVELS_COST_MAX`). A small chunk can therefore never make it
+unpack without end.
+
+#### 3.11.3 Levels that are not known {#levels-not-known}
+
+X is a level: the source says that the wire is unknown. A **gap** is different: the recording doesn't say what the
+signal was. A gap of one signal starts at a tick and lasts to the signal's next change. It has a cause (`GapCause`):
+
+| Cause | Means |
+|---:|---|
+| 0 | not known |
+| 1 | not recorded: the source had stopped, or did not watch the signal |
+| 2 | lost |
+| 3 | dropped: the writer could not keep up |
+
+A reader keeps another cause as the number it is. The first change after a gap says what the level is, and it is no
+edge. Ticks between the end of one chunk and the start of the next are a gap of every signal.
+
+#### 3.11.4 Summaries of levels {#summaries-of-levels}
+
+A summary block of tree 4 covers 16 chunks, and one a level up covers 16 blocks of the level below, up to level 3. It
+has one node, whose length the block's length gives. The head's items are the changes of the run, which may be 0.
+
+For each signal that did something, the node says how many changes it had, and the ticks of the first and the last
+one. It also says every level that was seen on any wire of the signal, and whether the signal had a gap. A lone X or a pulse of one tick is thus in
+the summary at every level.
+
+The end of a piece writes the summaries that are still open. Every chunk of a closed piece is then in one block of
+level 0.
+
+#### 3.11.5 Damage in a levels chunk {#damage-in-a-levels-chunk}
+
+A flipped bit costs one segment of the payload. What a reader still knows depends on the column:
+
+| Damaged | Lost |
+|---|---|
+| a stretch | its changes, for each signal that shares its bytes: a gap with cause 2 up to the signal's next stretch |
+| the frame | no change. The chunk before says the levels, where it is whole and ends where this chunk starts. Otherwise a signal is not known up to its first change |
+| the directory | the chunk |
+
+The frame has no second copy. It lies in one segment with the start of the directory in most chunks, so the damage
+that takes it takes the directory too.
+
+`TapeReader::verify` answers that a piece with such damage does not hold. `LevelsReader::damage` names each part: the
+chunk, its frame, or the signal with the ticks of the changes lost.
+
+#### 3.11.6 Levels tracks and older versions {#levels-tracks-and-older-versions}
+
+Levels tracks came with `w2.2`. A reader of `w2.1` sees `TrackKind::Unknown` and blocks of a kind it doesn't know. It
+skips both and reads the other tracks. Its `verify` answers that the tape does not hold, since the index names a track
+for blocks it cannot read.
+
+Do not resume such a tape with version 0.36.0 or older. The chunks stay whole, but the index that version writes
+names no track for them, and its close has no row for the track. A reader of `w2.2` finds the chunks again by their
+heads. Its `verify` takes a levels track without a row as whole while no chunk of it is damaged. The next close it
+writes has the row, with every chunk counted.
+
 ## 4 Definitions on track 0 {#definitions-on-track-0}
 
 **Definitions** say what a reader needs before the data: the producer, the clocks, the tracks and the API bundles that
@@ -778,11 +897,11 @@ length in the error (`DescribeError::TooLong`).
 `Describe` is an evolvable enum: a variant a reader doesn't know reads as `Describe::Unknown` and is skipped.
 
 `Describe` and the types it names, such as `TypedItem` and `Dimension`, are saved data on WireWeaver's wire line
-2, at `w2.1`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
+2, at `w2.2`, which `ww_tape`'s `Cargo.toml` declares under `[package.metadata.wire_weaver]` (`ww_tape::WIRE`). A
 format that saves them, such as a viewer's project file, compares them by that line, whatever ww_tape's crate
 version. A change follows WireWeaver's [evolution rules](https://ww.vhrd.tech/evolution/versions/): a compatible
 addition bumps the revision, and a break starts the line `w3.0`. Revision `w2.1` added a clock's owner and the origin
-`Order`.
+`Order`, and `w2.2` added [levels tracks](#levels-tracks).
 
 Every tape states the wire line of its definitions in its producer record (`Producer::wire`). The writer puts the
 producer after every piece head and before the first block of a file without one, so each piece states it.
@@ -808,7 +927,7 @@ A `TrackDef` holds:
 | `items` | what one item is: a WireWeaver stream's value, a ShrinkWrap value, plain bytes, a number or bytes of a foreign format ([below](#items-of-a-track)) |
 | `label` | a name for people |
 | `repeat` | events or state (`TrackRepeat`, [State tracks](#state-tracks)) |
-| `kind` | events, with or without ends and flags, a [series](#series-tracks), or [bytes](#bytes-tracks) |
+| `kind` | events, with or without ends and flags, a [series](#series-tracks), [bytes](#bytes-tracks), or [levels](#levels-tracks) |
 | `owner` | 32 opaque bytes that tell apart tracks of one identity ([below](#track-owners)) |
 | `relations` | what its items relate to (`RelationDef`) |
 | `defined_twice` | whether the definitions it needs are written twice at once ([below](#definitions-written-twice-at-once)); false when absent |
@@ -1791,7 +1910,7 @@ changes:
 The new close's content hash chains over the old one:
 
 - It is BLAKE3 of the old close's hash, then of the bytes from the old close record to the new one.
-- Each chunk payload goes in by its hash, as in the first close.
+- Each chunk payload goes in by its hash, a levels chunk as it is, as in the first close.
 - The writer never reads the blocks of data before the old close again, but the last chunk of each track.
 - Of a piece with chunks, it reads the index too ([resuming a closed piece](#resuming-a-closed-piece)).
 - The old close's hash still checks the piece up to it.
@@ -1955,7 +2074,7 @@ The **close** (kind 8) follows the final index:
 | ... | padding | zeros | covered by the CRC |
 
 A piece that goes on in the next one, which the next piece id names, has the reason closed. Offsets are `u64::MAX` for
-none. The content hash is BLAKE3 of the piece's bytes before this block, each chunk payload by its hash. A later close
+none. The content hash is BLAKE3 of the piece's bytes before this block, each chunk payload by its hash. A levels chunk goes in as it is. A later close
 hashes the previous close's hash, then the bytes from that close to this block, the same way ([Closing more than
 once](#closing-more-than-once)).
 
@@ -3562,6 +3681,16 @@ A value past its cap is damage, refused with an error; no file a writer of this 
 | `GRID_TILE_CELLS_MAX` | 64 Mi | the cells of one time step of a grid's tile |
 | `GRID_OVERVIEW_LEVELS_MAX` | 16 | a grid chunk's overview level |
 | `TILE_NUMBER_BITS` | 128 | the bits of a grid's tile number fields together |
+| `SIGNAL_WIDTH_MAX` | 65535 | the wires of one signal of a levels track |
+| `BANK_SIGNALS_MAX` | 1 Mi | the signals of one bank |
+| `BANK_WIRES_MAX` | 16 Mi | the wires of a bank's signals together |
+| `BANK_NAMES_MAX` | 4 Mi | the names of a bank's signals |
+| `BANK_SCOPES_MAX` | 1 Mi | the scopes of a bank, and its lists of names for values |
+| `STRETCH_CHANGES_MAX` | 4096 | the changes of one stretch of a signal |
+| `STRETCH_BITS_MAX` | 4 Mi | a stretch's changes times its signal's wires |
+| `LEVELS_CHANGES_MAX` | 4 Mi | the changes of one levels chunk |
+| `LEVELS_STRETCHES_MAX` | 1 Mi | the stretches of one levels chunk |
+| `LEVELS_COST_MAX` | 48 Mi | the bytes the stretches of one levels chunk unpack to, shared ones counted for each signal |
 | `GAP_MAX_MAX` | 64 MiB | a layout's gap |
 | `GAP_PROBES_MAX` | 8192 | the resume places a reader probes in one gap |
 | `GAP_CHECKS_MAX` | 4 | the blocks a reader checks whole past one gap |

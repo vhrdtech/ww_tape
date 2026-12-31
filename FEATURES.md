@@ -657,6 +657,26 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   [the rules](docs/format.md#keys-of-a-chain).
 - Refs: TRACK-8, TRACK-18.
 
+### ✅ TRACK-20 levels-tracks
+
+- A levels track holds a bank of up to 2^20 digital signals. Each has 1 to 65,535 wires with 2, 4 or 9 levels a wire.
+- Its definition has the signals' widths, types, names in a tree of scopes, names of values and ranges of wires.
+- A chunk holds the level of every signal at its start, a directory, and each signal's changes in stretches.
+- A signal reads alone: the changes of the others are not unpacked.
+- A signal can be unknown from a tick on, with a cause: not recorded, lost, dropped.
+- Summaries cover 16, 256, 4,096 and 65,536 chunks. They say each signal's changes, first and last tick, and every
+  level seen. A lone X or a pulse of one tick shows at every zoom.
+- A damaged segment takes the stretches in it from every signal that shares them; `LevelsReader::damage` names them.
+- A damaged frame loses no change; the chunk before says the levels where it is whole and ends where this one starts.
+- A chunk or summary of a bank of other signals is refused by a check of the widths and levels.
+- ww_tape 0.36.0 and older skip the track; what they relist without its track is found again by the chunks' heads.
+- Lives in: `ww_tape::levels`, `ww_tape::bank`, `ww_tape_codecs::levels`.
+- Tested: golden file `v2-w2.2-levels.hex`; `levels::tests`, `levels.rs`; fuzz targets `tape-levels` and
+  `tape-levels-hostile`; `levels_old_writer.rs` (pieces that 0.36.0 resumed and closed).
+- Docs: [Digital signals](docs/tracks.md#digital-signals), [the format](docs/format.md#levels-tracks).
+- Open: the mux has no levels handle. A `ChunkSender` takes levels chunks, but writes no summaries of them.
+- Refs: TRACK-13 (the definition is saved data on wire `w2.2`), FMT-4.
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.
