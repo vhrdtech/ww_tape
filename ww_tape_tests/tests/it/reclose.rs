@@ -480,7 +480,7 @@ fn a_summary_only_append_closes_after_a_final_index_of_its_own() {
 }
 
 /// An append head damaged with a good block after it: the close before it stays in force for a reader, and a resume
-/// refuses to cut the good block, every byte left as it was. Junk alone after the tail is damage too; blank bytes or
+/// refuses to cut the good block, every byte left as it was, unless an index block behind it points back at that close. Junk alone after the tail is damage too; blank bytes or
 /// fewer than a header are a torn append, cut off.
 #[test]
 fn a_damaged_append_head_keeps_the_close_before_it() {
@@ -490,12 +490,16 @@ fn a_damaged_append_head_keeps_the_close_before_it() {
     let (mut w, _) = reopen(&old, 0);
     write(&mut w, 6..7);
     let whole = close(w);
+    // before the first index block behind it
+    let index = crate::keyed_carry::blocks_of(&whole, BlockKind::Index);
+    let index = *index.iter().find(|at| **at > old.len()).unwrap();
+    let crashed = whole[..index].to_vec();
     // the magic broken, or the kind turned into a close record's
     for (at, bits) in [
         (0, 0x30),
         (5, BlockKind::AppendHead.to_u8() ^ BlockKind::Close.to_u8()),
     ] {
-        let mut torn = whole[..whole.len() - 10].to_vec();
+        let mut torn = crashed.clone();
         torn[old.len() + at] ^= bits;
         refused_after(&old, &torn);
     }
@@ -619,7 +623,10 @@ fn refused_after(old: &[u8], torn: &[u8]) {
     sink.write_all(torn).unwrap();
     let tape = sink.tape();
     match TapeWriter::resume_on(sink, options(0)) {
-        Err(ww_tape::WriteError::Resume(ww_tape::ResumeError::GoodBlockAfterCut { offset })) => {
+        Err(ww_tape::WriteError::Resume(ww_tape::ResumeError::GoodBlockAfterCut {
+            offset,
+            ..
+        })) => {
             assert!(offset > old.len() as u64, "{offset}");
         }
         other => panic!("{:?}", other.map(|(_, r)| r)),

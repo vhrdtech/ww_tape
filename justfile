@@ -370,6 +370,11 @@ fuzz-tape-resume:
 fuzz-tape-reclose:
     cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-reclose -- -max_len=512 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
 
+# Fuzz a piece closed more than once that lost whole sectors: gone on past and closed whole, or left as it is (WRITE-2)
+[working-directory('fuzz')]
+fuzz-tape-lost-end:
+    cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-lost-end -- -max_len=512 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
+
 # Fuzz a chain on memory tapes through writes, cuts, crashes, closes, removals and dropped fronts (REPO-1)
 [working-directory('fuzz')]
 fuzz-tape-stores:

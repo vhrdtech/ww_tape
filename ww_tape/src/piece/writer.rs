@@ -2190,7 +2190,8 @@ fn read_closed_at<B: ByteSource>(
         id.seq.wrapping_add(1)
     };
     let next_tracks = crate::index::next_starts(starts, ranges);
-    let (newest, last_chunks, last_series, puts) = last_chunks_of(reader, i, ranges)?;
+    let (mut newest, last_chunks, last_series, puts) = last_chunks_of(reader, i, ranges)?;
+    newest.count_rows(reader, i, (close, ranges))?;
     let (mut kept, unread) = kept_of(reader, i, &next_tracks)?;
     kept.set_puts(puts);
     Ok((

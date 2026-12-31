@@ -133,6 +133,10 @@ pub enum DescribeError {
     /// (damaged, kept by a resume or the last of the track in a piece before): the chunk can't be checked, so it is
     /// refused rather than written unchecked.
     RelationUnread { track: TrackNum, relation: u16 },
+    /// A chunk of a track whose next item number isn't known, or one below the number the caller stated: blocks of data
+    /// were lost that may have held items of the track, the last one known before item `next`. The caller states where
+    /// it goes on ([TapeWriter::accept_next_item](crate::TapeWriter::accept_next_item)).
+    ItemsUnproven { track: TrackNum, next: ItemNum },
     /// A break accepted for relation `relation` of track `track`, which is not a monotone relation with stored values
     /// ([TapeWriter::accept_relation_break](crate::TapeWriter::accept_relation_break)).
     NotMonotone { track: TrackNum, relation: u16 },
@@ -311,6 +315,10 @@ impl core::fmt::Display for DescribeError {
             Self::RelationUnread { track, relation } => write!(
                 f,
                 "track {track}: the newest value of monotone relation {relation} is in a chunk that doesn't read"
+            ),
+            Self::ItemsUnproven { track, next } => write!(
+                f,
+                "track {track}: blocks that may have held items past {next} are lost, so its next item number is the caller's to state"
             ),
             Self::TrackId { track, id, defined } => write!(
                 f,

@@ -18,7 +18,7 @@ use crate::reclose::write;
 
 /// Why a [Refusing] sink failed.
 #[derive(Debug)]
-enum SinkError {
+pub(crate) enum SinkError {
     Mem(MemError),
     /// The cut is refused, the bytes as they were.
     InUse,
@@ -42,7 +42,7 @@ impl From<MemError> for SinkError {
 }
 
 /// A memory sink that refuses every cut.
-struct Refusing(MemSink);
+pub(crate) struct Refusing(pub(crate) MemSink);
 
 impl TapeSink for Refusing {
     type Error = SinkError;
@@ -86,7 +86,7 @@ fn options(layout: Layout) -> WriterOptions {
 }
 
 /// The layouts with gaps the tests write.
-fn layouts() -> [Layout; 2] {
+pub(crate) fn layouts() -> [Layout; 2] {
     [
         Layout::UNALIGNED.on_sd_card(),
         Layout {

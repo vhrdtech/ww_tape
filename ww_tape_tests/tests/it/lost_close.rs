@@ -364,7 +364,8 @@ fn refuses(bytes: &[u8]) -> bool {
 }
 
 /// A tail that isn't this piece's own end is not taken for it: an older close's with an append behind it whose head
-/// is lost too, and one of another piece, of this piece at another place, or with a flipped bit.
+/// is lost too and no index block behind it, and one of another piece, of this piece at another place, or with a flipped
+/// bit.
 #[test]
 fn a_tail_that_isnt_the_end_is_not_passed() {
     let twice = closed(2);
@@ -374,10 +375,10 @@ fn a_tail_that_isnt_the_end_is_not_passed() {
     older[closes[0]..tails[0]].fill(0xa5);
     let head = tails[0] + TAIL_LEN;
     older[head..head + 8].fill(0xa5);
-    // up to the last block of data: no index block behind the older close
-    let last = *listed(&twice).last().unwrap() as usize;
-    let end = boundaries(&twice).into_iter().find(|b| *b > last).unwrap();
-    assert!(refuses(&older[..end]), "an older close's tail");
+    // up to the first index block behind the older close
+    let index = blocks_of(&twice, BlockKind::Index);
+    let index = *index.iter().find(|at| **at > head).unwrap();
+    assert!(refuses(&older[..index]), "an older close's tail");
 
     let whole = closed(1);
     let close = *blocks_of(&whole, BlockKind::Close).last().unwrap();

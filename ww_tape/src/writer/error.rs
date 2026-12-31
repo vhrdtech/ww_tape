@@ -200,8 +200,12 @@ pub enum ResumeError {
     /// There is no piece to resume: no unclosed piece, or no first piece of the chain.
     NoPiece,
     /// The resume would cut off a good block of the piece at `offset`, behind bytes the reader didn't take: more
-    /// than a torn end.
-    GoodBlockAfterCut { offset: u64 },
+    /// than a torn end. `missing` says why the piece isn't known to go on there, past an older end of it lost in those
+    /// bytes ([Resumed::lost_ends](super::Resumed::lost_ends)).
+    GoodBlockAfterCut {
+        offset: u64,
+        missing: super::MissingProof,
+    },
     /// The resume looked for good blocks past where the reader stopped and ran out of its look
     /// ([RESUME_LOOK_MAX](super::RESUME_LOOK_MAX)) or of the places it reads whole
     /// ([RESUME_PROBES_MAX](super::RESUME_PROBES_MAX)) at `offset`, before the end of the bytes: it can't tell the
@@ -450,9 +454,9 @@ impl core::fmt::Display for ResumeError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::NoPiece => write!(f, "there is no piece to resume"),
-            Self::GoodBlockAfterCut { offset } => write!(
+            Self::GoodBlockAfterCut { offset, missing } => write!(
                 f,
-                "a resume would cut off a good block at {offset}, more than a torn end"
+                "a resume would cut off a good block at {offset}, more than a torn end: {missing}"
             ),
             Self::LookSpent { offset } => write!(
                 f,

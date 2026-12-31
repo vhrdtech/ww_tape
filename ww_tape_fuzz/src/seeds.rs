@@ -860,6 +860,40 @@ fn resume_seeds() -> Vec<Seed> {
     out
 }
 
+/// Inputs of `tape-lost-end` that lose the sector of an older close and the one after it: of one and of two appends, on
+/// one track and many, the last tail whole and torn.
+fn lost_end_seeds() -> Vec<Seed> {
+    use crate::targets::{FirstTracks, reclosed};
+    let mut out = vec![];
+    for (many, tracks) in [(0u8, FirstTracks::One), (0x80, FirstTracks::Many)] {
+        for appends in [&[3u8][..], &[3, 4]] {
+            let (bytes, made) = reclosed(false, tracks, appends);
+            let mode = many | ((appends.len() as u8 - 1) << 2);
+            let last = bytes.len() - made[made.len() - 2].end;
+            for (end, cut) in [("whole", last), ("torn", last - 40)] {
+                for (k, older) in made[..made.len() - 1].iter().enumerate() {
+                    let at = older.close as usize;
+                    let words = [cut, at, at + 512].map(|n| (n as u16).to_le_bytes());
+                    out.push(seed(
+                        "tape-lost-end",
+                        format!("mode{mode}-end-{k}-{end}"),
+                        [&[mode][..], appends, &words.concat()].concat(),
+                    ));
+                }
+            }
+        }
+    }
+    // the head and the first final index lost, the append torn in its close: the resume writes on behind the torn end's
+    // index, and the piece it closes opens again
+    out.push(seed(
+        "tape-lost-end",
+        String::from("mode64-headless-torn-close"),
+        vec![64, 232, 215, 12, 62, 144, 61, 35],
+    ));
+    out.extend(stream("tape-lost-end", 0x5eed_0000_10e5_0001));
+    out
+}
+
 /// Inputs of `tape-reclose`: each mode with appends of a few blocks whole; a few modes with the last append cut
 /// halfway, with a flipped byte in its last close record, and with one in its first stretch; then a stream. The pieces closed more than
 /// once, whole and torn in their last append, are inputs of `tape-reader` too.
@@ -1159,6 +1193,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(media_fixes());
     out.extend(resume_seeds());
     out.extend(reclose_seeds());
+    out.extend(lost_end_seeds());
     out.extend(stores_seeds());
     out.extend(seal_seeds());
     out.extend(byte_string_seeds());

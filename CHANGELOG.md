@@ -6,8 +6,15 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `ResumeError::GoodBlockAfterCut` has a new field `missing`: match it with `..` or read which proof was missing (WRITE-2).
+- After a lost end that may have held items, a track's next chunk is refused until `TapeWriter::accept_next_item` (WRITE-2).
+
 ### Features
 
+- `Resumed::lost_ends` names each older end lost in the middle; `Resumed::items_unproven` lists tracks without a known number (WRITE-2).
+- `TapeWriter::accept_next_item` states a track's next item number; `next_item_proven` tells whether it is needed (WRITE-2).
 - `RemoteFile::ask_ranges` fetches exact ranges, many in one request with `Transport::fetch_ranges` and `ranges_max` (READ-14).
 - `RemoteFile::is_here` says whether bytes are on this machine, without asking for them or waiting (READ-14).
 - `RemoteStats::awaited` gives the bytes that reads and views ask for now and that have not come yet (READ-14).
@@ -16,7 +23,9 @@ benchmarks, golden files and book pages.
 
 ### Fixes
 
+- A resume goes on past an older end lost in the middle where the blocks behind prove the piece (WRITE-2).
 - A piece whose head is lost closes with the rows of every track, not a short close (WRITE-2).
+- A piece without its head opens again after a resume wrote on behind a torn end's index (WRITE-2).
 
 ## [0.37.0] - 2026-12-31
 

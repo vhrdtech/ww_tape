@@ -1626,7 +1626,7 @@ fn a_resume_never_cuts_off_good_blocks() {
     sink.write_all(&bytes).unwrap();
     let tape = sink.tape();
     match TapeWriter::resume_on(sink, WriterOptions::default()) {
-        Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset })) => {
+        Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset, .. })) => {
             assert_eq!(offset, starts[starts.len() - 2] as u64);
         }
         other => panic!("{:?}", other.map(|(_, r)| r)),
@@ -1738,7 +1738,7 @@ fn a_resume_of_a_whole_close_cuts_only_the_junk_after_its_tail() {
     let bytes = [&done[..], &good[..]].concat();
     std::fs::write(&path, &bytes).unwrap();
     match ww_tape_fs::writer::resume(&path, WriterOptions::default()) {
-        Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset })) => {
+        Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset, .. })) => {
             assert_eq!(offset, done.len() as u64);
         }
         other => panic!("{:?}", other.map(|(_, r)| r)),
@@ -1798,7 +1798,7 @@ fn a_resume_of_a_piece_a_cut_closed_names_the_next() {
     .write(&mut head, ww_tape::BlockId::new(tail.session, tail.seq));
     let appended = [&done[..], &head[..]].concat();
     match resume(&appended) {
-        (Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset })), bytes) => {
+        (Err(WriteError::Resume(ResumeError::GoodBlockAfterCut { offset, .. })), bytes) => {
             assert_eq!(offset, done.len() as u64);
             assert_eq!(bytes, appended, "the bytes stay");
         }

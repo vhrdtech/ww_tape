@@ -702,11 +702,14 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Where the sink refuses the cut, a piece whose layout has gaps goes on past the torn end, padded to a resume place.
 - A closed piece whose close is lost goes on behind its whole tail; `Resumed::lost_close` names the bytes left.
   The keys stay known when the bytes lost held indexes and closes alone.
+- An older end lost in the middle is gone on past where the blocks behind prove it; `Resumed::lost_ends` names each hole.
+- Item numbers lost with an end are never guessed: the caller states them (`TapeWriter::accept_next_item`).
 - Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
   memory.
 - Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
-- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; `gap_resume.rs` crashes
-  at every byte on a sink that refuses the cut; `lost_close.rs`; fuzz target `tape-resume`.
+- Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes. `gap_resume.rs` crashes
+  at every byte on a sink that refuses the cut. `lost_close.rs`; `lost_end.rs` loses each sector of several layouts.
+  Fuzz targets `tape-resume`, `tape-lost-end`.
 - Docs: [When the power fails](docs/crashes.md), [Beyond a torn block](docs/resume_cases.md).
 
 ### ✅ WRITE-3 writes-return-placement

@@ -571,6 +571,18 @@ impl Indexer {
         self.chained = Some(at);
     }
 
+    /// The final index of the close the writer goes on after points back at damage: the next final index lists every
+    /// block of the piece the writer knows, and points at none.
+    pub(crate) fn list_all(&mut self) {
+        self.closed = None;
+    }
+
+    /// Every number and the track it stands for here, a definition's in the piece before the head's.
+    pub(crate) fn numbered(&self) -> BTreeMap<TrackNum, TrackIdent> {
+        let all = self.carried.iter().chain(&self.numbers);
+        all.map(|(n, k)| (*n, *k)).collect()
+    }
+
     /// The final index block the next close's final index points back at: the last one of the close the writer went
     /// on after.
     pub(crate) fn final_before(&self) -> Option<u64> {

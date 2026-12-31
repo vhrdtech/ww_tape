@@ -73,6 +73,7 @@ pub mod end_copies;
 mod error;
 pub(crate) mod grids;
 mod group_records;
+mod items;
 pub(crate) mod kept;
 mod keyed;
 pub mod near;
@@ -91,7 +92,7 @@ pub use near::NearPolicy;
 use near::Rule;
 pub(crate) use relations::Newest;
 pub use relay::{RELAY_GROUPS_MAX, RELAY_HELD_BYTES_MAX, RELAY_RECORD_OVERHEAD};
-pub use resume::{RESUME_LOOK_MAX, RESUME_PROBES_MAX, Resumed};
+pub use resume::{LostEnd, MissingProof, RESUME_LOOK_MAX, RESUME_PROBES_MAX, Resumed};
 pub use seal::{SealError, Sealed};
 
 /// When a [TapeWriter] syncs the data to the disk, besides at [TapeWriter::close] ([CloseSync]).
@@ -2683,10 +2684,12 @@ impl<S: TapeSink> TapeWriter<S> {
                 let head = c.head();
                 self.indexer
                     .tally_chunk(head.track_number, head.track_id, &unit);
-                if head.kind == BlockKind::Events
-                    && let Some(key) = self.indexer.key_of(head.track_number, Some(head.track_id))
-                {
-                    self.relations.placed(key, c, again == Again::Replaced);
+                if let Some(key) = self.indexer.key_of(head.track_number, Some(head.track_id)) {
+                    let replaced = again == Again::Replaced;
+                    self.relations.items_mut().placed(key, replaced);
+                    if head.kind == BlockKind::Events {
+                        self.relations.placed(key, c, replaced);
+                    }
                 }
             }
         }
@@ -3031,6 +3034,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 .indexer
                 .key_of(c.head().track_number, Some(c.head().track_id))
         {
+            self.relations.items_mut().count(key);
             self.relations.deferred(key, &c, &facts);
         }
         if let Some(c) = b.chunk() {
@@ -3111,6 +3115,98 @@ impl<S: TapeSink> TapeWriter<S> {
         Ok(())
     }
 
+    /// Go on with track number `track` at item `next`, where blocks lost may have held items of it
+    /// ([Resumed::items_unproven]): the track's next chunk may start there or later, and is refused below it. The
+    /// number is the caller's to know, from its own records of what it gave; the writer never guesses one. Taken for a
+    /// track whose number is known too, to leave a gap.
+    ///
+    /// The statement waits for the track's next chunk, through cuts; a crash before that chunk drops it, and the
+    /// resumed writer refuses as before. A track `defs` doesn't hold is refused ([DescribeError::UnknownTrack]), as is
+    /// a number below [Self::next_item] ([DescribeError::ItemsUnproven]).
+    pub fn accept_next_item(
+        &mut self,
+        defs: &Definitions,
+        track: TrackNum,
+        next: crate::ItemNum,
+    ) -> Result<(), WriteError<S::Error>> {
+        self.check()?;
+        let Some((id, owner)) = defs.track_identity(track) else {
+            return Err(WriteError::Describe(DescribeError::UnknownTrack { track }));
+        };
+        let least = self.next_item(defs, track);
+        if next < least {
+            return Err(WriteError::Describe(DescribeError::ItemsUnproven {
+                track,
+                next: least,
+            }));
+        }
+        self.relations.items_mut().state((id, OwnerId(owner)), next);
+        Ok(())
+    }
+
+    /// Whether [Self::next_item] of track `track` of `defs` is known to be the track's next number: false where blocks
+    /// lost may have held items of it and neither a chunk since nor the caller ([Self::accept_next_item]) tells.
+    pub fn next_item_proven(&self, defs: &Definitions, track: TrackNum) -> bool {
+        defs.track_identity(track)
+            .is_none_or(|(id, owner)| !self.relations.items().is_unproven((id, OwnerId(owner))))
+    }
+
+    /// Refuse a chunk of `head` whose track's next item number isn't known, or one below the number the caller stated
+    /// ([items]).
+    fn check_items(
+        &self,
+        defs: &Definitions,
+        head: &crate::ChunkHead,
+    ) -> Result<(), WriteError<S::Error>> {
+        let track = head.track_number;
+        let Some((id, owner)) = defs.track_identity(track) else {
+            return Ok(());
+        };
+        let key = (id, OwnerId(owner));
+        let items = self.relations.items();
+        let below = items.stated(key).is_some_and(|n| head.first_item < n);
+        if below || items.is_unproven(key) {
+            let next = self.next_item(defs, track);
+            return Err(WriteError::Describe(DescribeError::ItemsUnproven {
+                track,
+                next,
+            }));
+        }
+        Ok(())
+    }
+
+    /// Blocks of data are lost in bytes a resume replays: items of any track may have lain there, so no next number,
+    /// newest value or grid is known, and no track's hash holds all of its data.
+    pub(crate) fn items_lost(&mut self) {
+        let numbered = self.indexer.numbered();
+        self.relations.unread_all(numbered.values().copied());
+        self.relations.items_mut().lose();
+        self.grids = grids::Grids::default();
+        self.indexer.begin_block();
+        let relations = &self.relations;
+        self.indexer
+            .tally_unread_records(|n| relations.state_policy(n).is_none());
+        self.indexer.begin_block();
+    }
+
+    /// The rows `rows` of a close behind lost bytes state what the tracks hold, the blocks lost before it counted.
+    pub(crate) fn restated(&mut self, rows: impl IntoIterator<Item = crate::piece::TrackRange>) {
+        let rows: Vec<_> = rows.into_iter().collect();
+        self.indexer.seed_close(&rows);
+        for r in rows.iter().filter(|r| !r.incomplete) {
+            self.relations.items_mut().row((r.track_id, r.owner), r);
+        }
+    }
+
+    /// The tracks whose next item number isn't known ([Resumed::items_unproven]), by number.
+    pub(crate) fn items_unproven(&self) -> Vec<TrackNum> {
+        let numbered = self.indexer.numbered();
+        let unproven = numbered.into_iter().filter(|(n, key)| {
+            self.relations.state_policy(*n).is_none() && self.relations.items().is_unproven(*key)
+        });
+        unproven.map(|(n, _)| n).collect()
+    }
+
     /// [Self::check_relations] of a caller's chunk block `b`: it is marked
     /// [FLAG_RELATION_BREAK](crate::FLAG_RELATION_BREAK) exactly when a break the caller accepted waits for its
     /// track, else [InputError::Flags].
@@ -3123,6 +3219,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let Some(c) = b.chunk() else {
             return Ok(());
         };
+        self.check_items(defs, &c.head())?;
         if self.check_relations(defs, &c, replacing)? != c.relation_break() {
             return Err(WriteError::Input(InputError::Flags {
                 kind: b.kind,
@@ -3324,12 +3421,16 @@ impl<S: TapeSink> TapeWriter<S> {
     /// The item number the next chunk of track `track` of `defs` starts at: past the last item of the track's chunks
     /// in this piece, else where the piece head says the track goes on, else 0. A bytes track's next part takes it
     /// ([BytesWriter::new](crate::bytes_track::BytesWriter::new)); a resumed piece knows it from its blocks, or from
-    /// its head when it holds no chunk of the track.
+    /// its head when it holds no chunk of the track. Where [Self::next_item_proven] is false it is the least the number
+    /// can be, and the track's next chunk waits for the caller's ([Self::accept_next_item]).
     pub fn next_item(&self, defs: &Definitions, track: TrackNum) -> crate::ItemNum {
         let Some((id, owner)) = defs.track_identity(track) else {
             return crate::ItemNum::new(0);
         };
         let key = (id, OwnerId(owner));
+        if let Some(next) = self.relations.items().stated(key) {
+            return next;
+        }
         if let Some(next) = self.indexer.next_item(key) {
             return next;
         }
@@ -3361,6 +3462,7 @@ impl<S: TapeSink> TapeWriter<S> {
         specs: &mut Vec<crate::ColumnSpec>,
     ) -> Result<usize, WriteError<S::Error>> {
         defs.check_chunk_head(head).map_err(WriteError::Describe)?;
+        self.check_items(defs, head)?;
         specs.clear();
         specs.extend(columns.iter().map(|(c, _)| *c));
         if head.kind == crate::BlockKind::Events {

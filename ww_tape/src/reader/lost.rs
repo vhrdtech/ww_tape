@@ -1,12 +1,14 @@
 //! The stretches of a piece that none of its lists covers, each with how many counted blocks lie lost in it: blocks
 //! carry the producer's count ([BlockId::seq](crate::BlockId)), so the good blocks around a stretch tell.
 
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, since};
 use crate::Block;
-use crate::index::BlockCount;
+use crate::index::{BlockCount, is_structural};
+use crate::piece::named::EndMarks;
 use crate::piece::{Walked, walk_piece};
 
 /// A stretch of a piece that no list of it covers and no scan read ([TapeReader::lost_stretches]).
@@ -87,6 +89,105 @@ impl<S: ByteSource> TapeReader<S> {
             return Ok(None);
         };
         Ok(before.missing_to(&after))
+    }
+
+    /// Where the last stretch of closed piece `i` that no list covers and that held blocks of data ends, from the piece's
+    /// start: numbers of items may lie lost before there. None without one. Blocks a list names are none lost, whether
+    /// they read or not. Of the stretches that may have held some, those count that held an end of the piece
+    /// ([EndMarks::held_end]), or all where a row of the close is marked incomplete.
+    pub(crate) fn items_lost_to(&self, i: usize) -> R<Option<u64>, S> {
+        let p = self.piece(i)?;
+        let stretches = match self.lost_stretches(i) {
+            Ok(s) => s,
+            Err(ReadError::Source(e)) => return Err(ReadError::Source(e)),
+            // what the index covers is not known
+            Err(_) => return Ok(p.close_offset),
+        };
+        if stretches.is_empty() {
+            return Ok(None);
+        }
+        // each block listed, and whether its producer counted it
+        let listed: BTreeMap<u64, bool> = self
+            .entries_in(p)?
+            .iter()
+            .map(|e| (e.offset, !is_structural(e.kind) && !e.repeat))
+            .collect();
+        let marked = (p.close.iter()).any(|(_, rows)| rows.iter().any(|r| r.incomplete));
+        for s in stretches.iter().rev() {
+            let at = since(s.start, p.start);
+            let end = at.saturating_add(s.len);
+            if self.unlisted_around(p, &listed, at..end)? == Some(0) {
+                continue;
+            }
+            // the writer that met an end lost says of every track it knew that its row counts too few
+            if marked || self.end_marks(p)?.held_end(&(at..end)) {
+                return Ok(Some(end));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The ends of `p`, from the good blocks its index doesn't list.
+    fn end_marks(&self, p: &PieceInfo) -> R<EndMarks, S> {
+        let to = p.close_offset.unwrap_or(since(p.end, p.start));
+        let mut marks = EndMarks::default();
+        for hole in super::unlisted::holes(&self.entries_in(p)?, to) {
+            let mut at = p.start.saturating_add(hole.start);
+            walk_piece(
+                at,
+                p.start.saturating_add(hole.end).min(p.end),
+                |from, buf| self.src.read_at(from, buf),
+                |step| {
+                    let len = match step {
+                        Walked::Block(b) => {
+                            marks.saw(since(at, p.start), b);
+                            b.len()
+                        }
+                        Walked::Raw(r) => r.len(),
+                    };
+                    at = at.saturating_add(crate::reader::wide(len));
+                },
+            )
+            .map_err(ReadError::Source)?;
+        }
+        Ok(marks)
+    }
+
+    /// The counted blocks missing around `hole` of `p` that `listed` doesn't name; None when that can't be told.
+    fn unlisted_around(
+        &self,
+        p: &PieceInfo,
+        listed: &BTreeMap<u64, bool>,
+        hole: Range<u64>,
+    ) -> R<Option<u64>, S> {
+        let mut known = 0u64;
+        let mut before = None;
+        for (at, counted) in listed.range(..hole.start).rev() {
+            before = self.counted_at(p, *at)?;
+            if before.is_some() {
+                break;
+            }
+            known = known.saturating_add(u64::from(*counted));
+        }
+        let mut after = None;
+        let mut from = hole.end;
+        let close = p.close_offset.filter(|c| *c >= hole.end);
+        let next = listed
+            .range(hole.end..)
+            .map(|(at, counted)| (*at, *counted));
+        for (at, counted) in next.chain(close.map(|c| (c, false))) {
+            after = match self.good_behind(p, from..at)? {
+                Some(c) => Some(c),
+                None => self.counted_at(p, at)?,
+            };
+            if after.is_some() {
+                break;
+            }
+            known = known.saturating_add(u64::from(counted));
+            from = at.saturating_add(1);
+        }
+        let missing = before.zip(after).and_then(|(b, a)| b.missing_to(&a));
+        Ok(missing.map(|n| n.saturating_sub(known)))
     }
 
     /// What the first good block in `range` of `p` says of the count; None where none is.

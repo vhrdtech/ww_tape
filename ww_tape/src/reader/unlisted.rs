@@ -158,7 +158,7 @@ impl<S: ByteSource> TapeReader<S> {
 }
 
 /// The stretches of a piece from its start to `to` that none of `entries` lists.
-fn holes(entries: &[crate::index::IndexEntry], to: u64) -> Vec<Range<u64>> {
+pub(super) fn holes(entries: &[crate::index::IndexEntry], to: u64) -> Vec<Range<u64>> {
     let mut listed: Vec<(u64, u64)> = entries
         .iter()
         .map(|e| (e.offset, e.offset.saturating_add(u64::from(e.len))))

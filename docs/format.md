@@ -2481,7 +2481,7 @@ the bytes as they are:
 |---|---|
 | `ResumeError::NoPiece` | there is no piece to resume; `ww_tape_fs` reports `FsError::NoPiece` with the path |
 | `ResumeError::Damaged { offset }` | the bytes to cut hold damage rather than a torn end: a whole record that fails its check, bytes that start no record, or a tail that does not end its close |
-| `ResumeError::GoodBlockAfterCut { offset }` | a good block of the piece's sessions lies behind the bytes the reader did not take; with no block kept, a good block of any session counts |
+| `ResumeError::GoodBlockAfterCut { offset, missing }` | a good block of the piece's sessions lies behind the bytes the reader did not take; with no block kept, a good block of any session counts. `missing` says why it is not taken for the piece going on past [a lost older end](#an-older-end-that-is-lost) |
 | `ResumeError::LookSpent { offset }` | the look for good blocks ran out before the end of the bytes |
 | `ResumeError::HashWalkSpent { end }` | the kept bytes claim so many blocks that do not read that a reader's content-hash walk stops trying blocks before their end (`WALK_MISS_PER_BYTE_MAX`), so a block written after them would not verify |
 | `ResumeError::Continued { next }` | the piece's close names a next piece: a cut ended it for good |
@@ -2532,13 +2532,16 @@ record alone lost, no block is missing.
 
 ##### Item numbers after a lost close {#item-numbers-after-a-lost-close}
 
-The writer does not know the item numbers of lost chunks, and nothing refuses a number given twice. A caller that
-ignores `Resumed::lost_close` and counts on from `Resumed::entries` does harm where a chunk was lost:
+The writer does not know the item numbers of lost chunks. The lost bytes may have held blocks of data. Then it refuses
+the next chunk of each track that no later chunk or close row tells of (`DescribeError::ItemsUnproven`).
+`Resumed::items_unproven` lists these tracks, at this resume and at every later one. A number given twice would do harm:
 
 - new items get the numbers of the lost ones, so a link to a lost item now names another item;
 - samples placed by their count lie too early, by the length of what was lost, and no gap shows it.
 
-A caller takes the next number from its own records. Without them it leaves the piece as it is and starts a new tape.
+A caller takes the next number from its own records and states it (`TapeWriter::accept_next_item`). Without them it
+leaves the piece as it is and starts a new tape. The statement waits for the track's next chunk. A crash before that
+chunk drops it, and the resumed writer refuses again.
 
 ##### What stays lost {#what-stays-lost}
 
@@ -2551,7 +2554,37 @@ A close that names a next piece, a cut, ends its piece for good. The resume mark
 A piece cut off inside its close record or tail is opened again. Its final index and close are cut off, and the next
 close pads the piece to 4 KiB again.
 
-#### 9.4.1 Resuming a closed piece {#resuming-a-closed-piece}
+#### 9.4.2 An older end that is lost {#an-older-end-that-is-lost}
+
+A piece closed, written on and closed again keeps its older end in the middle. That is the final index, the close, the
+tail and the append head. One lost sector may take several of them, and data beside them. The resume goes on past the hole
+when the bytes behind it prove that they are the piece's:
+
+| The last end | Proof |
+|---|---|
+| its close and tail are whole | the tail states the piece's length and the close its place, so all before them is the piece |
+| it is torn or missing | the first append head behind the hole names a tail that ends where the append head stands, and no good block lies between the hole and the close it names |
+| it is torn or missing | the first index block behind the hole states its own offset, and its `prev` is the final index or close before the hole |
+
+An append head and an index block state offsets from the piece's start. Those of a tape carried in an item state other
+places, so they prove nothing. The look for them reads at most `RESUME_LOOK_MAX` (128 MiB) behind each hole. Each hole
+needs its own proof, and a proof counts only where the resume keeps it. Without one the resume refuses with
+`ResumeError::GoodBlockAfterCut`, whose `missing` names what was missing.
+
+The lost bytes stay. `Resumed::lost_ends` names each hole and how many blocks of data are missing there: 0, a number, or
+unknown. Nothing before the last good block is cut or written over; only a torn last end is cut, as after any crash.
+
+What the hole may have held stays unknown, unless the blocks around it account for every byte: state items, keys and
+[item numbers](#item-numbers-after-a-lost-close). The next close holds the rows of every track. It marks those of tracks
+that may lack items as incomplete, so later resumes know it too.
+
+A resume that finds the rows of every track at a whole last close reads nothing before it. It neither notices nor names
+an older end lost there. `TapeReader::verify` then does not hold, or `TapeReader::lost_stretches` names the bytes.
+
+Without a usable last close the resume walks the piece from its start, as it does one never closed. It holds a block
+at a time and the index entries of the piece. A piece whose last close is usable costs none of this.
+
+#### 9.4.3 Resuming a closed piece {#resuming-a-closed-piece}
 
 A resume of a closed piece reads no block of data before its close in force but the last chunk of each track. Without
 chunks, an append to a large piece therefore costs about as much as an append to a small one.

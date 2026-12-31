@@ -284,6 +284,15 @@ impl BlockCount {
         let seen = self.id.seq.saturating_add(u64::from(after.own));
         after.id.seq.checked_sub(seen)
     }
+
+    /// The seq the counted block after this one takes in `session`; None for a block of another session, or one that
+    /// may stand for no block counted yet.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn next_seq(&self, session: crate::SessionTag) -> Option<u64> {
+        let known = self.id.session == session && (self.own || self.id.seq != 0);
+        // a counted block takes its own seq as it is replayed
+        known.then(|| self.id.seq.saturating_add(u64::from(!self.own)))
+    }
 }
 
 /// Where a block is in its piece and what it holds.
@@ -1413,6 +1422,12 @@ impl<'b> IndexBlock<'b> {
             .and_then(|d| d.checked_add(dir_at))
             .filter(|end| *end <= at)
             .ok_or(IndexError::BadHeadCrc)
+    }
+
+    /// Where the index block that starts with `bytes` says it lies, unchecked; None for fewer bytes than its fixed part.
+    #[cfg(feature = "alloc")]
+    pub(crate) fn stated_offset(bytes: &[u8]) -> Option<u64> {
+        fixed_part(bytes).map(|h| h.self_offset.get())
     }
 
     /// Read the head of an index block from `bytes`, its first [Self::head_len] bytes or more, head CRC checked: the

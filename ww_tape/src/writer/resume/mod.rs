@@ -24,7 +24,8 @@
 //! A piece whose last close and tail read whole is closed, not ended: the resume cuts off a torn append after the
 //! tail, then writes on after the tail, an append head ([AppendHead]) first, every byte before it as it was. The
 //! append head goes out with the first block written: closed again with nothing appended, the piece gets no byte. A good
-//! block after the tail refuses ([ResumeError::GoodBlockAfterCut]). A close naming a next piece (a cut) ends its piece
+//! block after the tail refuses ([ResumeError::GoodBlockAfterCut]), unless damage between them held the append head and
+//! a block behind proves that the piece goes on there. A close naming a next piece (a cut) ends its piece
 //! for good: the resume marks it closed ([TapeSink::close]) and returns [ResumeError::Continued]. Blocks after an
 //! append head that names a whole close and tail, naming no next piece, are the piece going on: the resume keeps that
 //! close and goes on after them.
@@ -51,6 +52,11 @@
 //! damage whatever they hold. A closed piece whose close record alone, or with bytes before it, is lost is gone on
 //! behind: its tail says it was whole (`lost`). Rot that zeroes the end of a complete close across a boundary is cut as a crash is.
 //!
+//! An older end lost in the middle, of a piece written on and closed again or torn, is gone on past where the blocks
+//! behind it prove that they are the piece's (`ends`): the last close and its tail, whole at the end of the bytes, else
+//! an append head or an index block right behind the hole that states its own place. The bytes lost stay and are named
+//! ([Resumed::lost_ends]); what they may have held stays unknown to the writer and to every later resume.
+//!
 //! A piece with a close in force (its close record and tail whole, naming no next piece) is never read before that
 //! close. The writer's state there comes from the close record (each track's range, hash and counted records, the
 //! session and the seq of its id), the piece head, the puts after the head (the layout and the producer to check), and,
@@ -75,12 +81,15 @@
 //! Every length and offset read back goes through [FromFile] and a cap ([crate::MAX_BLOCK_LEN]) or the piece's end;
 //! the walk moves on at least one byte a step, so it ends within the piece's length.
 
+mod ends;
 mod lost;
 mod pad;
 mod relisted;
 
+pub use ends::{LostEnd, MissingProof};
 pub(crate) use pad::torn_and_padded;
 
+use ends::{BadRun, EndHole, GoesOn, Proven, refused};
 use lost::{LostClose, Which};
 
 use alloc::borrow::ToOwned;
@@ -91,8 +100,10 @@ use alloc::vec::Vec;
 use core::ops::Range;
 
 use super::{InputError, ResumeError, TapeWriter, WriteError, WriterOptions};
-use crate::index::{IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural};
-use crate::piece::named::NamedBlocks;
+use crate::index::{
+    BlockCount, IndexBlock, IndexEntry, IndexError, IndexKind, STATE_TRACK_ID, is_structural,
+};
+use crate::piece::named::{EndMarks, NamedBlocks};
 use crate::piece::rows::CloseRows;
 use crate::piece::{
     AppendHead, Close, CloseBlock, CloseReason, PieceHeadBlock, PieceIdent, TAIL_LEN, Tail,
@@ -289,6 +300,18 @@ pub struct Resumed {
     /// those entries all the same gives the numbers of lost items again, and places samples too early with no gap.
     /// Where the range holds the close record alone, no block was lost.
     pub lost_close: Option<core::ops::Range<u64>>,
+    /// The stretches that held an older end of the piece and don't read, in file order: the piece was closed, written
+    /// on and closed again or torn, and the resume went on past them ([LostEnd]). The bytes stay, the piece never
+    /// verifies whole again, and what may have lain there is unknown to the writer, unless the blocks around say that
+    /// it was the end alone. A resume that goes on from a whole last close holding the rows of every track reads
+    /// nothing before it, and names none: ask [TapeReader::lost_stretches](crate::TapeReader::lost_stretches) or
+    /// [TapeReader::verify](crate::TapeReader::verify).
+    pub lost_ends: Vec<LostEnd>,
+    /// The tracks whose next item number isn't known, since blocks of data were lost that may have held items of them:
+    /// their next chunk is refused until the caller states its number ([TapeWriter::accept_next_item]). A track of
+    /// records alone counts no items and may be among them; a track defined in the lost bytes alone isn't, and its
+    /// chunks are refused too.
+    pub items_unproven: Vec<crate::TrackNum>,
     /// Which number stands for which track and clock in the definitions the resume read: the walked blocks, and the
     /// puts after the head of a piece written on after its close. A chain's resume ([crate::PieceChain::resume_on])
     /// takes those of its pieces present first, the last one's up to its last close, also when it starts a new
@@ -316,6 +339,8 @@ impl Resumed {
             layout: None,
             after_close: None,
             lost_close: None,
+            lost_ends: Vec::new(),
+            items_unproven: Vec::new(),
             numbers: crate::Numbers::new(),
             numbers_unread: 0,
         }
@@ -364,6 +389,7 @@ enum What {
 }
 
 /// A step of the walk of the bytes kept: a good block, or bytes no block explains (those next to each other as one).
+#[derive(Clone, Copy)]
 struct Walk {
     at: u64,
     len: u64,
@@ -419,6 +445,13 @@ struct Layout {
     gap_max: u64,
     /// The ident its head states; None without one, or a head that doesn't read
     ident: Option<PieceIdent>,
+    /// Where the last close starts, when it and its tail are whole and the walk starts before it: every block before it
+    /// is the piece's
+    whole_end: Option<u64>,
+    /// The index of that close lists every block before it
+    listed: bool,
+    /// The holes behind which a block proves that the piece goes on
+    proven: Vec<Proven>,
 }
 
 impl Layout {
@@ -726,9 +759,7 @@ pub(crate) fn refuse_headless<S: TapeSink>(sink: &S) -> Result<(), WriteError<S:
         .size()
         .map_err(sink_err("reading the length to resume"))?;
     if let Some(offset) = good_block_after(sink, 0, size, &alloc::collections::BTreeSet::new())? {
-        return Err(WriteError::Resume(ResumeError::GoodBlockAfterCut {
-            offset,
-        }));
+        return Err(refused(offset, MissingProof::NoPlace));
     }
     match torn_end(sink, 0, size)? {
         Some(offset) => Err(WriteError::Resume(ResumeError::Damaged { offset })),
@@ -741,13 +772,12 @@ fn no_good_block_after<S: TapeSink>(
     src: &S,
     tail: u64,
     size: u64,
+    missing: MissingProof,
 ) -> Result<(), WriteError<S::Error>> {
     let none = alloc::collections::BTreeSet::new();
     let end = tail.saturating_add(wide(TAIL_LEN));
     match good_block_after(src, end, size, &none)? {
-        Some(offset) => Err(WriteError::Resume(ResumeError::GoodBlockAfterCut {
-            offset,
-        })),
+        Some(offset) => Err(refused(offset, missing)),
         None => Ok(()),
     }
 }
@@ -764,7 +794,7 @@ fn cut_after_tail<S: TapeSink>(
     if size <= end {
         return Ok(());
     }
-    no_good_block_after(sink, tail, size)?;
+    no_good_block_after(sink, tail, size, MissingProof::NoDamage)?;
     if let Some(offset) = torn_end(sink, end, size)? {
         return Err(WriteError::Resume(ResumeError::Damaged { offset }));
     }
@@ -960,6 +990,8 @@ struct Found<'a> {
     lost: Option<&'a LostClose>,
     /// The sessions of the blocks kept
     sessions: &'a alloc::collections::BTreeSet<u32>,
+    /// The holes the walk went on past that held an older end
+    holes: &'a [EndHole],
 }
 
 /// What a resume's replay reads besides the writer's state: the newest layout and producer the kept good blocks name,
@@ -975,6 +1007,8 @@ struct Named {
     /// A block or bytes lie past the piece head
     past_head: bool,
     carry: CarryRun,
+    /// The older ends lost
+    lost_ends: Vec<LostEnd>,
 }
 
 impl Named {
@@ -1086,6 +1120,14 @@ struct ResumeWalk {
     lost: Option<LostClose>,
     /// Where the last bytes no block explains start, behind the last block kept
     junk: Option<u64>,
+    /// The holes gone on past that held an older end
+    holes: Vec<EndHole>,
+    /// The one the walk is in
+    open: Option<EndHole>,
+    /// Why the walk went on past no more
+    missing: Option<MissingProof>,
+    /// The walk stopped at a block after an end that isn't the piece's going on
+    stopped: bool,
 }
 
 impl ResumeWalk {
@@ -1095,14 +1137,16 @@ impl ResumeWalk {
     fn walk<S: TapeSink>(
         &mut self,
         sink: &S,
-        layout: &Layout,
+        layout: &mut Layout,
         mut at: u64,
         size: u64,
         mut whole_base: Option<WholeClose>,
     ) -> Result<Option<WholeClose>, WriteError<S::Error>> {
         while at < layout.end {
             let step = layout.to_lost_tail(sink, layout.step(sink, at)?)?;
+            let step = layout.to_placed(sink, step, &self.sessions)?;
             at = step.end();
+            self.note_hole(sink, layout, &step)?;
             let from = match step.what {
                 What::Junk => *self.junk.get_or_insert(step.at),
                 What::Block { .. } => self.junk.unwrap_or(step.at),
@@ -1116,8 +1160,20 @@ impl ResumeWalk {
             if let Some((c, tail)) = whole {
                 // the append after it may be lost up to the tail of the close that ended it
                 if !appends_to(sink, &step, c.0, tail, &c.1)? && !layout.ends_lost(sink, &step)? {
-                    no_good_block_after(sink, tail, size)?;
-                    break;
+                    match self.goes_on_past(sink, layout, &step, size, Some(&(c, tail)))? {
+                        GoesOn::Yes => {}
+                        GoesOn::Again => {
+                            whole_base = self.ending.is_empty().then_some((c, tail));
+                            at = step.at;
+                            continue;
+                        }
+                        GoesOn::No => {
+                            let missing = self.missing.unwrap_or(MissingProof::NoDamage);
+                            no_good_block_after(sink, tail, size, missing)?;
+                            self.stopped = true;
+                            break;
+                        }
+                    }
                 }
                 self.ending.drain(..).for_each(|e| self.kept.take(&e));
                 self.closes.insert(c.0, (tail, c.1));
@@ -1138,9 +1194,20 @@ impl ResumeWalk {
                 // a resume that could not cut an end a crash tore wrote on past it
                 self.ending.drain(..).for_each(|e| self.kept.take(&e));
             } else if let Some(first) = self.ending.first() {
-                // an end that isn't whole with a block after it: a block after the end of the piece
-                self.ended_at = Some(first.end());
-                break;
+                let end = first.end();
+                match self.goes_on_past(sink, layout, &step, size, None)? {
+                    GoesOn::Yes => self.keep_ending(sink)?,
+                    GoesOn::Again => {
+                        at = step.at;
+                        continue;
+                    }
+                    GoesOn::No => {
+                        // an end that isn't whole with a block after it: a block after the end of the piece
+                        self.ended_at = Some(end);
+                        self.stopped = true;
+                        break;
+                    }
+                }
             }
             if let What::Block { .. } = step.what {
                 let mut tag = [0u8; 4];
@@ -1173,7 +1240,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let size = sink
             .size()
             .map_err(sink_err("reading the length to resume"))?;
-        let (layout, cut, base) = read_layout(&sink, &options)?;
+        let (mut layout, cut, base) = read_layout(&sink, &options)?;
         let mut walk = ResumeWalk::default();
         let mut at = 0;
         // a closed piece is walked from after its close in force, which is whole: the blocks before it stay unread
@@ -1184,7 +1251,7 @@ impl<S: TapeSink> TapeWriter<S> {
             walk.sessions.insert(b.id.session.get());
             whole_base = Some(((b.close_at, b.close), b.tail_at));
         }
-        let whole_base = walk.walk(&sink, &layout, at, size, whole_base)?;
+        let whole_base = walk.walk_past(&sink, &mut layout, at, size, whole_base)?;
         // an end the bytes stop at, or only junk follows: kept when its close and tail are whole, the writer then
         // writes on after them; else dropped, the piece open again
         let mut write_on = false;
@@ -1214,8 +1281,11 @@ impl<S: TapeSink> TapeWriter<S> {
             ending,
             ended_at,
             lost,
-            junk: _,
+            holes,
+            missing,
+            ..
         } = walk;
+        let missing = missing.unwrap_or(MissingProof::NoDamage);
         // the reason of a close record dropped with the end it belongs to: the piece was being closed
         let ended = if write_on {
             None
@@ -1225,16 +1295,17 @@ impl<S: TapeSink> TapeWriter<S> {
         if let Some(from) = ended_at
             && let Some(offset) = taken_after_end(&sink, &layout, from, &sessions)?
         {
-            return Err(WriteError::Resume(ResumeError::GoodBlockAfterCut {
-                offset,
-            }));
+            return Err(refused(offset, missing));
         }
         if let Some(offset) = good_block_after(&sink, layout.end, size, &sessions)? {
-            return Err(WriteError::Resume(ResumeError::GoodBlockAfterCut {
-                offset,
-            }));
+            return Err(refused(offset, missing));
         }
         let kept_bytes = kept.last;
+        // a proof in the torn end goes with it: a crash right after the cut would leave a piece no resume goes on with
+        if let Some(hole) = layout.proven_in_cut(kept_bytes) {
+            let offset = good_block_after(&sink, hole, size, &sessions)?.unwrap_or(hole);
+            return Err(refused(offset, MissingProof::TornEnd));
+        }
         if let Some(offset) = pad::torn_end_padded(&sink, kept_bytes, size, &options.layout)? {
             return Err(WriteError::Resume(ResumeError::Damaged { offset }));
         }
@@ -1244,6 +1315,7 @@ impl<S: TapeSink> TapeWriter<S> {
             closes: &closes,
             lost: lost.as_ref(),
             sessions: &sessions,
+            holes: &holes,
         };
         let (mut w, mut named) = Self::rebuilt(sink, &options, &found, kept_bytes)?;
         let mut padded_to = None;
@@ -1310,6 +1382,8 @@ impl<S: TapeSink> TapeWriter<S> {
             layout: named.layout,
             after_close,
             lost_close: lost.map(|l| l.from..l.tail_at),
+            items_unproven: w.items_unproven(),
+            lost_ends: named.lost_ends,
             numbers: named.numbers,
             numbers_unread: 0,
         };
@@ -1350,6 +1424,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut hash = blake3::Hasher::new();
         let mut walked: Vec<Walk> = Vec::new();
         let mut names = NamedBlocks::default();
+        let mut marks = EndMarks::default();
         let mut pos = start;
         let tries = walk_piece(
             start,
@@ -1362,8 +1437,13 @@ impl<S: TapeSink> TapeWriter<S> {
                 let (len, good) = match s {
                     Walked::Block(b) => {
                         hash_block(&mut hash, b, None);
-                        names.saw(pos, b);
-                        (wide(b.len()), true)
+                        // a block of a tape carried in an item, good in a hole, is none of the piece's
+                        let is_own = !found.holes.iter().any(|h| h.hides(pos));
+                        if is_own {
+                            names.saw(pos, b);
+                            marks.saw(pos, b);
+                        }
+                        (wide(b.len()), is_own)
                     }
                     Walked::Raw(r) => {
                         hash.update(r);
@@ -1404,6 +1484,10 @@ impl<S: TapeSink> TapeWriter<S> {
             }
         }
         let mut past_head = base.is_some();
+        // the last good block's count, a close whose append head alone names it, and whether a hole left blocks unknown
+        let mut counted = None;
+        let mut headed: Option<LostClose> = None;
+        let mut unknown = false;
         // the carry: the head and the run of blocks after it that belong with the next; none after a close
         let mut carry = CarryRun {
             open: base.is_none(),
@@ -1427,6 +1511,14 @@ impl<S: TapeSink> TapeWriter<S> {
                     let index = last_final.filter(|(_, end)| *end == l.close_at);
                     w.closed_by_lost(l, index.map(|(at, _)| at));
                 }
+                if let Some(l) = named_by_head(&buf, s.at)?
+                    && !closes.contains_key(&l.close_at)
+                    && lost.is_none_or(|lost| lost.close_at != l.close_at)
+                {
+                    let index = last_final.filter(|(_, end)| *end == l.close_at);
+                    w.closed_by_lost(&l, index.map(|(at, _)| at));
+                    headed = Some(l);
+                }
                 if is_final(&buf, s.at) {
                     last_final = Some((s.at, s.end()));
                 }
@@ -1436,7 +1528,15 @@ impl<S: TapeSink> TapeWriter<S> {
                     let held = CloseBlock::read(&b).map_err(WriteError::Index)?;
                     w.closed_by(s.at, *tail, c, held.removed().collect());
                     w.rows_at_close(s.at, c, held.tracks());
+                    if found.holes.iter().any(|h| h.range.end <= s.at) {
+                        // its rows count what was lost before it too
+                        w.restated(held.tracks());
+                    }
+                    if unknown {
+                        w.indexer.list_all();
+                    }
                 }
+                counted = Block::read(&buf).ok().map(|b| BlockCount::of(&b));
                 w.replay_good(s.at, &buf)?;
                 w.twice.saw(&buf);
                 let step = Step {
@@ -1456,70 +1556,29 @@ impl<S: TapeSink> TapeWriter<S> {
             past_head = true;
             carry.open = false;
             w.twice.lost();
-            // the damaged blocks the index lists in these bytes stand by their entries, each ending before the next
-            // good block and within the bytes kept; other bytes are junk
-            let next_good = walked
-                .get(i.saturating_add(1)..)
-                .and_then(|rest| rest.iter().find(|n| n.good))
-                .map_or(kept_bytes, |n| n.at);
-            let mut done = s.at;
-            for (&x, entries) in found.entries.range(s.at..s.end()) {
-                let Some(e) = entries.first().filter(|_| x >= done) else {
-                    continue;
-                };
-                let Some(len) = FromFile::new(e.len)
-                    .at_most(MAX_BLOCK_LEN)
-                    .ok()
-                    .filter(|len| *len >= HEADER_LEN + CRC_LEN)
-                else {
-                    continue;
-                };
-                let end = x.saturating_add(wide(len));
-                if end > next_good.min(kept_bytes) {
-                    continue;
-                }
-                w.replay_junk(&Step::junk(done, x), true, &mut buf)?;
-                buf.resize(len, 0);
-                w.sink
-                    .read_at(x, &mut buf)
-                    .map_err(sink_err("reading back a damaged block"))?;
-                w.replay_damaged(entries, *e, e.kind, &buf)?;
-                done = end;
-            }
-            if done < s.end() {
-                // what a crash left of an append, and the pad behind it, was never part of the piece
-                let torn = pad::torn_and_padded(&w.sink, done, s.end(), &options.layout)?;
-                // nor does a damaged index block hold a record
-                let len = s.end().saturating_sub(done);
-                let mut header = [0u8; HEADER_LEN];
-                let n = usize::try_from(len).map_or(HEADER_LEN, |n| n.min(HEADER_LEN));
-                let header = header.get_mut(..n).unwrap_or_default();
-                w.sink
-                    .read_at(done, header)
-                    .map_err(sink_err("reading back a damaged header"))?;
-                let damage = !torn && !names.explains(done, len, header);
-                let step = Step::junk(done, s.end());
-                // a close lost before its tail
-                let ends_closed = walked
-                    .get(i.saturating_add(1))
-                    .is_some_and(|n| n.good && n.len == wide(TAIL_LEN) && names.names_to(n.at));
-                let no_record = ends_closed
-                    && names
-                        .explains_all(done..s.end(), |at, buf| w.sink.read_at(at, buf))
-                        .map_err(sink_err("reading back a damaged header"))?;
-                if no_record {
-                    // the next close still names the bytes to readers
-                    w.unlisted_doubted();
-                    w.group_damaged();
-                    w.pass_over(&step, &mut buf)?;
-                } else {
-                    w.replay_junk(&step, damage, &mut buf)?;
-                }
+            let run = BadRun {
+                at: s.at,
+                end: s.end(),
+                behind: walked.get(i.saturating_add(1)).filter(|n| n.good).copied(),
+                counted,
+            };
+            let ends = (&names, &marks);
+            if let Some((lost, listed)) =
+                w.replay_run(found, ends, &run, (kept_bytes, &options.layout), &mut buf)?
+            {
+                named.lost_ends.push(lost);
+                unknown |= !listed;
             }
         }
         // a group the replay leaves open is no group a reader takes whole
         w.groups_replayed();
         named.check(options)?;
+        if let Some(l) = headed.filter(|l| {
+            let before = |at: u64| at < l.close_at;
+            closes.keys().all(|at| before(*at)) && lost.is_none_or(|lost| before(lost.close_at))
+        }) {
+            hash = hash_past_lost(&w.sink, &l, kept_bytes)?;
+        }
         w.hash = hash;
         named.past_head = past_head;
         named.carry = carry;
@@ -1669,6 +1728,12 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         if kind.is_chunk() {
             self.chunks = self.chunks.saturating_add(1);
+            if !e.repeat
+                && let Some(track) = e.track()
+                && let Some(key) = self.indexer.key_of(track, Some(e.track_id))
+            {
+                self.relations.items_mut().count(key);
+            }
             // into its track's hash by the unit hash the writer stated in its entry, as when it was placed; without
             // one the track's hash leaves it out and the close says so
             if !e.repeat {
@@ -1802,6 +1867,9 @@ fn read_layout<S: TapeSink>(
                 align: 0,
                 gap_max: 0,
                 ident: None,
+                whole_end: None,
+                listed: false,
+                proven: Vec::new(),
             },
             None,
             None,
@@ -1874,8 +1942,9 @@ fn read_layout<S: TapeSink>(
                 .misses_blocks(0, close_at)
                 .map_err(WriteError::Read)?;
             let listed = listed.as_deref().filter(|_| !misses);
-            let newest =
+            let mut newest =
                 crate::piece::writer::newest_of_piece(&SinkSource(sink), 0, listed, &rows)?;
+            newest.count_rows(&reader, 0, (&close, &rows))?;
             let grids = crate::piece::writer::grids_of_piece(&SinkSource(sink), 0, listed)?;
             let before_close: Vec<IndexEntry> = listed
                 .into_iter()
@@ -1904,6 +1973,16 @@ fn read_layout<S: TapeSink>(
         }
         None => None,
     };
+    // a last close that is whole, the piece walked from its start all the same: the close rests on one that doesn't
+    // read, or the piece head is lost
+    let whole_end = match (p.closed_end(), &p.close, p.close_offset) {
+        (Some(_), Some((close, _)), Some(at)) if close.next.is_none() && base.is_none() => Some(at),
+        _ => None,
+    };
+    let misses = match whole_end {
+        Some(at) => reader.misses_blocks(0, at).map_err(WriteError::Read)?,
+        None => true,
+    };
     // the options' layout is the piece's: another one is refused before a byte changes
     let align = match options.layout.gap_max.get() {
         0 => 0,
@@ -1917,6 +1996,9 @@ fn read_layout<S: TapeSink>(
         align,
         gap_max: u64::from(options.layout.gap_max.get()),
         ident,
+        whole_end,
+        listed: whole_end.is_some_and(|_| !misses),
+        proven: Vec::new(),
     };
     layout.take_lost_end(sink, p.closed_end())?;
     Ok((layout, p.cut, base))
@@ -2042,6 +2124,26 @@ fn appends_to<S: TapeSink>(
         .ok()
         .and_then(|b| AppendHead::read(&b).ok())
         .is_some_and(|h| h.follows(close_at, tail_at, &close.hash)))
+}
+
+/// The close the append head `block` at `at` names, its tail right before it: what is known of one that doesn't read.
+/// None for any other block.
+fn named_by_head<E>(block: &[u8], at: u64) -> Result<Option<LostClose>, WriteError<E>> {
+    let b = Block::read(block).map_err(WriteError::Block)?;
+    let Some(head) = AppendHead::read(&b)
+        .ok()
+        .filter(|h| h.tail_offset.checked_add(wide(TAIL_LEN)) == Some(at))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(LostClose {
+        from: head.close_offset,
+        close_at: head.close_offset,
+        tail_at: head.tail_offset,
+        hash: head.hash,
+        id: crate::BlockId::new(b.session, b.seq),
+        appended: true,
+    }))
 }
 
 /// Whether the good block `block` at `at` in the piece is one of its final index blocks.

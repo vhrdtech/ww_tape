@@ -22,7 +22,7 @@ use crate::reopened::{begin, options, reopen};
 /// Tracks of the tests' piece: the rows of a full close take more than one 4 KiB page.
 const TRACKS: u32 = 40;
 
-fn defs() -> Definitions {
+pub(crate) fn defs() -> Definitions {
     let mut d = Definitions::new();
     let batch: Vec<_> = std::iter::once(clock(CLOCK))
         .chain((1..=TRACKS).map(|n| track(n, CLOCK)))
@@ -59,7 +59,7 @@ fn appended(bytes: &[u8], defs: &Definitions, t: u32, tick: i64) -> Vec<u8> {
 }
 
 /// [first] with `n` appends, each a record on the next track.
-fn closed_again(defs: &Definitions, n: u32) -> Vec<u8> {
+pub(crate) fn closed_again(defs: &Definitions, n: u32) -> Vec<u8> {
     (0..n).fold(first(defs), |bytes, k| {
         appended(&bytes, defs, k % TRACKS + 1, i64::from(k) + 1)
     })
@@ -258,7 +258,7 @@ fn an_append_cut_anywhere_keeps_the_short_close_before() {
 }
 
 /// The piece release 0.32.0 closed three times: the file and how it was written, [first] and two appends.
-fn kept() -> PathBuf {
+pub(crate) fn kept() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/data_v2/v0.32.0/appended.wwt")
 }
 

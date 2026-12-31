@@ -66,6 +66,7 @@ mod levels_old_writer;
 mod lock;
 mod long_bundles;
 mod lost_close;
+mod lost_end;
 mod lost_stretches;
 mod mapped;
 mod media;

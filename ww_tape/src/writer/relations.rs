@@ -40,6 +40,8 @@ pub(crate) struct Newest {
     /// Breaks the caller accepted ([TapeWriter::accept_relation_break](crate::TapeWriter::accept_relation_break)),
     /// by track and relation: the value the track's next chunk is checked against
     breaks: BTreeMap<(TrackIdent, u16), u64>,
+    /// The item numbers of the tracks, where blocks lost may have held some
+    items: super::items::Items,
 }
 
 /// What [Newest] holds of one track, as it was before a chunk placed: a block with its id and other bytes takes the
@@ -108,6 +110,11 @@ impl Newest {
         self.unread.insert(key);
     }
 
+    /// The item numbers of the tracks.
+    pub(crate) fn items(&mut self) -> &mut super::items::Items {
+        &mut self.items
+    }
+
     /// Whether these values say anything of track `key`'s chunks: values, or that they are unread.
     fn knows(&self, key: TrackIdent) -> bool {
         self.unread.contains(&key)
@@ -122,6 +129,7 @@ impl Newest {
     /// unread is unread here unless these values know its chunks. A track these values restart takes nothing of
     /// `earlier`. The breaks of `earlier` go on.
     pub(crate) fn after(&mut self, earlier: &Self) {
+        self.items.after(&earlier.items);
         let unread: Vec<TrackIdent> = earlier
             .unread
             .iter()
@@ -216,6 +224,20 @@ impl Relations {
     /// The policy of state track number `number`, by its definition placed; None for another or an unknown one.
     pub(crate) fn state_policy(&self, number: TrackNum) -> Option<crate::StatePolicy> {
         self.facts.get(&number)?.state
+    }
+
+    /// The item numbers of the tracks.
+    pub(crate) fn items(&self) -> &super::items::Items {
+        &self.newest.items
+    }
+
+    pub(crate) fn items_mut(&mut self) -> &mut super::items::Items {
+        &mut self.newest.items
+    }
+
+    /// Blocks of data are lost: any of the tracks `known` may have had its newest values in them.
+    pub(crate) fn unread_all(&mut self, known: impl Iterator<Item = TrackIdent>) {
+        self.newest.unread.extend(known);
     }
 
     /// The newest values, for the next piece of a cut.

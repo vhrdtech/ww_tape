@@ -29,7 +29,7 @@ pub(crate) struct Made {
 
 /// The definitions the records need, clock 1 and track 9 on it, and their numbers: as the piece `resumed` read
 /// numbers them, else fresh under those numbers, as the seeds were written.
-fn defs(resumed: Option<&ww_tape::Resumed>) -> (Definitions, ClockNum, TrackNum) {
+pub(super) fn defs(resumed: Option<&ww_tape::Resumed>) -> (Definitions, ClockNum, TrackNum) {
     let mut defs = resumed.map_or_else(Definitions::new, |r| {
         Definitions::with_numbers(r.numbers.clone())
     });
@@ -42,7 +42,7 @@ fn defs(resumed: Option<&ww_tape::Resumed>) -> (Definitions, ClockNum, TrackNum)
 }
 
 /// Write `n` record blocks from tick `from` on `w`, on the clock and track of `defs`.
-fn append<S: TapeSink>(
+pub(super) fn append<S: TapeSink>(
     w: &mut TapeWriter<S>,
     (defs, clock, track): &(Definitions, ClockNum, TrackNum),
     from: u64,
@@ -55,7 +55,7 @@ fn append<S: TapeSink>(
 }
 
 /// Close `w`; the bytes and the close made.
-fn close(w: TapeWriter<MemSink>) -> (Vec<u8>, Made) {
+pub(super) fn close(w: TapeWriter<MemSink>) -> (Vec<u8>, Made) {
     closed_with(w, None)
 }
 
@@ -80,7 +80,7 @@ fn closed_with(w: TapeWriter<MemSink>, summary: Option<&[u8]>) -> (Vec<u8>, Made
 }
 
 /// Resume `bytes` written with the options of `aligned`.
-fn reopen(
+pub(super) fn reopen(
     bytes: &[u8],
     aligned: bool,
 ) -> Result<(TapeWriter<MemSink>, ww_tape::Resumed), ww_tape::WriteError<ww_tape::MemError>> {
