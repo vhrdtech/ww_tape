@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-31
+
 ### Breaking
 
 - `writer::near::Near`: `wrote` and `wrote_in_group` take the block's bytes, `writes` those of the call's puts (TRACK-12).
