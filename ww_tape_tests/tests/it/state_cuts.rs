@@ -221,3 +221,9 @@ fn a_stored_piece_without_its_keys_keeps_its_newer_value() {
         assert_eq!(tape.newest().1, s != "R.", "{s}");
     }
 }
+
+/// The pieces before removed: the piece that stays outlives a crash with its keys.
+#[test]
+fn a_piece_left_alone_keeps_its_keys_through_a_crash() {
+    check_both(&["aCXL.", "aCLXL.", "aCXLR.", "aCLXR.", "aCRXL."]);
+}

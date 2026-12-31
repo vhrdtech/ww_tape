@@ -2052,6 +2052,11 @@ impl<S: TapeSink> TapeWriter<S> {
         self.carried_due
     }
 
+    /// Whether a crash now would take the piece's carry: it is still to be put, or no block it belongs with followed.
+    pub(crate) fn may_lose_carry(&self) -> bool {
+        self.carried_due || (self.head_run && self.unit_open && !self.head_rows().is_empty())
+    }
+
     /// Put the carry the piece lacks ([Self::lacks_carry]) before its end, from `defs`: those of a cut, or at a close
     /// the definitions of the piece before. Definitions that don't hold a keyed track of the head, or keys not known, leave the piece without it: a
     /// reader names its keys as not carried.

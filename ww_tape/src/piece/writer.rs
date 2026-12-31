@@ -914,7 +914,8 @@ impl<T: PieceStore> PieceChain<T> {
     /// A piece after one that stays is named first ([TapeWriter::record_removed]) in the piece being written, with
     /// the rows the removed pieces held of pieces gone before; that piece is then closed and synced, and goes on after
     /// its close ([TapeWriter::close_and_go_on]). Only then are the pieces taken out of the store, oldest first
-    /// ([PieceStore::remove]); when the piece being written becomes the lowest, it is synced first. The pieces before
+    /// ([PieceStore::remove]); when the piece being written becomes the lowest, it is synced first, and closed so too
+    /// while it holds its carry alone, which a crash would take. The pieces before
     /// every piece that stays need no row: the chain reads as cut at its
     /// head ([ChainReport::head_cut](super::ChainReport::head_cut)), as after retention. In a chain in one tape
     /// ([PieceTapes::One]) only those go, as the front of the tape ([PieceStore::drop_front]).
@@ -1019,7 +1020,13 @@ impl<T: PieceStore> PieceChain<T> {
                 );
             }
         }
-        if !rows.is_empty() {
+        // the piece written becomes the lowest: once those before it are gone, its carry is the only copy of the state
+        // and keys in force, so a close ends the carry's run, which a resume would drop unfinished
+        let alone = lowest == self.seq && self.writer()?.may_lose_carry();
+        if alone {
+            self.put_lost_carry()?;
+        }
+        if !rows.is_empty() || alone {
             self.writer()?.record_removed(&rows)?;
             let w = self.writer.take().ok_or(WriteError::Failed)?;
             let (mut w, _) = w.close_and_go_on()?;
