@@ -946,6 +946,7 @@ impl<S: ByteSource> TapeReader<S> {
         let mut r = Self::over(src)?;
         let (len, front) = (r.len, r.front);
         r.check_payloads = options.check_payloads.checks(&r.src);
+        r.medium = options.medium;
         r.state_read_max = options.state_read_max.get();
         r.states = state::StateCache::new(crate::cap_usize(options.state_cache_max.get()));
         if options.medium == Medium::Raw {

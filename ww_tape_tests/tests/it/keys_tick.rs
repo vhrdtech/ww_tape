@@ -4,10 +4,12 @@
 
 use std::path::Path;
 
-use ww_tape::reader::{CarryCheck, ChainPieces, ChainPiecesError, KeysAtTick, MissingWhat};
+use ww_tape::reader::{
+    CarryCheck, ChainPieces, ChainPiecesError, KeysAtTick, MissingWhat, OpenOptions,
+};
 use ww_tape::{
-    Definitions, GroupPut, KeyedItem, MemPieces, OwnerId, PieceChain, PieceTapes, StatePolicy,
-    TapeReader, TrackId, TrackNum, TrackRepeat, TrackSpec,
+    Definitions, GroupPut, KeyedItem, Medium, MemPieces, OwnerId, PieceChain, PieceTapes,
+    StatePolicy, TapeReader, TrackId, TrackNum, TrackRepeat, TrackSpec,
 };
 
 use crate::order_clock::{column, options, rows, tapes};
@@ -305,4 +307,20 @@ fn a_piece_whose_head_is_lost_is_never_whole_alone() {
             .unwrap();
         assert!(found.is_whole_if_rising(), "{found:?}");
     }
+}
+
+/// A raw medium is blank past its data: that is its end, and nothing is missing there.
+#[test]
+fn blank_space_past_the_data_of_a_raw_medium_is_no_loss() {
+    let mut bytes = board().remove(0);
+    bytes.resize(bytes.len() + 100_000, 0xff);
+    let raw = OpenOptions {
+        medium: Medium::Raw,
+        ..OpenOptions::default()
+    };
+    let r = TapeReader::open_with(&bytes[..], raw).unwrap();
+    let found = r.keys_at_tick(0, TrackNum::new(1), b"", 2).unwrap();
+    let past = |m: &ww_tape::reader::Missing| matches!(m.what, MissingWhat::Uncovered { .. });
+    assert!(!found.missing.iter().any(past), "{found:?}");
+    assert_eq!(found.iter().count(), 3);
 }
