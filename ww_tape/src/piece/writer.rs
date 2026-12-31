@@ -42,6 +42,8 @@ pub struct CutPolicy {
 
 /// What a piece may hold past [CutPolicy::bytes]: the chunk or call that takes it over the limit with its final index
 /// entries, the close and the tail.
+///
+/// The first copies due at its end ([TapeWriter::first_copies_len]) come on top.
 pub const CUT_SLACK: Bytes<u64> = Bytes::new(1 << 20);
 
 /// Refuse a resumed piece of a chain that kept blocks but no piece head: its head is damaged, and a piece without
@@ -734,8 +736,9 @@ impl<T: PieceStore> PieceChain<T> {
     }
 
     /// [Self::cut_due] before a call given `defs`, with the first copies it would write in its run counted as its
-    /// data ([TapeWriter::first_copies_len]): a piece cut by bytes so ends within its carry, its budget and the
-    /// call over it. The copies never cut a piece that holds its carry alone, so a cut makes progress.
+    /// data ([TapeWriter::first_copies_len]): a piece cut by bytes so ends within its carry, its budget, the
+    /// call over it and the copies due at its end, which the cut writes. The copies never cut a piece that holds its
+    /// carry alone, so a cut makes progress.
     fn cut_due_for(&self, defs: &Definitions) -> bool {
         if self.cut_due() {
             return true;

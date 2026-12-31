@@ -220,8 +220,8 @@ fn a_mux_whose_carry_passes_the_budget_cuts_by_its_data() {
 }
 
 /// A call counts the first copies it brings before the cut: 99 definitions put in one call leave the piece under the
-/// budget, and the next call, which would write their first copies past it, cuts first. Each piece so holds at most
-/// its own carry, the budget and the slack.
+/// budget, and the next call, which would write their first copies past it, cuts first. The cut writes those copies at the
+/// piece's end, so each piece holds at most its own carry, the budget, those copies and the slack.
 #[test]
 fn a_cut_by_bytes_counts_the_first_copies_a_call_brings() {
     const SMALL: u64 = 384 << 10;
@@ -239,7 +239,7 @@ fn a_cut_by_bytes_counts_the_first_copies_a_call_brings() {
         data < SMALL && data + copies > SMALL,
         "the case: {data} bytes of data and {copies} of first copies due"
     );
-    let mut carries = vec![w.carried_bytes()];
+    let mut carries = vec![w.carried_bytes() + copies];
     chain.put(&defs, TrackNum::new(1), 1, &[1]).unwrap();
     carries.push(chain.writer().unwrap().carried_bytes());
     assert_eq!(chain.seq(), 1, "the put cut first");
@@ -249,7 +249,7 @@ fn a_cut_by_bytes_counts_the_first_copies_a_call_brings() {
     for (i, (piece, carry)) in p.iter().zip(&carries).enumerate() {
         assert!(
             piece.len() as u64 <= carry + SMALL + SLACK,
-            "piece {i} of {} bytes past its carry of {carry} and the budget",
+            "piece {i} of {} bytes past its carry and copies of {carry} and the budget",
             piece.len()
         );
     }

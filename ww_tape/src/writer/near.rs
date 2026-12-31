@@ -10,7 +10,8 @@
 //!   [NearPolicy::copy_spacing] for each one after it.
 //! - **First copies swept.** The first copy needs no use. A call that writes a run first writes the first copy of
 //!   each definition and plain state item the block of whose one record ends [NearPolicy::copy_first] behind
-//!   ([Near::first_copies]): a quiet track's carried definition gets it too. A keyed record is copied on use only.
+//!   ([Near::first_copies]): a quiet track's carried definition gets it too. A keyed record is copied on use only. Where the piece ends, by a close or a cut, those due then are
+//!   written before its index (`super::end_copies`).
 //! - **Twice at once.** A definition a track asks to have written twice
 //!   ([TrackDef::defined_twice](crate::TrackDef::defined_twice)) is written while fewer than two records of it lie in
 //!   the piece. Its first record gets a copy after its run ([FLAG_TWICE](crate::FLAG_TWICE)); one written once before (a clock a track
@@ -21,7 +22,7 @@
 //!   (a resume knows it from the index) is held as unknown: the next put writes.
 //! - **Before a close.** A writer going on after a close knows the definitions before it from the index
 //!   (`Before`), read at its first put. A put relies on one only once its block was read back and holds the item:
-//!   one that doesn't is written again. Such a record gets a copy on use, none without.
+//!   one that doesn't is written again. Such a record gets a copy on use or where the piece ends.
 //!
 //! Everything here follows from the blocks written, in order (the writer learns every state record of every block, a
 //! resume's replay included), so a resumed writer decides as the writer did before the crash. A relay that hands
@@ -121,6 +122,17 @@ impl Before {
             records: self.records,
         }
     }
+}
+
+/// A record that is the only one of its item in its slot ([Near::singles]).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Single {
+    pub(crate) slot: Slot,
+    pub(crate) hash: ItemHash,
+    /// Where the block holding it starts in the piece
+    pub(crate) at: u64,
+    /// Bytes of that block
+    pub(crate) len: u32,
 }
 
 /// The state records of a piece a writer remembers, see the [module docs](self).
@@ -246,6 +258,30 @@ impl Near {
             .iter()
             .take_while(move |(end, _)| end.saturating_add(first.get()) <= pos)
             .map(|(_, s)| *s)
+    }
+
+    /// The definitions and plain state items of one record in the piece, still the newest of its slot, whose block ends
+    /// at least `first` bytes behind `pos`, by where they lie: those a piece that ends at `pos` copies. Those before
+    /// the close the writer goes on after are among them, and records of groups.
+    pub(crate) fn singles(&self, pos: u64, first: Bytes<u64>) -> alloc::vec::Vec<Single> {
+        let before = self.before.iter().map(|(s, b)| (s, b.written()));
+        let mut out: alloc::vec::Vec<Single> = self
+            .slots
+            .iter()
+            .map(|(s, w)| (s, *w))
+            .chain(before)
+            .filter(|(s, w)| w.records == 1 && swept(s) && w.end.saturating_add(first.get()) <= pos)
+            .filter_map(|(slot, w)| {
+                Some(Single {
+                    slot: *slot,
+                    hash: w.hash?,
+                    at: w.at,
+                    len: u32::try_from(w.end.saturating_sub(w.at)).ok()?,
+                })
+            })
+            .collect();
+        out.sort_unstable_by_key(|s| (s.at, s.slot));
+        out
     }
 
     /// Whether the record of item `hash` in `slot` is due its first copy at `pos` under `rule`: Some(true) when it

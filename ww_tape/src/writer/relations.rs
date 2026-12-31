@@ -213,6 +213,11 @@ impl Relations {
             .is_none_or(|f| f.period.is_none() && f.state.is_none())
     }
 
+    /// The policy of state track number `number`, by its definition placed; None for another or an unknown one.
+    pub(crate) fn state_policy(&self, number: TrackNum) -> Option<crate::StatePolicy> {
+        self.facts.get(&number)?.state
+    }
+
     /// The newest values, for the next piece of a cut.
     pub(crate) fn newest(&self) -> &Newest {
         &self.newest

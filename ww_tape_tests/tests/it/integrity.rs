@@ -361,11 +361,18 @@ fn files_seal_in_place_to_the_chain_written_at_full() {
 }
 
 /// A piece of `level`: two chunks and a records block, closed with a summary, written on after its close with a
-/// chunk and closed again.
+/// chunk and closed again. Without copies, whose places are no part of the format.
 fn golden_piece(level: Integrity) -> Vec<u8> {
     use crate::pieces::{chunk, column};
     let defs = crate::definitions::base_defs();
+    let never = exact_units::Bytes::new(u64::MAX);
+    let near = ww_tape::NearPolicy {
+        copy_first: never,
+        copy_spacing: never,
+        ..ww_tape::NearPolicy::default()
+    };
     let mut w = crate::resume::begin_at(0, level);
+    w.set_near_policy(near);
     for k in 0..2 {
         let (h, b) = chunk(0, k);
         w.write_chunk(defs, &h, &column(&b)).unwrap();
@@ -375,34 +382,34 @@ fn golden_piece(level: Integrity) -> Vec<u8> {
     w.close_with_summary(ww_tape::piece::CloseReason::Closed, b"one")
         .unwrap();
     let (mut w, _) = crate::reclose::reopen(&tape.to_vec().unwrap(), 0);
+    w.set_near_policy(near);
     let (h, b) = chunk(0, 2);
     w.write_chunk(defs, &h, &column(&b)).unwrap();
     crate::reclose::close(w)
 }
 
-/// The goldens release 0.31.1 wrote with [golden_piece] read, verify and seal to its Full one.
+/// The goldens releases 0.31.1 and 0.35.0 wrote with [golden_piece] read, verify and seal to their Full one.
 #[test]
 fn released_levels_read_and_seal() {
     let read = |name: &str| {
         let path = crate::reclose::golden_dir().join(name);
         ww_tape_golden::blocks(&std::fs::read_to_string(path).unwrap(), b"WWTP")
     };
-    let full = read("v2-level-full.hex");
-    for name in [
-        "v2-level-full.hex",
-        "v2-level-crc-only.hex",
-        "v2-level-none.hex",
-    ] {
-        let bytes = read(name);
-        let r = TapeReader::open(&bytes[..]).unwrap();
-        assert!(r.pieces()[0].is_closed(), "{name}");
-        assert_eq!(r.closes(0).unwrap().len(), 2, "{name}");
-        let mem = store(&[bytes], false);
-        mem.seal(&0, None).unwrap().unwrap();
-        assert!(
-            mem.get(&0).unwrap().unwrap().to_vec().unwrap() == full,
-            "{name}"
-        );
+    for release in ["v2-level", "v2-w2.1-appended"] {
+        let full = read(&format!("{release}-full.hex"));
+        for level in ["full", "crc-only", "none"] {
+            let name = format!("{release}-{level}.hex");
+            let bytes = read(&name);
+            let r = TapeReader::open(&bytes[..]).unwrap();
+            assert!(r.pieces()[0].is_closed(), "{name}");
+            assert_eq!(r.closes(0).unwrap().len(), 2, "{name}");
+            let mem = store(&[bytes], false);
+            mem.seal(&0, None).unwrap().unwrap();
+            assert!(
+                mem.get(&0).unwrap().unwrap().to_vec().unwrap() == full,
+                "{name}"
+            );
+        }
     }
 }
 
@@ -412,9 +419,9 @@ fn released_levels_read_and_seal() {
 fn golden_levels() {
     let full = golden_piece(Integrity::Full);
     for (level, name) in [
-        (Integrity::Full, "appended-full"),
-        (Integrity::CrcOnly, "appended-crc-only"),
-        (Integrity::None, "appended-none"),
+        (Integrity::Full, "appended-no-copies-full"),
+        (Integrity::CrcOnly, "appended-no-copies-crc-only"),
+        (Integrity::None, "appended-no-copies-none"),
     ] {
         let bytes = golden_piece(level);
         crate::reclose::golden(&bytes, name);

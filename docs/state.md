@@ -51,7 +51,7 @@ than near behind, the put writes nothing. Otherwise the put writes the item agai
 it close behind.
 
 The first copy needs no use. Once the block of an item's only record ends 4 KiB behind, the next call that writes a block of data
-first writes that copy ([`NearPolicy::copy_first`]). A track whose data has stopped thus still gets a copy of its item
+first writes that copy ([`NearPolicy::copy_first`]). Where the piece ends first, the [[close]] writes it. A track whose data has stopped thus still gets a copy of its item
 past the first sector of the piece. Each later copy comes at a use, [`NearPolicy::copy_spacing`] after the newest
 record.
 
@@ -90,7 +90,7 @@ A record that a put or a copy writes goes into a block whose header bit 1 is set
 the block contract, so every reader knows a block of state from a block of data. A reader that already holds the same
 item in that slot takes the record as nothing new.
 
-The writer never writes a state item ahead of a use, apart from its first copy. A [[track]] whose data has stopped
+The writer never writes a state item without a use, apart from its first copy. A [[track]] whose data has stopped
 therefore costs one copy of each item, then nothing until its data continues.
 
 ## Keyed state tracks

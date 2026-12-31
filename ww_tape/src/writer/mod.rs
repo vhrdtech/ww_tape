@@ -69,6 +69,7 @@ use crate::{
 use alloc::collections::{BTreeMap, BTreeSet};
 
 mod carried;
+pub mod end_copies;
 mod error;
 pub(crate) mod grids;
 mod group_records;
@@ -4143,8 +4144,8 @@ impl<S: TapeSink> TapeWriter<S> {
         self.close_as(CloseReason::Closed)
     }
 
-    /// Close the piece for `reason`: the definitions made, the deferred blocks, the final index, the close record and
-    /// the tail; then sync as [Self::close].
+    /// Close the piece for `reason`: the definitions made, the deferred blocks, the first copies due ([end_copies]),
+    /// the final index, the close record and the tail; then sync as [Self::close].
     pub fn close_as(self, reason: CloseReason) -> Result<Closed, WriteError<S::Error>> {
         self.end(End::Close(reason), None).map(|e| e.closed)
     }
@@ -4202,7 +4203,7 @@ impl<S: TapeSink> TapeWriter<S> {
     /// written when nothing came since the close in force. Gives the close in force.
     ///
     /// After a failure the writer is gone: the piece is closed, or reads as a crash left it.
-    pub fn close_and_go_on(self) -> Result<(Self, Closed), WriteError<S::Error>> {
+    pub fn close_and_go_on(mut self) -> Result<(Self, Closed), WriteError<S::Error>> {
         self.check()?;
         if !self.removed_added
             && self.deferred.is_empty()
@@ -4227,6 +4228,9 @@ impl<S: TapeSink> TapeWriter<S> {
             };
             return Ok((self, closed));
         }
+        self.flush_deferred()?;
+        self.ensure_head()?;
+        self.write_end_copies()?;
         let options = self.options();
         let kept = self.kept.clone();
         // the newest puts before the close: the final index after it goes on from them
@@ -4349,6 +4353,15 @@ impl<S: TapeSink> TapeWriter<S> {
         // the piece keeps the carry a crash took from it, as if nothing had been lost
         if self.lacks_carry()
             && let Err(e) = self.put_lost_carry(defs)
+        {
+            return Err(self.refuse(e));
+        }
+        // this piece's last puts: what the next piece starts from counts them
+        if self.head.is_some()
+            && let Err(e) = self
+                .flush_deferred()
+                .and_then(|()| self.ensure_head())
+                .and_then(|()| self.write_end_copies())
         {
             return Err(self.refuse(e));
         }
@@ -4588,6 +4601,7 @@ impl<S: TapeSink> TapeWriter<S> {
         }
         self.flush_deferred()?;
         self.ensure_head()?;
+        self.write_end_copies()?;
         let (closed, ..) = self.write_end(how, summary, None)?;
         if !matches!(how, End::CutInPlace | End::Kept) {
             self.sink

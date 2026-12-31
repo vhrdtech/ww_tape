@@ -34,6 +34,7 @@ benchmarks, golden files and book pages.
 - A piece ended right after a crash in its cut holds the definitions, state and keys again (TRACK-5, TRACK-8).
 - Removing every older piece right after a cut no longer lets a crash take the keys (TRACK-8).
 - A chain's resume mends stale keys that 0.17.0 to 0.35.0 carried, from the piece before (TRACK-8).
+- A close or cut writes the first copies due; a piece of one long chunk held each definition once (TRACK-12).
 
 ### Changed
 

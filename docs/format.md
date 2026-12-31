@@ -982,7 +982,9 @@ the definition is.
 The first copy needs no use. A writer call that writes a run ([Marking blocks of puts](#marking-blocks-of-puts)) first
 writes each first copy that is due. A definition or plain state item is due one when its slot holds a single record of
 it in the piece. That record must be the slot's newest, and its block must end at least `copy_first` behind.
-`defer_block` writes no run and so no such copy.
+
+`defer_block` writes no run and so no such copy. The end of a piece writes those due by then
+([below](#copies-where-a-piece-ends)).
 
 The copies go into the call's blocks of puts, ordered by where their record lies, then by slot. A call adds only as
 many as its run has room for under `RUN_BLOCKS_MAX`. It keeps `FIRST_COPY_RUN_RESERVE` (64) blocks for its own puts and
@@ -1004,7 +1006,7 @@ slot costs one more write, never a wrong read.
 
 #### 5.1.1 Definitions written twice at once {#definitions-written-twice-at-once}
 
-A first copy comes 4 KiB after the end of its record's block. A piece that ends sooner holds each definition once.
+A first copy comes 4 KiB after the end of its record's block, at the latest where the piece ends. A piece that ends sooner holds each definition once.
 One damaged block then loses a track's definition, and with it the track. A track whose `defined_twice` is true avoids
 this. The writer writes every definition the track needs twice: its clock chain, its bundles and its own definition.
 
@@ -1039,6 +1041,19 @@ written them next. The calls given again then produce the bytes of the piece wri
 
 A reader needs nothing new. The definition in force is the newest record of its slot that reads, and an older one
 stands in for a damaged block.
+
+#### 5.1.2 Copies where a piece ends {#copies-where-a-piece-ends}
+
+A piece that ends has no next call. A close and a cut therefore write the first copies due by then themselves, before the
+final index. A piece whose definitions lie before one long chunk so holds each of them twice. The copies go into runs of
+their own, each of at most `END_COPIES_RUN_MAX` (1 MiB) of items.
+
+A piece's end writes no copy of:
+
+- a record that is not yet due, so a tiny piece grows by nothing;
+- a definition the piece holds twice already, however often the piece is closed and written on;
+- a record whose block does not read back;
+- any record while a caller's unit is open.
 
 ### 5.2 Marking blocks of puts {#marking-blocks-of-puts}
 
@@ -3328,7 +3343,7 @@ The writer's policies (`WriterOptions`, `PieceChain`'s `ChainOptions`):
 | `NearPolicy::kept_bytes_max` | 64 MiB (`KEPT_BYTES_MAX`) | the bytes of newest state items the writer keeps for a cut to carry |
 | `CutPolicy::bytes`, `chunks`, `interval` | none: 0 or None turns each off | when a chain cuts to a new piece: by size, chunk count or age |
 
-A piece holds at most `CUT_SLACK` (1 MiB) past `CutPolicy::bytes`. That is the chunk or call that takes it over, with
+A piece holds at most `CUT_SLACK` (1 MiB) and the first copies due at its end past `CutPolicy::bytes`. The slack is the chunk or call that takes it over, with
 its final index entries, then the close and the tail. A memory sink reserves the cut size plus `CUT_SLACK` when a
 piece starts.
 
@@ -3337,7 +3352,8 @@ leaves out the piece's carry (`TapeWriter::carried_bytes`), with the rows of the
 grows to its carry and the budget.
 
 Before a call the chain also counts the first copies the call would write (`TapeWriter::first_copies_len`). It cuts
-first when they would take the piece past the budget. Inside a unit (`TapeWriter::write_chunk_unit`) the chain never
+first when they would take the piece past the budget. The cut then writes them at the end of the piece, so the piece may
+hold them past its budget too. Inside a unit (`TapeWriter::write_chunk_unit`) the chain never
 cuts, so the first copies the unit's run writes go uncounted; they fall within `CUT_SLACK`.
 
 Caps bound the carry: its state records by `IndexPolicy::state_entries_max`, its state items and keys by

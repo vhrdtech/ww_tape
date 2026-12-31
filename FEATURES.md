@@ -574,14 +574,15 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   without waiting for a use. The distance counts from the end of the block that holds the first record.
 - Any one sector lost so leaves a record of each definition, however long it is.
 - The next call that writes a run writes it; the layout and the producer get theirs the same way.
+- A close and a cut write those due by then before the index, so a piece of one long chunk holds each twice.
 - Losing a piece's first 4 KiB so loses no definition, and a raw-media walk reads past gaps without
   `OpenOptions::layout`.
 - A use brings a copy by where its call starts, so a long item put with it brings none early.
 - Later copies come at uses 1 MiB apart; `StatePolicy::DEFAULT.copies` is 2.
 - Keyed items and group records get copies at uses only.
 - A piece holds a definition once when it ends within 4 KiB of the end of its block.
-- Lives in: `ww_tape::writer::near` (`NearPolicy`), `ww_tape::describe` (`StatePolicy`).
-- Tested: `first_copy.rs`, `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
+- Lives in: `ww_tape::writer::near` (`NearPolicy`), `ww_tape::writer::end_copies`, `ww_tape::describe` (`StatePolicy`).
+- Tested: `first_copy.rs`, `end_copies.rs`, `head_copies.rs`, `definitions_twice.rs`, example_drive `damage.rs`.
 - Docs: [Puts and copies](docs/format.md#puts-and-copies),
   [The first 4 KiB lost](docs/damaged_pieces.md#the-first-4-kib-lost).
 

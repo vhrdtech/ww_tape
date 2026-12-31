@@ -16,7 +16,7 @@ use crate::pieces::{chunk, column};
 
 const OWNER: OwnerId = OwnerId([0x6c; 32]);
 /// What a disk loses at once: [ww_tape::writer::near::COPY_FIRST].
-const SECTOR: usize = 4 << 10;
+pub(crate) const SECTOR: usize = 4 << 10;
 /// The number of the state track.
 const STATE: u32 = 1;
 /// The length of a bundle as a large API has it: sixteen sectors, less than a block of puts.
@@ -60,7 +60,7 @@ fn pieces(chunks: u64, per_piece: u64) -> Vec<Vec<u8>> {
 }
 
 /// The blocks that hold records of each definition in `piece`.
-fn records(piece: &[u8]) -> BTreeMap<Slot, Vec<Range<usize>>> {
+pub(crate) fn records(piece: &[u8]) -> BTreeMap<Slot, Vec<Range<usize>>> {
     let entries = TapeReader::open(piece).unwrap().entries(0).unwrap();
     let mut out: BTreeMap<Slot, Vec<Range<usize>>> = BTreeMap::new();
     for e in &entries {
@@ -73,7 +73,7 @@ fn records(piece: &[u8]) -> BTreeMap<Slot, Vec<Range<usize>>> {
 }
 
 /// The definitions `piece` gives a reader.
-fn given(piece: &[u8]) -> BTreeSet<Slot> {
+pub(crate) fn given(piece: &[u8]) -> BTreeSet<Slot> {
     let at = TapeReader::open(piece).unwrap().definitions_at(0, u64::MAX);
     at.unwrap().items.into_keys().collect()
 }
@@ -162,7 +162,7 @@ fn a_long_item_put_with_a_use_brings_no_copy_early() {
     }
 }
 
-/// A piece that ends sooner than a sector past a definition holds it once: the copy is no part of a close.
+/// A piece that ends sooner than a sector past a definition holds it once: its close writes only copies that are due.
 #[test]
 fn a_piece_that_ends_within_a_sector_holds_a_definition_once() {
     let bundle = |piece: &[u8]| {
