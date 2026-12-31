@@ -1735,6 +1735,16 @@ impl<S: TapeSink> TapeWriter<S> {
         };
         if read.is_ok() {
             base.after(inherited, bytes_max);
+            // a track the closed piece and those before it hold no keys of has all its records after the close: the
+            // replay, before the keys were read, couldn't know that
+            let new: Vec<_> = self
+                .kept
+                .keyed_tracks()
+                .filter(|(n, key)| base.keys(*n, *key).is_none() && self.keys_from_start(*n))
+                .collect();
+            for (n, key) in new {
+                self.kept.keys_known(n, key, true);
+            }
             self.kept.after(base, bytes_max);
             // the plain items are forgotten first to make room for the keys
             self.kept.trim(bytes_max);

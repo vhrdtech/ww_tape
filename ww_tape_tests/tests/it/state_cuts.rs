@@ -200,6 +200,12 @@ fn the_first_group_after_a_cut_outlives_a_close() {
     check_both(&["aLCbRC.", "aLbCcRC.", "aCLRbRC."]);
 }
 
+/// A keyed track first written after a close, before a crash: the cut after the resume carries its keys.
+#[test]
+fn a_track_new_since_a_close_is_carried_after_a_crash() {
+    check_both(&["aLCb", "aLbCc", "aLCbC."]);
+}
+
 /// A tape 0.35.0 left with a piece that doesn't carry its keys and holds the newer value in its first group.
 #[test]
 fn a_stored_piece_without_its_keys_keeps_its_newer_value() {
