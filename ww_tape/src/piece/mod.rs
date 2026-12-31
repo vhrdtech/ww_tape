@@ -85,7 +85,8 @@
 //!  34 u16  track row length, 136 (a reader takes longer rows and reads their first 136 bytes)
 //!  36 u16  removed-piece row length, 56 (a reader takes longer rows and reads their first 56 bytes; 0 with no rows)
 //!  38 [2]  reserved
-//!  40 [32] content hash: BLAKE3 of the piece's bytes before this block, each chunk payload by its hash (below); of
+//!  40 [32] content hash: BLAKE3 of the piece's bytes before this block, each chunk payload by its hash (below), a levels
+//!          chunk as it is; of
 //!          a later close, BLAKE3 of the previous close's hash, then of the bytes from it to this block, the same way
 //!  72 u64  newest checkpoint index offset    80 u64 last final index offset
 //!  88 u64  previous close record's offset (u64::MAX: the piece's first close)
@@ -377,7 +378,8 @@ pub fn columns_payload_hash<'c>(columns: impl IntoIterator<Item = &'c [u8]>) -> 
 
 #[cfg(feature = "alloc")]
 /// Feed the good block `block` to a piece's content hash: a chunk's payload by its hash, which is returned with the
-/// chunk; any other block, or one that doesn't read as a chunk, as it is. `given` is the payload's hash when the
+/// chunk; any other block, or one that doesn't read as a chunk, as it is. A levels chunk goes in as it is too, so a
+/// version from before that kind, which takes it for a block it doesn't know, comes to the same hash. `given` is the payload's hash when the
 /// caller computed it already ([columns_payload_hash]): stated, not computed again.
 pub(crate) fn hash_block<'b>(
     h: &mut blake3::Hasher,
@@ -400,9 +402,13 @@ pub(crate) fn hash_block<'b>(
             payload_hash(c.payload()),
             "a payload hash given is the payload's"
         );
-        h.update(before);
-        h.update(&p);
-        h.update(after);
+        if c.head().kind == crate::BlockKind::Levels {
+            h.update(block);
+        } else {
+            h.update(before);
+            h.update(&p);
+            h.update(after);
+        }
         Some((c, p))
     } else {
         h.update(block);

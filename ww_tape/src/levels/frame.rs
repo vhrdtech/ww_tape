@@ -110,6 +110,15 @@ impl LevelBuf {
             strength: Some(Strength { weak, special }),
         }
     }
+
+    /// Take `level`, of `words` words a plane; a plane not given is 0.
+    pub(super) fn set(&mut self, level: Planes<'_>, words: usize) {
+        for (to, from) in self.planes.iter_mut().zip(level.by_number()) {
+            to.clear();
+            to.extend_from_slice(from.unwrap_or_default());
+            to.resize(words, 0);
+        }
+    }
 }
 
 impl Frame {

@@ -484,7 +484,7 @@ fn a_tile_head_that_lies_is_refused() {
     let mut e = vec![0u8; 4096];
     assert_eq!(
         SummaryWriter::new(&mut e, id(3), &events).err(),
-        Some(SummaryError::Invalid("a tile in an event tree"))
+        Some(SummaryError::Invalid("a tile in an event or levels tree"))
     );
 }
 
@@ -544,7 +544,11 @@ fn a_bits_head_has_its_fields_and_no_scale() {
         refused(50, 0),
         SummaryError::Invalid("a series has no channels")
     );
-    assert_eq!(refused(44, 4), SummaryError::UnknownTree(4));
+    assert_eq!(
+        refused(44, 4),
+        SummaryError::Invalid("element, channels, scale or fields in a levels tree")
+    );
+    assert_eq!(refused(44, 5), SummaryError::UnknownTree(5));
     for (shift, node) in [
         (4, 5),
         (7, 5),

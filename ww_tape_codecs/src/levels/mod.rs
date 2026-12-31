@@ -53,6 +53,11 @@ impl SignalWidth {
         u16::try_from(wires).ok().filter(|w| *w != 0).map(Self)
     }
 
+    /// The wires as the number stored.
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+
     /// The wires.
     pub fn wires(self) -> usize {
         usize::from(self.0)
@@ -104,6 +109,15 @@ impl Alphabet {
             Self::Two => LevelSet::TWO,
             Self::Four => LevelSet::FOUR,
             Self::Nine => LevelSet::NINE,
+        }
+    }
+
+    /// How many levels they are.
+    pub const fn count(self) -> u8 {
+        match self {
+            Self::Two => 2,
+            Self::Four => 4,
+            Self::Nine => 9,
         }
     }
 

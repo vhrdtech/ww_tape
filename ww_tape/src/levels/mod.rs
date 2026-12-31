@@ -5,20 +5,22 @@
 //! chunk starts and each change after that. It has the head of a chunk block ([chunk](crate::chunk)):
 //!
 //! ```text
-//!  12 u32  changes in the chunk, 0 where no signal changed
-//!  48 u64  changes of the track before the chunk
-//!  56 i64  start: the tick the chunk's frame says the levels at
-//!  64 i64  the tick of the last change; the start in a chunk without one
-//!  72 i64  end: every change before it is in this chunk or one before. The levels hold up to there
+//!  12 u32  header count: changes in the chunk, 0 where no signal changed
+//!  48 u64  first item: changes of the track before the chunk
+//!  56 i64  first tick, the start: the tick the chunk's frame says the levels at
+//!  64 i64  last tick: the tick of the last change; the start in a chunk without one
+//!  72 i64  latest end, the end: every change before it is in this chunk or one before. The levels hold up to there
 //!  82  u8  0
 //!  83  u8  0
+//!  columns: LEVEL_FRAME, LEVEL_DIRECTORY, LEVEL_STRETCHES
 //! ```
 //!
 //! A chunk that starts where the one before ends goes on from it. Ticks between a chunk's end and the next one's
 //! start are a gap of every signal. Two changes of one signal may be at one tick, also in two chunks: the later one
 //! is in force.
 //!
-//! The columns are one each, in this order, so the first two lie at the front of the payload:
+//! The columns are one each, in this order, so the first two lie at the front of the payload. A reader passes over
+//! columns after them that it doesn't know:
 //!
 //! ```text
 //! frame       kind 12, RAW or LZ4: the level of each signal at the start, before any change of the chunk
@@ -26,6 +28,7 @@
 //!   per plane held: a bit per wire of the bank, signal after signal, LSB first, the last byte filled with 0
 //!   with bit 4: a bit per signal, 1 where its level is not known; its wires are 0 in every plane
 //! directory   kind 13, RAW or LZ4: the stretches by signal, those of one signal by time
+//!   u32   the bank's check: CRC-32C of each signal's width (u16) and levels (u8: 2, 4 or 9)
 //!   uvar  step: the ticks one unit of the times below stands for, 1 and up
 //!   uvar  n stretches
 //!   n × uvar  signal, less that of the stretch before; the first as it is
@@ -53,32 +56,40 @@
 //! says its own levels without the frame. So one in a damaged segment is a gap of its signal from its first change to
 //! the first change of the next one, or to the chunk's end. Damage in shared bytes takes them from every signal that
 //! names them, and [LevelsChunk::lost] names each. With the frame damaged alone, a signal is not known from the
-//! chunk's start to its first change, unless the chunk before says how it ended. The frame has no second copy: it lies
-//! in one segment with the start of the directory, so damage there mostly takes both.
+//! chunk's start to its first change, unless the chunk before is whole and ends where this one starts. The frame has no
+//! second copy: it lies in one segment with the start of the directory, so damage there mostly takes both.
 
 mod bits;
 mod directory;
 mod frame;
 mod read;
+mod summary;
 #[cfg(test)]
 mod tests;
+mod track;
 mod write;
 
 use alloc::vec::Vec;
 
+pub use crate::bank::{BANK_SIGNALS_MAX, BANK_WIRES_MAX, BankError};
+use crate::bank::{LevelsDef, SignalLevels};
 pub use directory::{Directory, DirectoryError, GapCause, StretchEntry};
 pub use frame::{Frame, FrameError, LevelBuf};
 pub use read::{LevelsChunk, LevelsReadError};
+pub use summary::{
+    LevelsSummaries, LevelsSummary, LevelsSummaryError, SUMMARY_CHUNKS, SUMMARY_LEVEL_MAX,
+    SignalSummary,
+};
+pub use track::{
+    LevelAt, LevelsDamage, LevelsLost, LevelsPart, LevelsReader, LevelsStep, LevelsTrackError,
+    LevelsWriteError, LevelsWriter, UpTo, bank_of,
+};
 pub use write::{LevelsChunkBuilder, LevelsColumns, LevelsPushError};
 pub use ww_tape_codecs::levels::{
     Alphabet, LevelSet, LevelsError, Planes, SIGNAL_WIDTH_MAX, STRETCH_BITS_MAX,
     STRETCH_CHANGES_MAX, SignalWidth, Strength, StretchBuf, stretch,
 };
 
-/// Most signals of one bank.
-pub const BANK_SIGNALS_MAX: usize = 1 << 20;
-/// Most wires of a bank's signals together: a frame is at most 8 MiB and a bit per signal.
-pub const BANK_WIRES_MAX: usize = 16 << 20;
 /// Most changes of one levels chunk a reader takes; a writer closes one at
 /// [LEVELS_CHANGES_DEFAULT] unless told otherwise.
 pub const LEVELS_CHANGES_MAX: u32 = 4 << 20;
@@ -116,28 +127,8 @@ pub struct BankShape {
     signals: Vec<Signal>,
     /// The bank's wires before each signal, then all of them
     starts: Vec<usize>,
+    check: u32,
 }
-
-/// Why signals make no bank.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum BankError {
-    /// No signal, or more than [BANK_SIGNALS_MAX].
-    Signals,
-    /// More than [BANK_WIRES_MAX] wires together.
-    Wires,
-}
-
-impl core::fmt::Display for BankError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Signals => write!(f, "a bank holds 1 to {BANK_SIGNALS_MAX} signals"),
-            Self::Wires => write!(f, "a bank holds at most {BANK_WIRES_MAX} wires"),
-        }
-    }
-}
-
-impl core::error::Error for BankError {}
 
 impl BankShape {
     /// The bank of `signals`, in their order.
@@ -145,8 +136,10 @@ impl BankShape {
         let mut shape = Self {
             signals: Vec::new(),
             starts: Vec::new(),
+            check: 0,
         };
         let mut wires = 0usize;
+        let mut check = crate::CRC.digest();
         for s in signals {
             if shape.signals.len() == BANK_SIGNALS_MAX {
                 return Err(BankError::Signals);
@@ -156,13 +149,35 @@ impl BankShape {
             if wires > BANK_WIRES_MAX {
                 return Err(BankError::Wires);
             }
+            let [low, high] = s.width.get().to_le_bytes();
+            check.update(&[low, high, s.alphabet.count()]);
             shape.signals.push(s);
         }
         if shape.signals.is_empty() {
             return Err(BankError::Signals);
         }
         shape.starts.push(wires);
+        shape.check = check.finalize();
         Ok(shape)
+    }
+
+    /// The bank of a levels track's definition, checked ([LevelsDef::check]).
+    pub fn of(def: &LevelsDef<'_>) -> Result<Self, BankError> {
+        def.check()?;
+        let mut signals = Vec::with_capacity(def.signals.len());
+        for (signal, s) in (0u32..).zip(def.signals.iter()) {
+            let s = s.map_err(BankError::Bytes)?;
+            signals.push(Signal {
+                width: SignalWidth::new(s.width.0).ok_or(BankError::Width { signal })?,
+                alphabet: match s.levels {
+                    SignalLevels::Two => Alphabet::Two,
+                    SignalLevels::Four => Alphabet::Four,
+                    SignalLevels::Nine => Alphabet::Nine,
+                    SignalLevels::Unknown(_) => return Err(BankError::Levels { signal }),
+                },
+            });
+        }
+        Self::new(signals)
     }
 
     /// The signals by number.
@@ -173,6 +188,13 @@ impl BankShape {
     /// Signal `number`; None past the last.
     pub fn signal(&self, number: u32) -> Option<Signal> {
         self.signals.get(crate::chunk::u32_len(number)).copied()
+    }
+
+    /// A number that tells this bank from one of other signals, held by each chunk and summary of it.
+    ///
+    /// A definition put again with other signals so never has an older chunk misread: the chunk is refused.
+    pub fn check(&self) -> u32 {
+        self.check
     }
 
     /// The wires of all signals together.

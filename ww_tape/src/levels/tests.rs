@@ -69,6 +69,35 @@ fn random_shape(r: &mut Rng, n: usize) -> Arc<BankShape> {
     Arc::new(BankShape::new(signals.collect::<Vec<_>>()).unwrap())
 }
 
+/// A later version may add a column after the three: a reader of today reads the chunk without it.
+#[test]
+fn a_fourth_column_is_passed_over() {
+    let mut r = Rng(8);
+    let shape = random_shape(&mut r, 20);
+    let mut b = LevelsChunkBuilder::new(shape.clone(), 0, 1 << 20);
+    let want = fill(&mut r, &mut b, &mut vec![None; 20], 500);
+    let c = b.finish(1_000_000).unwrap();
+    let head = c.head(
+        TrackId::new(7),
+        TrackNum::try_new(3).unwrap(),
+        ItemNum::new(0),
+    );
+    let more = [0xa5; 300];
+    let [frame, directory, stretches] = c.columns();
+    let spec = crate::ColumnSpec {
+        kind: crate::ColumnKind::Other(200),
+        codec: crate::Codec::RAW,
+        param: 0,
+        len: more.len(),
+    };
+    let columns = [frame, directory, stretches, (spec, &more[..])];
+    let mut buf = vec![0; chunk_len(&head, &columns.map(|c| c.0), 0)];
+    let id = BlockId::new(SessionTag::writable(5), 0);
+    write_chunk(&mut buf, id, &head, &columns, 0).unwrap();
+    let c = LevelsChunk::read(chunk_of(&buf), &shape).unwrap();
+    assert_eq!(told(&c, &shape), want);
+}
+
 fn block_of(c: &LevelsColumns, first_item: u64) -> Vec<u8> {
     let head = c.head(
         TrackId::new(7),
@@ -436,7 +465,7 @@ fn shared_stretches_unpack_to_a_named_limit() {
         };
         let rows: Vec<_> = (0..n).map(row).collect();
         let mut bytes = vec![];
-        directory::encode(&rows, 0, &mut bytes);
+        directory::encode(&rows, 0, shape.check(), &mut bytes);
         let totals = directory::Totals {
             start: 0,
             last: 0,

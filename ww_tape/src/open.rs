@@ -92,6 +92,11 @@ pub enum DescribeError {
         track: TrackNum,
         error: crate::SeriesError,
     },
+    /// A levels track's definition breaks a rule ([TrackDef::check_levels](crate::TrackDef::check_levels)).
+    Levels {
+        track: TrackNum,
+        error: crate::bank::BankError,
+    },
     /// A [Schema](crate::Schema) whose hash isn't BLAKE3 of its bytes, or whose media type isn't valid.
     Schema,
     /// A track's items are of a kind this crate doesn't know, or break a rule
@@ -259,6 +264,7 @@ impl core::fmt::Display for DescribeError {
             ),
             Self::NumbersSpent => write!(f, "every track or clock number is taken"),
             Self::Kind { track, error } => write!(f, "track {track}: {error}"),
+            Self::Levels { track, error } => write!(f, "track {track}: {error}"),
             Self::Schema => write!(
                 f,
                 "a schema whose hash isn't BLAKE3 of its bytes, or whose media type isn't valid"
@@ -391,6 +397,15 @@ pub struct TrackFacts {
     pub defined_twice: bool,
     /// The track holds values written as parts ([TrackKind::Bytes](crate::TrackKind::Bytes)).
     pub bytes: bool,
+    /// The track holds the levels of digital signals ([TrackKind::Levels](crate::TrackKind::Levels)).
+    pub levels: bool,
+}
+
+impl TrackFacts {
+    /// Whether the track may hold records of data: not a series, a state or a levels track.
+    pub(crate) fn takes_records(&self) -> bool {
+        self.period.is_none() && self.state.is_none() && !self.levels
+    }
 }
 
 impl TrackFacts {
@@ -427,6 +442,7 @@ impl TrackFacts {
                 .unwrap_or(crate::TileLayout::SERIES),
             defined_twice: t.defined_twice,
             bytes: t.is_bytes(),
+            levels: t.levels().is_some(),
         }
     }
 }
@@ -554,6 +570,10 @@ pub fn check_definition(d: &Describe<'_>) -> Result<(), DescribeError> {
             if t.is_bytes() && (t.repeat != crate::TrackRepeat::Stream || !t.relations.is_empty()) {
                 return Err(DescribeError::BytesTrack { track: t.number });
             }
+            t.check_levels().map_err(|error| DescribeError::Levels {
+                track: t.number,
+                error,
+            })?;
             t.check_kind().map_err(|error| DescribeError::Kind {
                 track: t.number,
                 error,
@@ -1421,7 +1441,7 @@ impl Definitions {
                 return Err(DescribeError::DefinitionBlock);
             };
             let t = self.check_on_track(track, at)?;
-            if t.period.is_some() || t.bytes {
+            if t.period.is_some() || t.bytes || t.levels {
                 return Err(DescribeError::WrongKind { track });
             }
             if t.state.is_some() {
@@ -1451,7 +1471,7 @@ impl Definitions {
     }
 
     /// Check a chunk or summary block's track before a writer writes it: held and under its definition's id, an
-    /// events chunk on an events track
+    /// events chunk on an events track, a levels chunk on a levels track,
     /// that isn't a state track with its relation columns as its definition says, a series chunk on a series track
     /// with its ticks on its grid, a series summary block of a tile of its grid (none for a series).
     fn check_track_block(&self, b: &Block<'_>) -> Result<(), DescribeError> {
@@ -1481,6 +1501,9 @@ impl Definitions {
         } else if let Some(head) = b.summary_head() {
             let track = head.track_number;
             let t = self.check_track_id(track, head.track_id)?;
+            if t.levels != (head.tree == crate::summary::Tree::Levels) {
+                return Err(DescribeError::WrongKind { track });
+            }
             // a grid's series trees are its tiles', one per tile of the grid; an event tree has no tile
             if head.tree.is_series() && !t.tiles.holds(&head.tile) {
                 return Err(DescribeError::Kind {
@@ -1550,7 +1573,8 @@ impl Definitions {
             (BlockKind::Events, None) if t.state.is_some() => {
                 Err(DescribeError::StateChunk { track })
             }
-            (BlockKind::Events, None) => Ok(()),
+            (BlockKind::Events, None) if !t.levels => Ok(()),
+            (BlockKind::Levels, None) if t.levels => Ok(()),
             (BlockKind::Series, Some(period)) => {
                 let tile = match (
                     t.tiles.holds(&head.tile),

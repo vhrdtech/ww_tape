@@ -19,6 +19,9 @@
 //!   holds per channel its first and last value, the count of true samples, the count of transitions and where the
 //!   first and last transition lie: what a digital row draws at any zoom without the samples.
 //!
+//! - **Levels summaries** ([Tree::Levels]): what each digital signal of a levels track did in a run of its chunks. One
+//!   node a block, of any length ([levels](crate::levels)): its body is laid out there, not here.
+//!
 //! Every statistic merges: a parent is its 16 children merged (`EventNode::merge`, `ChannelStats::merge`), in item
 //! order, so a reader building coarser bins (a view cache) gets what the writer would have written.
 //!
@@ -46,9 +49,10 @@
 //!  31  u8  its parts, 1 or 2
 //!  32 u64  track id (TrackDef::id)
 //!  40 u32  track number (TrackDef::number)
-//!  44  u8  tree: 1 events, 2 series, 3 bits (Tree); another is a later tree (SummaryError::UnknownTree)
+//!  44  u8  tree: 1 events, 2 series, 3 bits, 4 levels (Tree); another is a later tree (SummaryError::UnknownTree)
 //!  45  u8  level, 0 and up
-//!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series and bits: base_shift + 4 · level)
+//!  46  u8  node shift: a node holds 2^shift items (events: 11 + 4 · level; series and bits: base_shift + 4 · level;
+//!          levels: 0, its one node holds the items the block covers)
 //!  47  u8  element of a series' summaries: an Element code, or 13 for the element bytes 28..32 describe
 //!          (ElementDesc::summary_element, or widened); 12 (Bool) for bits; 0 for events
 //!  48 u16  fields: the statistics stored (EventFields, SeriesStats bits, BitFields)
@@ -57,7 +61,7 @@
 //!  54 u16  first channel or leaf of this block: reserved, 0 (the block's channels start at channel 0); a reader
 //!          refuses another value
 //!  56 u64  first item: the first item the block covers (the first node's first item, or later in a partial node)
-//!  64 u64  items the block covers, 1 and up; the nodes are those holding items [first, first + items)
+//!  64 u64  items the block covers, 1 and up (levels: 0 and up); the nodes are those holding items [first, first + items)
 //!  72 i64  first tick: the first covered item's start
 //!  80 i64  last tick: the last covered item's start, at least the first tick
 //!  88 i64  latest end: the largest end of a covered item, at least the last tick
@@ -184,6 +188,8 @@ pub enum Tree {
     Series,
     /// The summaries of a fixed-rate series of bits ([Element::Bool]).
     Bits,
+    /// What the signals of a levels track did in runs of its chunks.
+    Levels,
 }
 
 impl Tree {
@@ -197,6 +203,7 @@ impl Tree {
             1 => Some(Self::Events),
             2 => Some(Self::Series),
             3 => Some(Self::Bits),
+            4 => Some(Self::Levels),
             _ => None,
         }
     }
@@ -206,6 +213,7 @@ impl Tree {
             Self::Events => 1,
             Self::Series => 2,
             Self::Bits => 3,
+            Self::Levels => 4,
         }
     }
 }
@@ -350,6 +358,10 @@ pub enum Layout {
     Bits {
         channels: u16,
     },
+    /// One node of `body_len` bytes, all of the body.
+    Levels {
+        body_len: u32,
+    },
 }
 
 impl SummaryHead {
@@ -360,6 +372,9 @@ impl SummaryHead {
 
     /// Nodes in the block, 1 and up; 0 for a head the format refuses (no items, or items past u64).
     pub fn node_count(&self) -> u64 {
+        if self.tree == Tree::Levels {
+            return 1;
+        }
         self.items
             .checked_sub(1)
             .and_then(|k| self.first_item.checked_add(k))
@@ -369,8 +384,11 @@ impl SummaryHead {
     }
 
     /// The items of node `i` of the block (0 is [Self::first_node]): first item and count, fewer than `2^shift` in a
-    /// partial node at either end; None when `i` is not below [Self::node_count].
+    /// partial node at either end, all of the block's in a levels tree; None when `i` is not below [Self::node_count].
     pub fn node_items(&self, i: u64) -> Option<(u64, u64)> {
+        if self.tree == Tree::Levels {
+            return (i == 0).then_some((self.first_item.get(), self.items));
+        }
         let n = self.first_node().checked_add(i)?;
         node_span(n, self.node_shift, self.first_item.get(), self.items)
     }
@@ -388,6 +406,7 @@ impl SummaryHead {
             Layout::Bits { channels } => {
                 bit_node_len(self.node_shift).checked_mul(usize::from(channels))
             }
+            Layout::Levels { body_len } => usize::try_from(body_len).ok(),
         }
     }
 
@@ -485,6 +504,17 @@ impl SummaryHead {
                 }
                 Layout::Bits { channels }
             }
+            Tree::Levels => {
+                if element != 0 || channels != 0 || scale_len != 0 || fields != 0 {
+                    return Err(SummaryError::Invalid(
+                        "element, channels, scale or fields in a levels tree",
+                    ));
+                }
+                Layout::Levels {
+                    // the body lies in the block, whose length is a u32
+                    body_len: u32::try_from(body.len()).unwrap_or(u32::MAX),
+                }
+            }
         };
         let first_item = h.first_item.get();
         let head = Self {
@@ -523,7 +553,7 @@ impl SummaryHead {
 
     /// Check what a head can say on its own.
     fn check(&self) -> Result<(), SummaryError> {
-        if self.items == 0 {
+        if self.items == 0 && self.tree != Tree::Levels {
             return Err(SummaryError::Invalid("no items"));
         }
         if self.first_item.checked_add(self.items).is_none() {
@@ -532,8 +562,8 @@ impl SummaryHead {
         if self.node_shift > NODE_SHIFT_MAX {
             return Err(SummaryError::Invalid("node shift past 62"));
         }
-        if !self.tile.is_empty() && self.tree == Tree::Events {
-            return Err(SummaryError::Invalid("a tile in an event tree"));
+        if !self.tile.is_empty() && !self.tree.is_series() {
+            return Err(SummaryError::Invalid("a tile in an event or levels tree"));
         }
         if self.last_tick < self.first_tick || self.latest_end < self.last_tick {
             return Err(SummaryError::Invalid(
@@ -600,6 +630,11 @@ impl SummaryHead {
                     return Err(SummaryError::Invalid(
                         "latest end of a series not the last tick",
                     ));
+                }
+            }
+            (Tree::Levels, Layout::Levels { .. }) => {
+                if self.node_shift != 0 {
+                    return Err(SummaryError::Invalid("node shift of a levels tree not 0"));
                 }
             }
             _ => return Err(SummaryError::Invalid("layout of another tree")),
@@ -687,7 +722,7 @@ fn scale_bytes<'a>(
     buf: &'a mut [u8; SCALE_LEN_MAX],
 ) -> Result<&'a [u8], SummaryError> {
     match head.layout {
-        Layout::Events(_) | Layout::Bits { .. } => Ok(&[]),
+        Layout::Events(_) | Layout::Bits { .. } | Layout::Levels { .. } => Ok(&[]),
         Layout::Series { scale, .. } => scale.to_ww_bytes(buf).map_err(SummaryError::ScaleBytes),
     }
 }
@@ -805,6 +840,7 @@ impl<'b> SummaryWriter<'b> {
                 (code, described, stats.bits(), channels)
             }
             Layout::Bits { channels } => (Element::Bool.code(), [0; 4], BitFields::WORD, channels),
+            Layout::Levels { .. } => (0, [0; 4], 0, 0),
         };
         let mut scale = [0u8; SCALE_LEN_MAX];
         let scale = scale_bytes(head, &mut scale)?;

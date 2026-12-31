@@ -1,10 +1,11 @@
 //! Reading a levels chunk: its frame and directory at once, a stretch when it is asked for.
 
+use super::directory::GapCause;
 use super::directory::Totals;
 use super::frame::LevelBuf;
 use super::stretch::{Stretch, StretchError};
 use super::{BankShape, Directory, DirectoryError, Frame, FrameError, StretchBuf, StretchEntry};
-use super::{LEVELS_CHANGES_MAX, SignalWidth};
+use super::{LEVELS_CHANGES_MAX, LevelAt, SignalWidth, UpTo};
 use crate::chunk::u32_len;
 use crate::{BlockKind, BoundError, Chunk, ChunkHead, Codec, ColumnKind, FromFile};
 
@@ -136,10 +137,15 @@ impl<'b, 's> LevelsChunk<'b, 's> {
 
     /// Whether the frame lies in a damaged segment.
     ///
-    /// Each signal is then not known from the chunk's start to its first change here, unless the chunk before ends
-    /// where this one starts: its last levels are what this frame said.
+    /// Each signal is then not known from the chunk's start to its first change here, unless the chunk before is whole
+    /// and ends where this one starts: its last levels are what this frame said.
     pub fn frame_lost(&self) -> bool {
         self.frame_lost
+    }
+
+    /// Whether no byte of the frame or a stretch lies in a damaged segment.
+    pub fn is_whole(&self) -> bool {
+        !self.frame_lost && self.lost().next().is_none()
     }
 
     /// The stretches whose bytes lie in a damaged segment, of every signal that names them.
@@ -168,6 +174,57 @@ impl<'b, 's> LevelsChunk<'b, 's> {
     /// Read the level of signal `signal` at the chunk's start into `out`; false where it isn't known.
     pub fn level_at_start(&self, signal: u32, out: &mut LevelBuf) -> bool {
         self.frame.level(self.shape, signal, out)
+    }
+
+    /// The level of signal `signal` after the changes `up_to` names, into `out`.
+    ///
+    /// None where only the chunk's frame says it and that is lost ([Self::frame_lost]). A tick past the chunk's end
+    /// gives the level at the end.
+    pub fn level_at(
+        &self,
+        signal: u32,
+        up_to: UpTo,
+        stretch: &mut StretchBuf,
+        out: &mut LevelBuf,
+    ) -> Result<Option<LevelAt>, LevelsReadError> {
+        let width = self.width(signal).ok_or(LevelsReadError::NoStretch)?;
+        let entries = self.directory.of_signal(signal);
+        let Some(e) = entries.iter().rfind(|e| up_to.takes(e.first)) else {
+            let from = self.head().first_tick;
+            return Ok(if self.frame_lost {
+                None
+            } else if self.level_at_start(signal, out) {
+                Some(LevelAt::Level { since: None })
+            } else {
+                Some(LevelAt::Gap {
+                    from,
+                    cause: GapCause::NOT_KNOWN,
+                })
+            });
+        };
+        let gap = |cause| {
+            Ok(Some(LevelAt::Gap {
+                from: e.first,
+                cause,
+            }))
+        };
+        if e.is_gap() {
+            return gap(e.cause);
+        }
+        if self.changes(e, stretch).is_err() {
+            return gap(GapCause::LOST);
+        }
+        let last = stretch.ticks().partition_point(|t| up_to.takes(*t));
+        let words = width.words();
+        let last = last.checked_sub(1);
+        let level = last.and_then(|k| {
+            let since = stretch.ticks().get(k).copied();
+            Some((since, stretch.levels().part(k, 1, words)?))
+        });
+        // the stretch's first change counts, so there is one
+        let (since, level) = level.ok_or(LevelsReadError::NoStretch)?;
+        out.set(level, words);
+        Ok(Some(LevelAt::Level { since }))
     }
 
     /// Unpack the changes of `entry`, a stretch of this chunk's directory, into `out`.

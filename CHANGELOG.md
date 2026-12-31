@@ -6,6 +6,19 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Breaking
+
+- `TrackKind::Levels`, `Tree::Levels`, `Layout::Levels` and `TrackItem::Levels` are new variants: a `match` over them needs an arm (TRACK-20).
+- ww_tape 0.36.0 and older skip levels tracks; their `verify` answers "does not hold" for such a tape (TRACK-20).
+- Do not resume tapes with levels tracks in 0.36.0 or older: the chunks lose their track (TRACK-20).
+
+### Features
+
+- A levels track holds a bank of digital signals of 2, 4 or 9 levels, stored by change (TRACK-20).
+- `LevelsWriter` writes levels tracks; `LevelsReader` reads a signal's level at a tick or its changes (TRACK-20).
+- `LevelsReader::damage` names each frame and each signal's changes that damage takes (TRACK-20).
+- Levels chunks that an older writer listed under no track are found again; the next close names them (TRACK-20).
+
 ## [0.36.0] - 2026-12-31
 
 ### Breaking

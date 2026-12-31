@@ -12,8 +12,8 @@ use super::{
 };
 use crate::{BoundError, Codec, FromFile};
 
-/// Most bytes of a directory: a step and a count, then six fields a stretch.
-const DIRECTORY_LEN_MAX: usize = 20 + LEVELS_STRETCHES_MAX * ENTRY_LEN_MAX;
+/// Most bytes of a directory: the bank's check, a step and a count, then six fields a stretch.
+const DIRECTORY_LEN_MAX: usize = 24 + LEVELS_STRETCHES_MAX * ENTRY_LEN_MAX;
 /// Most bytes of one stretch's fields: signal, changes, first, last, levels, place.
 pub(super) const ENTRY_LEN_MAX: usize = 3 + 2 + 10 + 10 + 3 + 5;
 /// Fewest bytes of one stretch's fields.
@@ -73,6 +73,8 @@ impl StretchEntry {
 pub enum DirectoryError {
     /// The column's bytes can't be had.
     Column(FrameError),
+    /// The chunk is of a bank of other signals.
+    Bank,
     /// The directory ends early, or bytes follow it.
     Length,
     /// A count, a signal, a length or a distance back is over its bound.
@@ -90,6 +92,7 @@ impl core::fmt::Display for DirectoryError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Column(e) => write!(f, "{e}"),
+            Self::Bank => write!(f, "a chunk of a bank of other signals"),
             Self::Length => write!(f, "a directory of another length than it says"),
             Self::Bound(e) => write!(f, "{e}"),
             Self::Stretch { stretch } => write!(f, "stretch {stretch} is out of range"),
@@ -150,6 +153,10 @@ impl Directory {
         let mut buf = Vec::new();
         let bytes =
             plain(codec, column, DIRECTORY_LEN_MAX, &mut buf).map_err(DirectoryError::Column)?;
+        let (check, bytes) = bytes.split_first_chunk().ok_or(DirectoryError::Length)?;
+        if u32::from_le_bytes(*check) != shape.check() {
+            return Err(DirectoryError::Bank);
+        }
         let mut r = Reader(bytes);
         let step = r.uvar().filter(|s| *s != 0).ok_or(DirectoryError::Length)?;
         let n = r
@@ -356,8 +363,8 @@ pub(super) struct Row {
     pub(super) place: u64,
 }
 
-/// Append the directory of `rows`, by signal and time, in a chunk that starts at `start`.
-pub(super) fn encode(rows: &[Row], start: i64, out: &mut Vec<u8>) {
+/// Append the directory of `rows`, by signal and time, in a chunk of the bank of `check` that starts at `start`.
+pub(super) fn encode(rows: &[Row], start: i64, check: u32, out: &mut Vec<u8>) {
     let ticks = || {
         rows.iter().scan(None, move |before, r| {
             let from = before
@@ -374,6 +381,7 @@ pub(super) fn encode(rows: &[Row], start: i64, out: &mut Vec<u8>) {
         .fold(0, |s, (first, last)| gcd(gcd(s, first), last))
         .max(1);
     out.clear();
+    out.extend_from_slice(&check.to_le_bytes());
     push_uvar(out, step);
     push_uvar(out, wide(rows.len()));
     let mut before = 0;
@@ -394,7 +402,7 @@ pub(super) fn encode(rows: &[Row], start: i64, out: &mut Vec<u8>) {
     }
 }
 
-fn gcd(mut a: u64, mut b: u64) -> u64 {
+pub(super) fn gcd(mut a: u64, mut b: u64) -> u64 {
     while let Some(r) = a.checked_rem(b) {
         (a, b) = (b, r);
     }

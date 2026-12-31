@@ -8,11 +8,11 @@ use alloc::vec::Vec;
 use ww_tape_codecs::levels::{StretchEncoder, stretch::StretchError};
 use ww_tape_codecs::varint::uvar_len;
 
-use super::directory::{self, ENTRY_LEN_MAX, Row};
+use super::directory::{self, Directory, ENTRY_LEN_MAX, Row, Totals};
 use super::frame::Now;
 use super::{
     BankShape, GapCause, LEVELS_CHANGES_MAX, LEVELS_COST_MAX, LEVELS_STRETCHES_MAX, LevelSet,
-    LevelsError, Planes, Signal, Strength, cost,
+    LevelsError, LevelsReadError, Planes, Signal, Strength, cost,
 };
 use crate::chunk::u32_len;
 use crate::{
@@ -153,6 +153,19 @@ impl LevelsColumns {
         }
     }
 
+    /// The directory read back, of a chunk of a bank of `shape`.
+    pub(super) fn directory(&self, shape: &BankShape) -> Result<Directory, LevelsReadError> {
+        let totals = Totals {
+            start: self.start,
+            last: self.last,
+            end: self.end,
+            changes: self.changes,
+            bytes: self.stretches.len(),
+        };
+        let (codec, bytes) = &self.directory;
+        Directory::read(*codec, bytes, shape, totals).map_err(LevelsReadError::Directory)
+    }
+
     /// The columns with their bytes, in the chunk's order.
     pub fn columns(&self) -> [(ColumnSpec, &[u8]); 3] {
         let column = |kind, codec, bytes: &'_ [u8]| ColumnSpec {
@@ -182,7 +195,7 @@ impl LevelsColumns {
 }
 
 /// `bytes` as an lz4 column where that is smaller.
-fn smaller(bytes: Vec<u8>) -> (Codec, Vec<u8>) {
+pub(super) fn smaller(bytes: Vec<u8>) -> (Codec, Vec<u8>) {
     let mut out = vec![0; lz4::lz4_max_len(bytes.len())];
     match lz4::lz4_encode(&bytes, &mut out) {
         Ok(n) if n < bytes.len() => {
@@ -334,6 +347,9 @@ impl LevelsChunkBuilder {
 
     /// End the chunk at tick `end` and start the next one there: every change before `end` is in.
     ///
+    /// Changes at `end` itself may be in this chunk, the next one or both, so a chunk that is full in the middle of an
+    /// instant ends there. The last chunk of a recording ends past its last tick, or that tick counts as not known yet.
+    ///
     /// Refused for an end before the latest change or gap.
     pub fn finish(&mut self, end: i64) -> Result<LevelsColumns, LevelsPushError> {
         let latest = self
@@ -361,7 +377,7 @@ impl LevelsChunkBuilder {
         let mut stretches = Vec::with_capacity(self.arena.len());
         let rows = place(&self.coded, &self.arena, &mut stretches);
         let mut directory = Vec::new();
-        directory::encode(&rows, self.start, &mut directory);
+        directory::encode(&rows, self.start, self.shape.check(), &mut directory);
         let columns = LevelsColumns {
             changes: self.changes,
             start: self.start,

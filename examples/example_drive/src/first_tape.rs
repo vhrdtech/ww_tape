@@ -117,6 +117,7 @@ pub fn tracks(bytes: &[u8]) -> Result<Vec<Track>, FirstTapeError> {
             (_, TrackKind::Events(_), 0) => "records",
             (_, TrackKind::Events(_), _) => "events chunks",
             (_, TrackKind::Bytes, _) => "values in parts",
+            (_, TrackKind::Levels(_), _) => "levels chunks",
             (_, TrackKind::Unknown(_), _) => "unknown", // a kind newer than this build
         };
         let items = match def.repeat {
