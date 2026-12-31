@@ -61,6 +61,11 @@ end, and then the power failed. The [[reader]]'s scan stops at the bad sector, b
 there would lose them. The resume names the first good block and refuses. The file still reads past the damage with
 [`Recovery::Resync`], as [Reading past damage](reading_past_damage.md) explains.
 
+A power failure can leave the same shape. The system may write the pages of data not yet synced in any order, so a page
+of zeros may lie before a whole block. The resume can't tell this from a bad sector and refuses too. The application
+decides: it keeps a copy of the file, cuts the file where the reader stopped and resumes again. Data it
+[synced](crashes.md) before is not lost that way unless the disk is damaged.
+
 A crash after the [[close]] needs no new data. A closed [[piece]] goes on after its close, and a close with nothing
 written after it adds no byte. A crash in the middle of the close opens the piece again, and the next close writes the
 end anew. The [format reference](format.md#resuming-after-a-crash) tells a [[torn end]] from damage byte by byte.
