@@ -6,6 +6,8 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-31
+
 ### Breaking
 
 - `PieceInfo::removed`, `PieceSummary::removed`: `Vec<RemovedPiece>` is now `Vec<RemovedHole>`, a row per hole (WRITE-24).
