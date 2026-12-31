@@ -55,6 +55,9 @@ pub(crate) struct Keys {
     ids: BTreeMap<KeyId, BTreeSet<Vec<u8>>>,
     /// The keys deleted while the keys are not complete: older keys taken after these ([Kept::after]) stay deleted
     gone: BTreeSet<Vec<u8>>,
+    /// Records of the piece's carry that isn't marked whole, by key: stale where an older piece holds a newer record of
+    /// the key, so they are compared with the older keys ([Self::take_carried])
+    carried: BTreeMap<Vec<u8>, State>,
     /// Bytes of the keys in [Self::gone], counted under the bytes kept ([Kept::trim])
     gone_bytes: usize,
     /// Older keys are never taken after these: none can follow ([Kept::seal_keys]), or the keys deleted since were
@@ -75,6 +78,7 @@ impl Keys {
             live: BTreeMap::new(),
             ids: BTreeMap::new(),
             gone: BTreeSet::new(),
+            carried: BTreeMap::new(),
             gone_bytes: 0,
             sealed: false,
             bytes: 0,
@@ -103,6 +107,7 @@ impl Keys {
     /// Take the keyed record `item` at `at` (its key and value, or a deletion), placed as the `placed`th item.
     fn take(&mut self, keyed: KeyedItem<'_>, at: Option<ClockTime>, item: &[u8], placed: u64) {
         self.remove(keyed.key);
+        self.carried.remove(keyed.key);
         if keyed.value.is_none() {
             if !self.complete && !self.sealed && self.gone.insert(keyed.key.to_vec()) {
                 self.gone_bytes = self.gone_bytes.saturating_add(keyed.key.len());
@@ -112,18 +117,39 @@ impl Keys {
         if self.gone.remove(keyed.key) {
             self.gone_bytes = self.gone_bytes.saturating_sub(keyed.key.len());
         }
-        self.list_id(keyed.key);
-        self.bytes = self.bytes.saturating_add(item.len());
-        self.live.insert(
-            keyed.key.to_vec(),
-            State {
-                key: self.key,
-                at,
-                item: Arc::from(item),
-                hash: ItemHash::of(item),
-                placed,
-            },
-        );
+        let state = State {
+            key: self.key,
+            at,
+            item: Arc::from(item),
+            hash: ItemHash::of(item),
+            placed,
+        };
+        self.insert(keyed.key.to_vec(), state);
+    }
+
+    /// `state` is the newest record of key `key`, which is live.
+    fn insert(&mut self, key: Vec<u8>, state: State) {
+        self.remove(&key);
+        self.list_id(&key);
+        self.bytes = self.bytes.saturating_add(state.item.len());
+        self.live.insert(key, state);
+    }
+
+    /// Take the records of [Self::carried] over the live keys. One whose key's live record is the same, or at a later
+    /// time, is no news. Any other may be its piece's own put, or stale after a deletion: it is taken, and the keys are
+    /// doubted, so they are never said whole.
+    fn take_carried(&mut self) {
+        for (k, st) in core::mem::take(&mut self.carried) {
+            let ticks = |s: &State| s.at.map(|t| t.ticks);
+            let known = self
+                .live
+                .get(&k)
+                .is_some_and(|own| own.hash == st.hash || ticks(own) > ticks(&st));
+            if !known {
+                self.insert(k, st);
+                self.doubt();
+            }
+        }
     }
 
     fn remove(&mut self, key: &[u8]) {
@@ -146,8 +172,10 @@ impl Keys {
         self.doubted = true;
     }
 
-    /// Take no older keys after these from here on, and forget the keys deleted ([Self::gone]).
+    /// Take no older keys after these from here on, and forget the keys deleted ([Self::gone]). The carried records no
+    /// older keys were compared with are the newest known of their keys.
     fn seal(&mut self) {
+        self.take_carried();
         self.gone.clear();
         self.gone_bytes = 0;
         self.sealed = true;
@@ -155,12 +183,17 @@ impl Keys {
 
     /// These keys after `older`, the keys of the same track before them: these alone when complete, sealed or
     /// doubted (they may miss deletions of older keys), else `older`'s live keys less those these deleted, then these,
-    /// complete when `older` is.
-    fn after(self, older: Self) -> Self {
+    /// complete when `older` is. The records of a carry that isn't whole are compared with all of them once no older
+    /// keys are missing ([Self::take_carried]).
+    fn after(mut self, older: Self) -> Self {
         if self.complete || self.sealed || self.doubted || older.key != self.key {
             return self;
         }
         let mut out = older;
+        for k in self.gone.iter().chain(self.live.keys()) {
+            out.carried.remove(k);
+        }
+        out.carried.append(&mut self.carried);
         for k in &self.gone {
             out.remove(k);
         }
@@ -168,14 +201,12 @@ impl Keys {
             out.gone.extend(self.gone);
         }
         for (k, st) in self.live {
-            out.remove(&k);
             out.gone.remove(&k);
-            out.list_id(&k);
-            out.bytes = out.bytes.saturating_add(st.item.len());
-            out.live.insert(k, st);
+            out.insert(k, st);
         }
         if out.complete {
             out.gone.clear();
+            out.take_carried();
         }
         out.gone_bytes = out
             .gone
@@ -317,6 +348,58 @@ impl Kept {
     pub(crate) fn keys_known(&mut self, number: TrackNum, key: TrackIdent, complete: bool) {
         let keys = self.keys_entry(number, key, complete);
         keys.complete = complete && !keys.doubted;
+    }
+
+    /// Keyed record `item` at `at` lies in the carry of a piece that doesn't say its carry holds every key of track
+    /// `number`: kept until the older keys tell whether it is stale ([Self::keys_after]).
+    pub(crate) fn key_carried(
+        &mut self,
+        number: TrackNum,
+        key: TrackIdent,
+        at: Option<ClockTime>,
+        item: &[u8],
+    ) {
+        let Ok(keyed) = KeyedItem::read(item) else {
+            return;
+        };
+        self.placed = self.placed.saturating_add(1);
+        let state = State {
+            key,
+            at,
+            item: Arc::from(item),
+            hash: ItemHash::of(item),
+            placed: self.placed,
+        };
+        let keys = self.keys_entry(number, key, false);
+        keys.carried.insert(keyed.key.to_vec(), state);
+    }
+
+    /// The live keys of tracks whose keys are complete that `older`, the keys before them, holds a record at a later
+    /// time of: put again at an earlier time, or a carry that held stale records.
+    pub(crate) fn keys_behind<'k>(
+        &'k self,
+        older: &'k Self,
+    ) -> impl Iterator<Item = (TrackNum, TrackIdent, &'k [u8])> {
+        let ticks = |s: &State| s.at.map(|t| t.ticks);
+        self.keyed
+            .iter()
+            .filter(|(_, k)| k.complete)
+            .filter_map(|(n, k)| Some((n, k, older.keys(*n, k.key)?)))
+            .flat_map(move |(n, k, old)| {
+                k.live.iter().filter_map(move |(key, st)| {
+                    let before = old.live.get(key)?;
+                    (ticks(before) > ticks(st)).then_some((*n, k.key, key.as_slice()))
+                })
+            })
+    }
+
+    /// Hold the keys `from` has of keyed state track `number` instead of these.
+    pub(crate) fn replace_keys(&mut self, number: TrackNum, mut from: Self) {
+        match from.keyed.remove(&number) {
+            Some(k) => self.keyed.insert(number, k),
+            None => self.keyed.remove(&number),
+        };
+        self.sum_keyed();
     }
 
     /// The keys of track `number` may miss some: a record of it doesn't read.
@@ -579,5 +662,39 @@ mod tests {
         k.key_placed(n, KEY, None, &keyed(&b, None), true, 1 << 20);
         let keys = k.keys(n, KEY).unwrap();
         assert_eq!(keys.id_keys(id).collect::<Vec<_>>(), [&a[..]]);
+    }
+
+    /// The keys of track 1 after `older`'s, those of a piece whose carry isn't marked whole and holds `/a` = `value` at
+    /// `ticks`: the value of `/a` then, and whether the keys are complete.
+    fn after_a_carry(older: &Kept, value: &[u8], ticks: i64) -> (Vec<u8>, bool) {
+        let n = TrackNum::new(1);
+        let at = Some(ClockTime::new(crate::ClockNum::new(1), ticks));
+        let mut k = Kept::default();
+        k.key_carried(n, KEY, at, &keyed(b"/a", Some(value)));
+        k.keys_after(older.clone());
+        k.seal_keys();
+        let keys = k.keys(n, KEY).unwrap();
+        let item = &keys.live[b"/a".as_slice()].item;
+        let value = KeyedItem::read(item).unwrap().value.unwrap();
+        (value.to_vec(), keys.complete)
+    }
+
+    /// A record in a carry that isn't marked whole is stale when the older keys hold a later one. One they don't
+    /// explain may be the piece's own put: it is kept, and the keys are never said whole.
+    #[test]
+    fn a_carried_record_is_stale_only_behind_a_later_one() {
+        let n = TrackNum::new(1);
+        let at = |ticks| Some(ClockTime::new(crate::ClockNum::new(1), ticks));
+        let mut older = Kept::default();
+        older.key_placed(n, KEY, at(5), &keyed(b"/a", Some(b"new")), true, 1 << 20);
+        assert_eq!(after_a_carry(&older, b"old", 3), (b"new".to_vec(), true));
+        assert_eq!(after_a_carry(&older, b"new", 5), (b"new".to_vec(), true));
+        assert_eq!(after_a_carry(&older, b"own", 7), (b"own".to_vec(), false));
+        older.key_placed(n, KEY, at(6), &keyed(b"/a", None), true, 1 << 20);
+        assert_eq!(after_a_carry(&older, b"own", 7), (b"own".to_vec(), false));
+        assert_eq!(
+            after_a_carry(&Kept::default(), b"old", 3),
+            (b"old".to_vec(), false)
+        );
     }
 }

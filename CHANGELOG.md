@@ -28,6 +28,11 @@ benchmarks, golden files and book pages.
 - `TapeWriter::set_near_policy` within a piece holds for the copies of its layout and producer too (TRACK-12).
 - A definition's first copy lies 4 KiB past the first record's end; one sector could cost both (TRACK-12).
 - A long item put with a use no longer brings the copies of definitions right behind them (TRACK-12).
+- A resume keeps the first group of puts after a cut, never an older value called whole (TRACK-8).
+- A keyed track first put after a close keeps its keys whole through a crash and a cut (TRACK-8).
+- A piece ended right after a crash in its cut holds the definitions, state and keys again (TRACK-5, TRACK-8).
+- Removing every older piece right after a cut no longer lets a crash take the keys (TRACK-8).
+- A chain's resume mends stale keys that 0.17.0 to 0.35.0 carried, from the piece before (TRACK-8).
 
 ### Changed
 

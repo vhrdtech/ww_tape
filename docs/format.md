@@ -1226,8 +1226,11 @@ Whether a key lives is the record's to say: the index's deletion mark lists slot
 
 A cut carries every live key into the new piece, after the track's definition. Each key gets one record, its last
 value, in key order. Blocks of keyed puts hold them, each at most `CARRIED_BLOCK_LEN` (4 KiB); many keys take longer
-blocks. A deleted key is not carried. The carry belongs with the first block of data
-(`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again.
+blocks. A deleted key is not carried.
+
+The carry belongs with the first block of data
+(`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again. So does the end of a piece that
+no call followed.
 
 The next head marks the track's row `TrackStart::keys_carried` (row flag bit 2) when the writer knew every live key.
 It knows them when it saw every record of the track since its first. It sees them in this piece, in the carry of the
@@ -1246,10 +1249,17 @@ A piece that follows another may leave the track's row unmarked. A reader of it 
 piece's start. `KeysAt::not_carried` says so, and so does `Lookup::not_carried` of a key it found no record of; their
 `is_whole()` is false then.
 
-The piece's carry is the blocks after its head that belong with the next. A record found
-only there may be stale too, so the key reads as not whole. A first piece holds every record of the track. So does
+##### Carried records that may be stale {#stale-carried-records}
+
+The piece's carry is the blocks of puts after its head that belong with the next. A block of a group of puts
+(`FLAG_GROUP`) ends it: the first call's group holds newer records. A record found
+only in the carry may be stale too, so the key reads as not whole. A first piece holds every record of the track. So does
 a piece whose head has no row of the track, unless the head sets flag bit 1
 ([After damage inside a piece](#after-damage-inside-a-piece)).
+
+A `PieceChain` resume compares the keys a piece carries with those of the piece before. A carried record older than the
+one there is stale, whatever the row says: ww_tape 0.17.0 to 0.35.0 could write one. The newer record then goes into the
+next cut. A reader of the stale piece alone can't tell.
 
 A keyed track is never left out of a cut ([When carried definitions don't fit](carried_room.md)). The
 writer refuses a `put_key` that would make the carry too large for a piece. Its `InputError::CarryFull` names the

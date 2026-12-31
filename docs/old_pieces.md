@@ -66,6 +66,8 @@ matters, since a crash can come between any two of them:
 1. It names each removed piece that comes after a piece that stays, in the piece being written. It names again the
    rows that a removed piece held for a hole removed before.
 2. It closes that piece and syncs it, then writes on after the close ([`TapeWriter::close_and_go_on`]).
+   It does so too where every piece before it goes and it holds only what its cut carried. A crash would take that, and
+   no other piece holds it.
 3. It takes the pieces out of the store, oldest first ([`PieceStore::remove`]): a file is deleted and its directory
    synced.
 

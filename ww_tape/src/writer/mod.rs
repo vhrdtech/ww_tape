@@ -1728,13 +1728,24 @@ impl<S: TapeSink> TapeWriter<S> {
                     for track in lost {
                         inherited.forget(track);
                     }
-                    resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base)
+                    resume::read_keys(&r, 0, &rows, &idents, before, bytes_max, &mut base)?;
+                    resume::distrust_stale(&r, 0, before, bytes_max, &mut base, &inherited)
                 })
             }
             Err(e) => Err(e),
         };
         if read.is_ok() {
             base.after(inherited, bytes_max);
+            // a track the closed piece and those before it hold no keys of has all its records after the close: the
+            // replay, before the keys were read, couldn't know that
+            let new: Vec<_> = self
+                .kept
+                .keyed_tracks()
+                .filter(|(n, key)| base.keys(*n, *key).is_none() && self.keys_from_start(*n))
+                .collect();
+            for (n, key) in new {
+                self.kept.keys_known(n, key, true);
+            }
             self.kept.after(base, bytes_max);
             // the plain items are forgotten first to make room for the keys
             self.kept.trim(bytes_max);
@@ -2035,6 +2046,31 @@ impl<S: TapeSink> TapeWriter<S> {
             .saturating_sub(head);
         let (blocks, _) = self.carried(defs, &rows, room)?;
         self.put_carried(&blocks)
+    }
+
+    /// Whether the piece still lacks the carry its head promises: a crash took it, and no call put it again.
+    pub(crate) fn lacks_carry(&self) -> bool {
+        self.carried_due
+    }
+
+    /// Whether a crash now would take the piece's carry: it is still to be put, or no block it belongs with followed.
+    pub(crate) fn may_lose_carry(&self) -> bool {
+        self.carried_due || (self.head_run && self.unit_open && !self.head_rows().is_empty())
+    }
+
+    /// Put the carry the piece lacks ([Self::lacks_carry]) before its end, from `defs`: those of a cut, or at a close
+    /// the definitions of the piece before. Definitions that don't hold a keyed track of the head, or keys not known, leave the piece without it: a
+    /// reader names its keys as not carried.
+    pub(crate) fn put_lost_carry(
+        &mut self,
+        defs: &Definitions,
+    ) -> Result<(), WriteError<S::Error>> {
+        match self.carry_head(defs) {
+            Err(WriteError::Resume(
+                ResumeError::KeysUndefined { .. } | ResumeError::KeysUnknown { .. },
+            )) => Ok(()),
+            r => r,
+        }
     }
 
     /// Put `blocks`, the definitions of the tracks the piece head carries, after the layout and the producer, every
@@ -4310,6 +4346,12 @@ impl<S: TapeSink> TapeWriter<S> {
     fn next_rows(mut self, defs: &Definitions) -> Result<(Self, NextRows), CutError<S>> {
         // the next piece starts from every key known
         self.load_keys(defs, true);
+        // the piece keeps the carry a crash took from it, as if nothing had been lost
+        if self.lacks_carry()
+            && let Err(e) = self.put_lost_carry(defs)
+        {
+            return Err(self.refuse(e));
+        }
         let Some((head, starts)) = self.head.as_ref() else {
             return Err(self.refuse(WriteError::Index(IndexError::Invalid(
                 "a cut needs a piece head",
@@ -4480,10 +4522,28 @@ impl<S: TapeSink> TapeWriter<S> {
         older.retain(&rows);
         self.indexer.puts_before(older.take_puts());
         let bytes_max = self.kept_bytes_max();
-        match &mut self.keys_base {
+        if let Some((_, _, inherited)) = &mut self.keys_base {
             // older than the keys and items of the closed piece, which are read later: kept apart until then
-            Some((_, _, inherited)) => inherited.after(older, bytes_max),
-            None => self.kept.after(older, bytes_max),
+            inherited.after(older, bytes_max);
+            return;
+        }
+        self.distrust_stale(&older);
+        self.kept.after(older, bytes_max);
+    }
+
+    /// Check the keys a resume replayed against `older`, those of the pieces before ([resume::distrust_stale]). The
+    /// keys of a piece that doesn't read again are doubted.
+    fn distrust_stale(&mut self, older: &kept::Kept) {
+        if self.kept.keys_behind(older).next().is_none() {
+            return;
+        }
+        let bytes_max = self.kept_bytes_max();
+        let src = resume::SinkSource(&self.sink);
+        let read = crate::TapeReader::open(&src).and_then(|r| {
+            resume::distrust_stale(&r, 0, u64::MAX, bytes_max, &mut self.kept, older)
+        });
+        if read.is_err() {
+            self.kept.all_keys_doubted([]);
         }
     }
 
