@@ -54,7 +54,7 @@ enum Act {
     Cut,
     /// Close, then resume.
     Reopen,
-    /// Drop the writer with this many 65,536ths of the last piece kept, then resume.
+    /// Drop the writer with this many of 65,536 parts of the last piece kept, then resume.
     Crash(u16),
 }
 
