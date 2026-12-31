@@ -64,7 +64,7 @@ these bytes are here.
 
 ## Places known from an index
 
-The crate fetches parts of 256 KiB, which suits a reader that goes through a file in order. An [[index]] often names a
+The crate fetches parts of 256 KiB, which suits a reader that goes through a file in order. An index often names a
 few short blocks far apart instead, and a whole part for each of them is mostly bytes that nobody reads.
 [`RemoteFile::ask_ranges`] takes those places before the reads. It fetches exactly these bytes, and the reads that
 follow wait for them or give `NotHere`, without asking for a whole part. [`RemoteFile::is_here`] says whether bytes are
