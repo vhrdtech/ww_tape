@@ -213,6 +213,55 @@ fn a_piece_closed_after_a_crash_in_its_carry_has_its_keys() {
     check_both(&["aCLRb", "aCLR.", "aCLLR."]);
 }
 
+/// Every order of `acts` up to `len` long between a first put and a last one. `P` stands for a group with the next
+/// letter, `K` for the next digit put alone.
+fn every(per: PieceTapes, acts: &str, len: u32) {
+    let acts: Vec<char> = acts.chars().collect();
+    let mut all = vec![];
+    for len in 0..=len {
+        for n in 0..acts.len().pow(len) {
+            for end in ["z", "."] {
+                let (mut letters, mut digits) = ('b'.., '0'..='9');
+                let mut s = String::from("a");
+                for k in 0..len {
+                    s.push(match acts[n / acts.len().pow(k) % acts.len()] {
+                        'P' => letters.next().unwrap(),
+                        'K' => digits.next().unwrap(),
+                        c => c,
+                    });
+                }
+                all.push(s + end);
+            }
+        }
+    }
+    check(per, &all.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+/// How many acts lie between the first put and the last: `STATE_CUTS_LEN=7` makes a longer run.
+fn len(default: u32) -> u32 {
+    std::env::var("STATE_CUTS_LEN").map_or(default, |n| n.parse().expect("a number"))
+}
+
+#[test]
+fn every_short_sequence_of_groups_reads_its_newest_value() {
+    every(PieceTapes::Each, "PCLR", len(5));
+}
+
+#[test]
+fn every_short_sequence_of_groups_in_one_tape_reads_its_newest_value() {
+    every(PieceTapes::One, "PCLR", len(5));
+}
+
+#[test]
+fn every_short_sequence_with_removals_reads_its_newest_value() {
+    every(PieceTapes::Each, "PKCLRX", len(4));
+}
+
+#[test]
+fn every_short_sequence_with_removals_in_one_tape_reads_its_newest_value() {
+    every(PieceTapes::One, "PKCLRX", len(4));
+}
+
 /// A tape 0.35.0 left with a piece that doesn't carry its keys and holds the newer value in its first group.
 #[test]
 fn a_stored_piece_without_its_keys_keeps_its_newer_value() {

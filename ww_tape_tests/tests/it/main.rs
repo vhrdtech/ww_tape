@@ -110,6 +110,7 @@ mod short_closes;
 mod state_carry;
 mod state_cuts;
 mod state_lists;
+mod state_model;
 mod stretches;
 mod tails;
 mod track_hash;

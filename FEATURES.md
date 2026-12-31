@@ -533,7 +533,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - A chain's resume compares carried keys with those of the piece before, so a stale carry is mended by the next cut.
 - Lives in: `ww_tape::writer::keyed`, `ww_tape::state`, `ww_tape::reader::state`.
 - Tested: golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; `keyed.rs`, `keyed_carry.rs`, `keyed_carry_torn.rs`,
-  `keyed_groups.rs`, `state_cuts.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
+  `keyed_groups.rs`, `state_cuts.rs`, `state_model.rs`, `state::tests`, `index::tests`; fuzz targets `tape-keyed`, `tape-keyed-hostile`.
 - Docs: [Keyed state tracks](docs/format.md#keyed-state-tracks), [State entries](docs/format.md#state-entries).
 
 ### ✅ TRACK-9 definitions-written-twice
