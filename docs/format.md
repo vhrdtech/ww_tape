@@ -1753,6 +1753,9 @@ A lost index block costs a scan to the neighbouring checkpoint, and a lost tail 
 Where that scan stops at damage, `PieceInfo::gaps` names the bytes from there to the next block an index lists.
 For a lost final index of a closed piece, `TapeReader::index_loss` names them.
 
+`TapeReader::lost_stretches` gives all of these in one list, each with how many counted blocks are missing in it. The
+seqs of the good blocks around a stretch tell that. It is 0 where an index block or a close alone was lost.
+
 #### 7.3.1 Aligned piece ends {#aligned-piece-ends}
 
 A closed piece is a multiple of `PIECE_ALIGN` (4 KiB) long. The writer pads the close record's body with zeros after

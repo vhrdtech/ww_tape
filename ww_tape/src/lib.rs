@@ -270,8 +270,8 @@ pub use series::{SeriesStretch, SeriesTimeline};
 
 pub mod index;
 pub use index::{
-    IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, KeptFacts, PagePuts,
-    PageRow, PutKey, StateEntry, StretchRow,
+    BlockCount, IndexBlock, IndexEntry, IndexError, IndexHead, IndexKind, IndexPolicy, KeptFacts,
+    PagePuts, PageRow, PutKey, StateEntry, StretchRow,
 };
 pub mod piece;
 #[cfg(feature = "alloc")]
@@ -287,8 +287,8 @@ pub use piece::{
 pub mod reader;
 #[cfg(feature = "alloc")]
 pub use reader::{
-    ByteSource, GridTile, HeadRead, IndexLoss, IndexPage, OpenOptions, PayloadCheck, PieceInfo,
-    RangeHash, ReadError, TapeReader, Verification,
+    ByteSource, GridTile, HeadRead, IndexLoss, IndexPage, LostStretch, OpenOptions, PayloadCheck,
+    PieceInfo, RangeHash, ReadError, TapeReader, Verification,
 };
 
 #[cfg(feature = "alloc")]

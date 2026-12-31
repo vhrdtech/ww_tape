@@ -60,6 +60,7 @@ mod keyed_groups;
 mod lock;
 mod long_bundles;
 mod lost_close;
+mod lost_stretches;
 mod mapped;
 mod media;
 mod mem_pieces;

@@ -16,6 +16,7 @@ benchmarks, golden files and book pages.
 - `TapeMux::set_summary_block_bytes` sets a track's summary block sizes, `lowest` and `above`; a resumed tree keeps its own (MUX-8).
 - `SeriesSummaries`, `SeriesTree` and `EventTree::set_max_block_bytes_by_level` take a `SummaryBlockBytes`, now in `ww_tape_summary` (MUX-8).
 - `TapeMux::set_near_policy` changes when definitions and state items are copied in a chain being written (MUX-1).
+- `TapeReader::lost_stretches` names what no list covers and how many data blocks are missing there; `BlockCount` counts them (FMT-4).
 
 ### Fixes
 

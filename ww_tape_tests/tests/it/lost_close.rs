@@ -18,7 +18,7 @@ const OWNER: OwnerId = OwnerId::NONE;
 
 /// A piece closed `closes` times: "idle" with an older label and key, then "run" with newer ones and record blocks
 /// after each.
-fn closed(closes: usize) -> Vec<u8> {
+pub(crate) fn closed(closes: usize) -> Vec<u8> {
     closed_by(OWNER, closes, b"idle")
 }
 
@@ -43,12 +43,14 @@ fn closed_by(owner: OwnerId, closes: usize, first: &[u8]) -> Vec<u8> {
     piece_bytes(&mem, 0)
 }
 
-fn resume(mem: &MemPieces) -> Result<PieceChain<MemPieces>, WriteError<ww_tape::MemError>> {
+pub(crate) fn resume(
+    mem: &MemPieces,
+) -> Result<PieceChain<MemPieces>, WriteError<ww_tape::MemError>> {
     PieceChain::resume_on(mem.clone(), OWNER, 0, checkpointed()).map(|(chain, _)| chain)
 }
 
 /// Give `chain` record block `n`.
-fn append(chain: &mut PieceChain<MemPieces>, n: u64) {
+pub(crate) fn append(chain: &mut PieceChain<MemPieces>, n: u64) {
     let session = ww_tape::SessionTag::writable(0x6461_7461);
     let tick = 100 + i64::try_from(n).unwrap();
     let bytes = records(ww_tape::BlockId::new(session, n), tick);
@@ -56,7 +58,7 @@ fn append(chain: &mut PieceChain<MemPieces>, n: u64) {
 }
 
 /// The one piece `bytes`, unclosed as a crash leaves it.
-fn pieces_of(bytes: &[u8]) -> MemPieces {
+pub(crate) fn pieces_of(bytes: &[u8]) -> MemPieces {
     let mem = MemPieces::new();
     let mut store = mem.clone();
     let mut sink = ww_tape::PieceStore::create(&mut store, &0).unwrap();
