@@ -160,6 +160,7 @@
 //! | [VERIFY_STRETCHES_MAX](reader::VERIFY_STRETCHES_MAX) | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 //! | [DEFERRED_BYTES_MAX](writer::DEFERRED_BYTES_MAX) | 1 MiB | the deferred blocks a writer keeps |
 //! | [UNIT_CHUNKS_MAX](writer::UNIT_CHUNKS_MAX) | 17 | the chunks of one unit a writer writes or relays |
+//! | [END_COPIES_RUN_MAX](writer::end_copies::END_COPIES_RUN_MAX) | 1 MiB | the items of one run of first copies a writer puts where a piece ends |
 //! | [FIRST_COPY_RUN_RESERVE](writer::FIRST_COPY_RUN_RESERVE) | 64 | the blocks of a run a call keeps for its own puts and block when it adds first copies |
 //! | [TRACKS_PER_PIECE_MAX] | 466430 | the tracks with data in one piece a writer takes: its close fits a block |
 //! | [HEAD_TRACKS_MAX] | 699006 | the tracks a piece head carries over the chain: the head fits a block |
