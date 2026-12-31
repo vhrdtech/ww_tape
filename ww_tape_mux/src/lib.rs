@@ -127,9 +127,9 @@ use std::time::Duration;
 use exact_units::Bytes;
 use ww_tape::index::IndexEntry;
 use ww_tape::{
-    ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, CutPolicy, Definitions, Describe,
-    ItemHash, MapSegment, NearPolicy, OwnerId, PieceChain, PieceStore, Resumed, TrackNum,
-    TrackSpec, TrackStart, TypedItem,
+    ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, CutPolicy, Definitions, Deletable,
+    Deleted, Describe, ItemHash, MapSegment, NearPolicy, OwnerId, PieceChain, PieceStore,
+    RemovedHole, Resumed, TrackNum, TrackSpec, TrackStart, TypedItem, UnprovenPiece, WriteError,
 };
 
 pub use bytes::BytesHandle;
@@ -738,6 +738,112 @@ where
             reply: tx,
         });
         self.shared.control_async(work, rx).await?
+    }
+
+    /// Name the closed pieces `seqs` as removed, once every unit sent before is placed; the close of the next cut holds
+    /// their rows ([PieceChain::name_removed]). No close is made for it, and nothing is deleted: after that cut
+    /// [Self::take_deletable] gives the pieces to delete, on any thread.
+    pub fn name_removed(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+        block_on(self.name_removed_async(seqs))
+    }
+
+    /// [Self::name_removed] as a future.
+    pub async fn name_removed_async(&self, seqs: &[u64]) -> Result<(), MuxError<T::Error>> {
+        let seqs = seqs.to_vec();
+        self.removal(move |chain| chain.name_removed(&seqs)).await
+    }
+
+    /// The pieces named as removed whose rows are on the disk and which were not given out yet
+    /// ([PieceChain::take_deletable]); None when there are none. Hand what comes of them back with [Self::deleted].
+    pub fn take_deletable(&self) -> Result<Option<Deletable<T::Key>>, MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        block_on(self.take_deletable_async())
+    }
+
+    /// [Self::take_deletable] as a future.
+    pub async fn take_deletable_async(
+        &self,
+    ) -> Result<Option<Deletable<T::Key>>, MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        self.removal(|chain| Ok(chain.take_deletable())).await
+    }
+
+    /// Take back what came of a [Deletable] of this mux ([PieceChain::deleted]): the pieces whose delete failed are left
+    /// for the next [Self::remove].
+    pub fn deleted<E: Send + 'static>(
+        &self,
+        deleted: Deleted<T::Key, E>,
+    ) -> Result<(), MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        block_on(self.deleted_async(deleted))
+    }
+
+    /// [Self::deleted] as a future.
+    pub async fn deleted_async<E: Send + 'static>(
+        &self,
+        deleted: Deleted<T::Key, E>,
+    ) -> Result<(), MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        self.removal(move |chain| {
+            chain.deleted(deleted);
+            Ok(())
+        })
+        .await
+    }
+
+    /// The holes the removed pieces leave ([PieceChain::holes]): their count tells how near the chain is to
+    /// [REMOVED_HOLES_MAX](ww_tape::REMOVED_HOLES_MAX), past which a removal is refused.
+    pub fn holes(&self) -> Result<Vec<RemovedHole>, MuxError<T::Error>> {
+        block_on(self.holes_async())
+    }
+
+    /// [Self::holes] as a future.
+    pub async fn holes_async(&self) -> Result<Vec<RemovedHole>, MuxError<T::Error>> {
+        self.removal(|chain| Ok(chain.holes().to_vec())).await
+    }
+
+    /// The tapes the resume found in a hole that nothing shows to be the pieces removed ([PieceChain::unproven]).
+    pub fn unproven(&self) -> Result<Vec<UnprovenPiece<T::Key>>, MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        block_on(self.removal(|chain| Ok(chain.unproven().to_vec())))
+    }
+
+    /// Take the tapes `seqs` of [Self::unproven] out of the store; gives what was removed
+    /// ([PieceChain::remove_unproven]).
+    pub fn remove_unproven(
+        &self,
+        seqs: &[u64],
+    ) -> Result<Vec<UnprovenPiece<T::Key>>, MuxError<T::Error>>
+    where
+        T::Key: Send + 'static,
+    {
+        let seqs = seqs.to_vec();
+        block_on(self.removal(move |chain| chain.remove_unproven(&seqs)))
+    }
+
+    /// Call `call` on the chain on the writing thread, once every unit sent before is placed; its result.
+    async fn removal<R: Send + 'static>(
+        &self,
+        call: impl FnOnce(&mut PieceChain<T>) -> Result<R, WriteError<T::Error>> + Send + 'static,
+    ) -> Result<R, MuxError<T::Error>> {
+        let (out_tx, out_rx) = reply();
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::Removal {
+            call: Box::new(move |chain| call(chain).map(|r| out_tx.send(r))),
+            reply: tx,
+        });
+        self.shared.control_async(work, rx).await??;
+        out_rx.await.ok_or_else(|| self.shared.ended())
     }
 
     /// Call `call` on the chain's store on the writing thread, after every unit sent before is placed and before any

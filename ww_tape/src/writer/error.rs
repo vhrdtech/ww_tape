@@ -174,8 +174,11 @@ pub enum RemovedRefusal {
     NotBefore { seq: u64 },
     /// The piece of sequence number `seq` is named already with another id or hash.
     Conflict { seq: u64 },
-    /// The close would name more than `max` removed pieces
-    /// ([REMOVED_PIECES_MAX](crate::piece::REMOVED_PIECES_MAX)).
+    /// The hole's first piece `first` is past its last one `last`, or it is one piece with two ids.
+    Backwards { first: u64, last: u64 },
+    /// The close, or the chain, would name more than `max` holes: [REMOVED_HOLES_MAX](crate::piece::REMOVED_HOLES_MAX),
+    /// or [REMOVED_PIECES_MAX](crate::piece::REMOVED_PIECES_MAX) while each is one piece. Nothing is written and no
+    /// piece is removed. [PieceChain::holes](crate::PieceChain::holes) says at any time how many a chain has.
     TooMany { max: usize },
     /// The piece of sequence number `seq` is not a closed piece of the chain at hand: [PieceChain::remove](crate::PieceChain::remove)
     /// takes only those.
@@ -411,7 +414,10 @@ impl core::fmt::Display for InputError {
                 "removed piece {seq} is named already with another id or hash"
             ),
             Self::Removed(RemovedRefusal::TooMany { max }) => {
-                write!(f, "more than {max} removed pieces in one close")
+                write!(f, "more than {max} holes of removed pieces")
+            }
+            Self::Removed(RemovedRefusal::Backwards { first, last }) => {
+                write!(f, "removed pieces {first} to {last} are no run of pieces")
             }
             Self::Removed(RemovedRefusal::NotAtHand { seq }) => {
                 write!(f, "piece {seq} is not a closed piece of the chain at hand")

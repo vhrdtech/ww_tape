@@ -1691,6 +1691,7 @@ dependencies = [
  "smol",
  "tokio",
  "ww_tape",
+ "ww_tape_book_outputs",
  "ww_tape_fs",
  "ww_tape_golden",
  "ww_tape_mux",

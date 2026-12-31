@@ -162,6 +162,12 @@ pub(crate) enum Work<T: PieceStore> {
     Stop,
 }
 
+/// What a [Control::Removal] does with the chain; it sends its own answer on.
+pub(crate) type RemovalCall<T> = Box<
+    dyn FnOnce(&mut ww_tape::PieceChain<T>) -> Result<(), WriteError<<T as PieceStore>::Error>>
+        + Send,
+>;
+
 /// A call on the chain itself, in line with the units: a cut, another policy, a removal, a call on its store, a flush.
 pub(crate) enum Control<T: PieceStore> {
     Cut {
@@ -181,6 +187,11 @@ pub(crate) enum Control<T: PieceStore> {
     Remove {
         seqs: Vec<u64>,
         reply: LeftTx<T>,
+    },
+    /// A call on the chain about pieces removed or to remove, such as naming them ([ww_tape::PieceChain::name_removed]).
+    Removal {
+        call: RemovalCall<T>,
+        reply: Done<T::Error>,
     },
     /// A call on the chain's store, between the units sent before and after it ([crate::TapeMux::with_store]).
     Store {

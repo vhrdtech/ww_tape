@@ -35,8 +35,9 @@ A chain in memory keeps a bounded window the same way, in one of two shapes:
 ## Pieces removed on purpose
 
 An application may delete pieces from the middle of a chain on purpose, such as a stretch that a user cut out.
-Without a note, the hole reads as pieces lost. The note is a list of the removed pieces in a [[close]]. Each row gives
-one removed piece's [[piece number]], id and [[content hash]] ([`RemovedPiece`]).
+Without a note, the hole reads as pieces lost. The note is a list of the holes in a [[close]]. Each row names one hole,
+however many pieces it holds, by its first and last [[piece number]], their ids and the last piece's [[content hash]]
+([`RemovedHole`]).
 
 <figure class="ww-figure" markdown="0">
 --8<-- "docs/figures/removed.svg"
@@ -48,7 +49,7 @@ The writer appends the note to the chain's last piece, after its close:
 
 1. Resume the closed last piece ([`TapeWriter::resume_on`], or [`writer::resume`] for a file). An append would start
    a new piece, which cannot name removed pieces.
-2. Name the removed pieces with [`TapeWriter::record_removed`].
+2. Name the removed pieces with [`TapeWriter::record_removed`], or whole holes with [`TapeWriter::record_holes`].
 3. Close the piece. The new close names the pieces, and every later close of the piece names them again.
 
 [`check_chain`] then links over the hole as [`ChainLink::Removed`] and checks both ends of the hole against the rows.
@@ -63,8 +64,8 @@ missing [[piece numbers|piece number]]. The writer never goes on after pieces th
 [`PieceChain::remove`] removes closed pieces of a chain that is being written, in one call. The order of its steps
 matters, since a crash can come between any two of them:
 
-1. It names each removed piece that comes after a piece that stays, in the piece being written. It names again the
-   rows that a removed piece held for a hole removed before.
+1. It names the removed pieces that come after a piece that stays, in the piece being written: one row for each run of
+   them. It names again the holes that a removed piece named.
 2. It closes that piece and syncs it, then writes on after the close ([`TapeWriter::close_and_go_on`]).
    It does so too where every piece before it goes and it holds only what its cut carried. A crash would take that, and
    no other piece holds it.
@@ -84,13 +85,62 @@ resumes:
 ```
 
 The pieces before every piece that stays get no row: they go as retention does, and the chain reads as head cut. Rows
-for them would only pile up, while a head cut already says that the start was deleted. In a chain in one memory tape
-only those pieces go, as the tape's front ([`MemPieces::drop_front`]). A piece from the middle of a tape is refused, as
-is the piece being written.
+for them would only pile up, while a head cut already says that the start was deleted. One case differs. An older
+removed piece may still be in the store, such as one whose delete failed: the pieces after it then get rows too.
+
+In a chain in one memory tape only those pieces go, as the tape's front ([`MemPieces::drop_front`]). A piece from the
+middle of a tape is refused, as is the piece being written.
 
 A chain written through a [`TapeMux`] removes pieces with [`TapeMux::remove`], once every unit sent before it is placed.
+It has the calls of the next sections too.
 [`TapeMux::with_store`] calls the store on the writing thread between units, such as to label the next piece file
 ([`FilePieces::set_next_label`]) before [`TapeMux::cut`].
+
+### Removing pieces all the time {#removing-at-the-next-cut}
+
+A recorder with a rule such as "keep the minute around each fault" removes pieces as long as it runs.
+[`PieceChain::remove`] would close the piece being written each time and wait for the disk.
+[`PieceChain::name_removed`] writes nothing: the close of the next cut holds the rows, and that close comes anyway.
+
+```rust
+--8<-- "ww_tape_tests/tests/it/holes.rs:name"
+```
+
+After the cut, [`PieceChain::take_deletable`] hands out the pieces to delete. Such a [`Deletable`] exists only once the
+rows are on the disk, so nothing can be deleted too early. It may go to another thread, so that a slow delete doesn't
+hold up the writing. The pieces are deleted oldest first, up to the first that fails:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/holes.rs:delete"
+```
+
+Hand the result back with [`PieceChain::deleted`]. Until then the chain keeps the rows of those pieces apart from the
+holes next to them. After a crash, the last piece of each row is what proves the pieces still there. A crash before the
+cut leaves every piece in the chain, so name them again after the resume.
+
+### How many holes a chain takes {#holes-max}
+
+The rows follow the holes, not the pieces: 1,000,000 pieces removed around 1,000 kept ones take 1,000 rows. Holes that
+touch become one, and holes before the oldest piece go with the head cut. A chain takes at most
+[`REMOVED_HOLES_MAX`] (45,875) of them.
+
+A removal that would make more is refused ([`RemovedRefusal::TooMany`]) before anything is written or deleted.
+[`PieceChain::holes`] gives the holes at any time, so an application can warn long before. Removing kept pieces between
+two holes, or the oldest pieces, makes room.
+
+A piece's close names the holes made while it was written, and those that a piece removed then had named. Each later
+close of the same piece names them all again. These are the bytes of one such close, its padding included:
+
+```text
+--8<-- "docs/generated/hole_rows.txt"
+```
+
+### Tapes in a hole that are not proven {#unproven-tapes}
+
+A resume may find a tape in a hole that nothing shows to be the piece removed. A copy put back from a backup is one.
+The chain reads as if it were not there, and no removal deletes it. [`PieceChain::unproven`] names it with its place
+and its size, and [`PieceChain::remove_unproven`] deletes it and says what it deleted. [`ChainReport::unproven`] lists
+such pieces for a reader.
 
 ### Stale keys in older files {#pieces-with-stale-keys}
 
@@ -136,7 +186,7 @@ no pieces does only that. A piece left may be named again, and no second row is 
 --8<-- "ww_tape_tests/tests/it/pieces_left.rs:retry"
 ```
 
-A resume finds a piece left that a row names, and walks over it as it would over the hole. The resumed chain lists it
-as left, so the next removal deletes it. A piece left from before every piece that stays has no row, and a resume reads
+A resume finds the pieces left in a hole that a row names, and walks over them as it would over the hole. The resumed
+chain lists them as left, so the next removal deletes them. A piece left from before every piece that stays has no row, and a resume reads
 it as a closed piece again. A chain in one file fails the same way at its front, since a file keeps every byte
 ([`FsError::Whole`]), and writes on. A [`TapeMux`] answers a removal the same way and writes on.

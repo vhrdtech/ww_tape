@@ -639,7 +639,7 @@ fn close_only(final_index: u64, piece_len: Option<u64>) -> Vec<u8> {
         unlisted_keys_unknown: false,
         short: None,
     };
-    let mut b = vec![0u8; close_len(0, 0)];
+    let mut b = vec![0u8; close_len(0, &[])];
     let n = write_close(&mut b, BlockId::new(SESSION, 0), &close, (&[], &[]), 0).expect("a close");
     b.truncate(n);
     let len = piece_len.unwrap_or((n + TAIL_LEN) as u64);
@@ -987,7 +987,12 @@ fn chain_seeds() -> Vec<Seed> {
         out.push(seed(
             target,
             "one-file-chain-a-piece-removed",
-            crate::targets::removed_chain(),
+            crate::targets::removed_chain(1),
+        ));
+        out.push(seed(
+            target,
+            "one-file-chain-a-hole-removed",
+            crate::targets::removed_chain(2),
         ));
     }
     out
@@ -1060,6 +1065,35 @@ fn stores_seeds() -> Vec<Seed> {
             [&[mode][..], &ops].concat(),
         ));
     }
+    for mode in [4u8, 6] {
+        // six pieces, two named for the cut and deleted but one, a crash; one removed, a crash, two more removed
+        let ops = [
+            0x00, 0x04, 0x80, 0x04, 0x00, 0x04, 0x80, 0x04, 0x00, 0x04, 0x07, 0x51, 0x04, 0x07,
+            0xc0, 0x00, 0x07, 0x02, 0x05, 0x04, 0x07, 0x11, 0x06, 0x80, 0x04, 0x07, 0x40, 0x05,
+        ];
+        out.push(seed(
+            "tape-stores",
+            format!("mode{mode}-the-chain-removes"),
+            [&[mode][..], &ops].concat(),
+        ));
+    }
+    // pieces given out while older ones are still there: a piece that names a hole removed with the piece before the
+    // hole, and pieces removed after a resume that found one left
+    let named_again = [4u8, 0x04, 0x04, 0x07, 0x51, 0x04, 0x07, 0x50, 0x04, 0x05];
+    let after_left = [
+        4u8, 0x04, 0x04, 0x04, 0x07, 0x62, 0x04, 0x07, 0x30, 0x05, 0x04, 0x04, 0x07, 0x70, 0x04,
+        0x07, 0xe6,
+    ];
+    out.push(seed(
+        "tape-stores",
+        "hole-named-again",
+        named_again.to_vec(),
+    ));
+    out.push(seed(
+        "tape-stores",
+        "removed-behind-a-left-piece",
+        after_left.to_vec(),
+    ));
     out.extend(stream("tape-stores", 0x5eed_0000_5707_0001));
     out
 }

@@ -304,7 +304,10 @@ fn writes<T: PieceStore>(work: &Work<T>) -> bool {
             | Work::PutItem { .. }
             | Work::PutDefinitions { .. }
             | Work::Control(
-                Control::Cut { .. } | Control::Remove { .. } | Control::Flush { sync: true, .. }
+                Control::Cut { .. }
+                    | Control::Remove { .. }
+                    | Control::Removal { .. }
+                    | Control::Flush { sync: true, .. }
             )
             | Work::Close { .. }
     )
@@ -658,6 +661,14 @@ fn control<T: PieceStore>(
             let r = match failed() {
                 Some(e) => Err(e),
                 None => chain.remove(&seqs).map_err(|e| refused(chain, shared, e)),
+            };
+            shared.watch.publish(chain, None);
+            reply.send(r);
+        }
+        Control::Removal { call, reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
+                None => call(chain).map_err(|e| refused(chain, shared, e)),
             };
             shared.watch.publish(chain, None);
             reply.send(r);
