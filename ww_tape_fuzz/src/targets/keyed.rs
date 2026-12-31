@@ -562,9 +562,22 @@ fn prefix_lookups(r: &TapeReader<&[u8]>, i: usize, track: TrackNum, prefix: &[u8
     let Ok(at) = r.keys_at(i, track, prefix, place) else {
         return;
     };
-    let first = r
-        .head(i)
-        .is_ok_and(|p| p.error.is_none() && p.head.as_ref().is_none_or(|(h, _)| h.prev.is_none()));
+    // without its head, a close that counts it first or another good block at its start says that nothing came before
+    let first = r.head(i).is_ok_and(|p| match &p.head {
+        _ if p.error.is_some() => false,
+        Some((h, _)) => h.prev.is_none(),
+        None => {
+            let close = r.pieces()[i].close.as_ref();
+            close.is_some_and(|(c, _)| c.ident.is_some_and(|d| d.seq == 0))
+                || r.entries(i).is_ok_and(|es| {
+                    let start = es.first().filter(|e| e.offset == 0);
+                    start.is_some_and(|e| {
+                        e.kind != BlockKind::PieceHead
+                            && r.read_block(i, e, &mut Vec::new()).is_ok()
+                    })
+                })
+        }
+    });
     assert!(!(first && at.not_carried), "a first piece holds every key");
     for (key, item) in &at.items {
         let k = item.keyed().expect("a keyed record");

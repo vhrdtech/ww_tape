@@ -396,3 +396,19 @@ fn a_removal_that_would_lose_the_only_keys_is_refused() {
     let tape = "XLR.".chars().fold(tape, Tape::act);
     assert_eq!(tape.newest().0, Some('c'));
 }
+
+/// A piece after another whose head doesn't read, looked at alone: nothing says that it carries its keys.
+#[test]
+fn a_piece_whose_head_is_lost_never_calls_its_keys_whole() {
+    let tape = "aCbR".chars().fold(Tape::new(PieceTapes::Each), Tape::act);
+    let mut bytes = crate::order_clock::tapes(&tape.mem).pop().unwrap();
+    let keys = |bytes: &[u8]| {
+        let r = TapeReader::open(bytes).unwrap();
+        let read = r.head(0).unwrap().head.is_some();
+        let keys = r.keys_at(0, tape.keyed, b"", u64::MAX).unwrap();
+        (read, keys.items.len(), keys.is_whole())
+    };
+    assert_eq!(keys(&bytes), (true, 1, true));
+    bytes[100] ^= 0xff;
+    assert_eq!(keys(&bytes), (false, 1, false));
+}

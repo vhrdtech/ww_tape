@@ -1152,7 +1152,10 @@ impl<S: ByteSource> TapeReader<S> {
             return Ok(true);
         }
         let Some((head, rows)) = &head.head else {
-            return Ok(false);
+            // a chain's first piece, or a tape begun without a head: nothing comes before
+            let ident = piece.close.as_ref().and_then(|(c, _)| c.ident);
+            let first = ident.is_some_and(|d| d.seq == 0);
+            return Ok(!first && !self.is_headless(piece)?);
         };
         if head.prev.is_none() {
             return Ok(false);
@@ -1166,6 +1169,12 @@ impl<S: ByteSource> TapeReader<S> {
         // the mark holds only with the carry it promises: torn by a crash, or never written, the keys aren't there
         let ix = self.state_index(i, Scope::Definitions)?;
         Ok(!self.carry_defines(i, &ix, Slot::Track { number: track })?)
+    }
+
+    /// Whether piece `p`, whose head didn't read, was begun without one: it starts with another good block.
+    fn is_headless(&self, p: &PieceInfo) -> R<bool, S> {
+        let first = self.good_block(p.start, p.end)?;
+        Ok(first.is_ok_and(|(b, _)| b.block().kind != crate::BlockKind::PieceHead))
     }
 
     /// Whether the carry of piece `i` ([Self::in_carry]) holds a record of definition slot `slot`: the oldest
