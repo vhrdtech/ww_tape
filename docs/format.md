@@ -3534,6 +3534,7 @@ would pass one:
 | `RESYNC_SEQS_MAX` | 65536 | the data blocks a salvage walk remembers by session and seq, for conflicts |
 | `DEFERRED_BYTES_MAX` | 1 MiB | the deferred blocks a writer keeps before it writes them out |
 | `UNIT_CHUNKS_MAX` | 17 | the chunks of one unit a writer writes or relays: a tile chunk and its overviews |
+| `END_COPIES_RUN_MAX` | 1 MiB | the items of one run of first copies a writer puts where a piece ends |
 | `FIRST_COPY_RUN_RESERVE` | 64 | the blocks of a run a call keeps for its own puts and block when it adds first copies; the copies that do not fit wait for the next calls |
 | `RUN_BLOCKS_MAX` | 4096 | the blocks of one run marked `FLAG_WITH_NEXT` and the block it belongs with, a writer writes or a follower holds |
 | `RELAY_GROUPS_MAX` | 16 | the producers whose groups of puts a relay holds at once |

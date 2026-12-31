@@ -707,6 +707,10 @@ fn walk_caps() -> Vec<(&'static str, u64)> {
         ),
         ("UNIT_CHUNKS_MAX", ww_tape::writer::UNIT_CHUNKS_MAX as u64),
         (
+            "END_COPIES_RUN_MAX",
+            ww_tape::writer::end_copies::END_COPIES_RUN_MAX.get(),
+        ),
+        (
             "FIRST_COPY_RUN_RESERVE",
             ww_tape::writer::FIRST_COPY_RUN_RESERVE as u64,
         ),
