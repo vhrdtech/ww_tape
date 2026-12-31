@@ -13,7 +13,7 @@ use super::{
     TrackStart, UnitHash,
 };
 use crate::index::{IndexEntry, IndexError, TrackIdent};
-use crate::reader::{ByteSource, ReadError, TapeReader};
+use crate::reader::{ByteSource, DefinitionsAt, ReadError, TapeReader};
 use crate::sink::{PieceStore, TapeSink, sink_err};
 use crate::writer::grids::Grids;
 use crate::writer::kept::Kept;
@@ -129,6 +129,8 @@ pub struct PieceChain<T: PieceStore> {
     /// The definitions of the piece before in the one tape of a chain, read by a resume that found the last piece
     /// without the carry of its cut ([Self::put_lost_carry]): the writer holds the tape from then on
     before: Option<Definitions>,
+    /// The piece a resume wrote on, until a removal looked whether it holds its carry ([Self::mend_carry])
+    unchecked: Option<u64>,
 }
 
 /// Options of a new [PieceChain].
@@ -180,6 +182,7 @@ impl<T: PieceStore> PieceChain<T> {
             closed: Vec::new(),
             left: Vec::new(),
             before: None,
+            unchecked: None,
         })
     }
 
@@ -356,6 +359,7 @@ impl<T: PieceStore> PieceChain<T> {
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left,
                 before: None,
+                unchecked: Some(seq),
             },
             resumed,
         ))
@@ -454,6 +458,7 @@ impl<T: PieceStore> PieceChain<T> {
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left: Vec::new(),
                 before,
+                unchecked: Some(seq),
             },
             resumed,
         ))
@@ -917,13 +922,17 @@ impl<T: PieceStore> PieceChain<T> {
     /// A piece after one that stays is named first ([TapeWriter::record_removed]) in the piece being written, with
     /// the rows the removed pieces held of pieces gone before; that piece is then closed and synced, and goes on after
     /// its close ([TapeWriter::close_and_go_on]). Only then are the pieces taken out of the store, oldest first
-    /// ([PieceStore::remove]); when the piece being written becomes the lowest, it is synced first, and closed so too
-    /// while it holds its carry alone, which a crash would take. The pieces before
+    /// ([PieceStore::remove]); when the piece being written becomes the lowest, it is synced first. While it holds its
+    /// carry alone, which a crash would take, it is closed so too. A piece that a writer up to 0.35.0 closed without its
+    /// carry leaves the state and keys in force to the pieces before it: the chain then first cuts to a new piece that
+    /// carries them, and [Self::seq] is one higher after the call. The pieces before
     /// every piece that stays need no row: the chain reads as cut at its
     /// head ([ChainReport::head_cut](super::ChainReport::head_cut)), as after retention. In a chain in one tape
     /// ([PieceTapes::One]) only those go, as the front of the tape ([PieceStore::drop_front]).
     ///
-    /// Refused ([crate::InputError::Removed]) before anything is written: a piece that is not a closed piece of the
+    /// Refused ([crate::InputError::Removed]) before anything is written: pieces that hold the only copy of the state of
+    /// a track, as neither its carry nor a new one can be put
+    /// ([RemovedRefusal::OnlyCopy](crate::writer::RemovedRefusal::OnlyCopy)); a piece that is not a closed piece of the
     /// chain at hand ([RemovedRefusal::NotAtHand](crate::writer::RemovedRefusal::NotAtHand)), the piece being written
     /// among them; a piece inside a tape of several after one that stays
     /// ([RemovedRefusal::InTape](crate::writer::RemovedRefusal::InTape)); rows [TapeWriter::record_removed] refuses.
@@ -1023,13 +1032,11 @@ impl<T: PieceStore> PieceChain<T> {
                 );
             }
         }
-        // the piece written becomes the lowest: once those before it are gone, its carry is the only copy of the state
-        // and keys in force, so a close ends the carry's run, which a resume would drop unfinished
-        let alone = lowest == self.seq && self.writer()?.may_lose_carry();
-        if alone {
-            self.put_lost_carry()?;
-        }
-        if !rows.is_empty() || alone {
+        // once pieces before the one written are gone, its carry may be the only copy of the state and keys in force: a
+        // carry lost is put again, and a close ends the carry's run, which a resume would drop unfinished
+        let mended = self.mend_carry()?;
+        let ends = mended || self.writer()?.may_lose_carry();
+        if !rows.is_empty() || ends {
             self.writer()?.record_removed(&rows)?;
             let w = self.writer.take().ok_or(WriteError::Failed)?;
             let (mut w, _) = w.close_and_go_on()?;
@@ -1048,25 +1055,89 @@ impl<T: PieceStore> PieceChain<T> {
     }
 
     /// Put the carry a crash took from the piece being written, when no call did, from the definitions of the piece
-    /// before: of a tape of its own they are read here, so a resume reads no definition for it.
+    /// before.
     fn put_lost_carry(&mut self) -> Result<(), WriteError<T::Error>> {
-        let Some(w) = self.writer.as_mut().filter(|w| w.lacks_carry()) else {
+        if !self.writer()?.lacks_carry() {
             return Ok(());
-        };
-        let before = match (self.pieces, self.closed.last()) {
-            (PieceTapes::Each, Some(done)) => self
-                .store
-                .closed(&done.tape)
-                .map_err(sink_err("opening a closed piece"))?
-                .map(|src| definitions_in(&TapeReader::open(&src).map_err(WriteError::Read)?, 0))
-                .transpose()?
-                .flatten(),
-            _ => self.before.take(),
-        };
-        match before {
-            Some(defs) => w.put_lost_carry(&defs),
+        }
+        match self.definitions_before()? {
+            Some(defs) => self.writer()?.put_lost_carry(&defs),
             None => Ok(()),
         }
+    }
+
+    /// Give the piece written its carry when it lacks it: put again after a crash took it, or by a cut to a new piece
+    /// when a writer up to 0.35.0 closed the piece without it. Whether it did either. Refused, nothing written, when
+    /// the pieces before don't give what the carry held.
+    fn mend_carry(&mut self) -> Result<bool, WriteError<T::Error>> {
+        use crate::writer::{InputError, RemovedRefusal};
+        let seq = self.seq;
+        let unchecked = self.unchecked == Some(seq);
+        let w = self.writer()?;
+        let torn = w.lacks_carry();
+        let lacking: Vec<TrackNum> = if torn {
+            let rows = w.head_rows().iter().filter(|r| !r.not_carried);
+            rows.map(|r| r.track_number).collect()
+        } else if unchecked {
+            w.closed_without_carry()?
+        } else {
+            Vec::new()
+        };
+        if lacking.is_empty() {
+            self.unchecked = None;
+            return Ok(false);
+        }
+        let before = self.definitions_before()?;
+        let before_read = before.is_some();
+        let w = self.writer()?;
+        let mut defs = before.unwrap_or_default();
+        let own = w.definitions_held()?;
+        let own_read = take_all(&mut defs, &own);
+        let defined =
+            |r: &TrackStart| defs.track_identity(r.track_number) == Some((r.track_id, r.owner.0));
+        let (known, undefined): (Vec<TrackStart>, Vec<TrackStart>) = (w.head_rows().iter())
+            .filter(|r| lacking.contains(&r.track_number))
+            .partition(|r| defined(r));
+        // a track that readable pieces don't define is one the application left out: no cut carries it
+        let unread = undefined.first().map(|r| r.track_number);
+        let lost = match unread.filter(|_| !before_read || !own_read) {
+            None => w.keys_lost(&defs, &lacking),
+            track => track,
+        };
+        if let Some(track) = lost {
+            let why = RemovedRefusal::OnlyCopy { seq, track };
+            return Err(WriteError::Input(InputError::Removed(why)));
+        }
+        if torn {
+            w.put_lost_carry(&defs)?;
+        } else if !known.is_empty() {
+            self.cut_now(&defs)?;
+        }
+        self.unchecked = None;
+        Ok(torn || !known.is_empty())
+    }
+
+    /// The definitions of the pieces before the one written, back to the last that holds its carry. Of tapes of their
+    /// own they are read here, so a resume reads no definition for it. None when they don't read.
+    fn definitions_before(&self) -> Result<Option<Definitions>, WriteError<T::Error>> {
+        if self.pieces == PieceTapes::One {
+            return Ok(self.before.clone());
+        }
+        let mut found = Vec::new();
+        for done in self.closed.iter().rev() {
+            let src = self
+                .store
+                .closed(&done.tape)
+                .map_err(sink_err("opening a closed piece"))?;
+            let Some(src) = src else {
+                return Ok(None);
+            };
+            let reader = TapeReader::open(&src).map_err(WriteError::Read)?;
+            if !definitions_back(&reader, 0, &mut found)? {
+                break;
+            }
+        }
+        Ok(merged(&found))
     }
 
     /// Take the pieces [Self::left] out of the store, oldest first, up to the first the store fails to take: it and
@@ -1423,34 +1494,66 @@ fn closed_in<S: TapeSink, K: Clone>(
         let tape = key.clone();
         closed.push((ChainPiece { tape, piece }, last));
     }
-    // an unclosed last piece written on after a close: its resume reads only what follows that close
-    let lacks_carry = if done < pieces.len() {
+    let carried = |i| {
+        reader
+            .tracks_not_carried(i)
+            .map(|t| t.is_empty())
+            .map_err(WriteError::Read)
+    };
+    let (written, lacks_carry) = if done < pieces.len() {
+        // an unclosed last piece written on after a close: its resume reads only what follows that close
         numbers.take(&reader, done)?;
-        reader.head(done).map_err(WriteError::Read)?.head.is_none()
+        let torn = reader.head(done).map_err(WriteError::Read)?.head.is_none()
             || reader.is_head_alone(done).map_err(WriteError::Read)?
+            || !carried(done)?;
+        (done, torn)
+    } else if closed.last().is_some_and(|(_, last)| last.continued) {
+        (done, true)
     } else {
-        closed.last().is_some_and(|(_, last)| last.continued)
+        // the last piece is written on after its close
+        let last = done.saturating_sub(1);
+        (last, done > 0 && !carried(last)?)
     };
-    let before = match done.checked_sub(1) {
-        Some(last) if lacks_carry => definitions_in(&reader, last)?,
-        _ => None,
-    };
+    let mut found = Vec::new();
+    let mut back = (0..written).rev().filter(|_| lacks_carry);
+    while let Some(i) = back.next()
+        && definitions_back(&reader, i, &mut found)?
+    {}
+    let before = merged(&found);
     Ok((closed, numbers, before))
 }
 
-/// The definitions piece `i` of `reader` holds at its end; None when they don't read as a batch a writer may hold.
-fn definitions_in<B: ByteSource>(
+/// Add the definitions piece `i` of `reader` holds at its end to `found`, None when they don't read. Whether those of the
+/// piece before it are needed too: the piece lacks its own carry.
+fn definitions_back<B: ByteSource>(
     reader: &TapeReader<B>,
     i: usize,
-) -> Result<Option<Definitions>, WriteError<B::Error>> {
-    let found = match reader.definitions_at(i, u64::MAX) {
-        Ok(found) => found,
+    found: &mut Vec<Option<DefinitionsAt>>,
+) -> Result<bool, WriteError<B::Error>> {
+    found.push(match reader.definitions_at(i, u64::MAX) {
+        Ok(d) => Some(d),
         Err(e @ ReadError::Source(_)) => return Err(WriteError::Read(e)),
-        Err(_) => return Ok(None),
-    };
+        Err(_) => None,
+    });
+    let lacking = reader.tracks_not_carried(i).map_err(WriteError::Read)?;
+    Ok(!lacking.is_empty())
+}
+
+/// The definitions `found` of pieces in a row, newest first, each over those of the pieces before it. None without
+/// one, or when one doesn't read or isn't a batch a writer may hold.
+fn merged(found: &[Option<DefinitionsAt>]) -> Option<Definitions> {
     let mut defs = Definitions::new();
-    let taken = defs.take_items(found.items.values().map(|s| s.item.as_slice()));
-    Ok(taken.is_ok().then_some(defs))
+    let all = found
+        .iter()
+        .rev()
+        .all(|d| d.as_ref().is_some_and(|d| take_all(&mut defs, d)));
+    (all && !found.is_empty()).then_some(defs)
+}
+
+/// Take the definitions `found` into `defs`; false, and nothing taken, when they aren't a batch a writer may hold.
+fn take_all(defs: &mut Definitions, found: &DefinitionsAt) -> bool {
+    let items = found.items.values().map(|s| s.item.as_slice());
+    defs.take_items(items).is_ok()
 }
 
 /// The keys and plain items `last` keeps over those of the piece before it, the last of `closed`: a piece that doesn't

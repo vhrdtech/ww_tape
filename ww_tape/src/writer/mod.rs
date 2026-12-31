@@ -1887,7 +1887,7 @@ impl<S: TapeSink> TapeWriter<S> {
     }
 
     /// The rows of the piece head this writer wrote or resumed after; none without a head.
-    fn head_rows(&self) -> &[TrackStart] {
+    pub(crate) fn head_rows(&self) -> &[TrackStart] {
         self.head
             .as_ref()
             .map(|(_, rows)| rows.as_slice())
@@ -2057,6 +2057,42 @@ impl<S: TapeSink> TapeWriter<S> {
     /// Whether a crash now would take the piece's carry: it is still to be put, or no block it belongs with followed.
     pub(crate) fn may_lose_carry(&self) -> bool {
         self.carried_due || (self.head_run && self.unit_open && !self.head_rows().is_empty())
+    }
+
+    /// The tracks whose carry a close before a resume left out of the piece
+    /// ([TapeReader::tracks_not_carried](crate::TapeReader)): put now, it would no longer lie behind the head.
+    pub(crate) fn closed_without_carry(&self) -> Result<Vec<TrackNum>, WriteError<S::Error>> {
+        if self.closed_at.is_none() || self.lacks_carry() {
+            return Ok(Vec::new());
+        }
+        let src = resume::SinkSource(&self.sink);
+        let reader = crate::TapeReader::open(&src).map_err(WriteError::Read)?;
+        reader.tracks_not_carried(0).map_err(WriteError::Read)
+    }
+
+    /// The definitions the piece's bytes hold.
+    pub(crate) fn definitions_held(
+        &self,
+    ) -> Result<crate::reader::DefinitionsAt, WriteError<S::Error>> {
+        let src = resume::SinkSource(&self.sink);
+        let reader = crate::TapeReader::open(&src).map_err(WriteError::Read)?;
+        reader.definitions_at(0, u64::MAX).map_err(WriteError::Read)
+    }
+
+    /// The first of the tracks `lacking` whose keys the head promises and `defs` or the keys known can't give.
+    pub(crate) fn keys_lost(
+        &mut self,
+        defs: &Definitions,
+        lacking: &[TrackNum],
+    ) -> Option<TrackNum> {
+        self.load_keys(defs, true);
+        let promised = |r: &&TrackStart| r.keys_carried && lacking.contains(&r.track_number);
+        let known = |r: &TrackStart| {
+            let (n, key) = (r.track_number, (r.track_id, r.owner));
+            defs.track_identity(n) == Some((key.0, key.1.0)) && self.keys_complete(n, key)
+        };
+        let lost = self.head_rows().iter().filter(promised).find(|r| !known(r));
+        lost.map(|r| r.track_number)
     }
 
     /// Put the carry the piece lacks ([Self::lacks_carry]) before its end, from `defs`: those of a cut, or at a close

@@ -103,6 +103,18 @@ key that was carried as live. An application that needs the deletion deletes the
 Resume and cut such a chain before its older pieces go: without them no reader can tell. [Carried records that may be
 stale](format.md#stale-carried-records) says what the resume compares.
 
+### Pieces closed without their carry {#pieces-without-carry}
+
+After a crash right behind a cut, ww_tape up to 0.35.0 could close the new piece without the state and keys in force.
+Only the pieces before it hold them, and a reader says so ([`KeysAt::not_carried`]).
+
+[`PieceChain::remove`] mends such a piece first: it cuts to a new piece that carries the state and keys, and only then
+deletes the older pieces. The next cut mends it too. Deleting the older piece files by hand loses the state: resume and
+cut the chain before.
+
+Where the definitions or keys of the older pieces don't read, no new carry can be put. The removal is then refused
+([`RemovedRefusal::OnlyCopy`]) and removes nothing.
+
 ### When a piece file is not deleted
 
 A store may refuse a delete. A piece file in a read-only directory stays, and so may a file that another program holds

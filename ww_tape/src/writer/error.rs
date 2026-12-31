@@ -183,6 +183,11 @@ pub enum RemovedRefusal {
     /// The piece of sequence number `seq` lies inside a tape of several pieces, after one that stays: only the front
     /// of such a tape is freed.
     InTape { seq: u64 },
+    /// The piece written, of sequence number `seq`, lacks the carry of track `track`, and it can't be put again: the
+    /// definitions or the keys of the pieces before don't read. Those pieces hold the only copy of the track's state.
+    /// A [PieceChain::cut_now](crate::PieceChain::cut_now) with the application's definitions starts a piece that
+    /// carries what is known, and the removal then takes them.
+    OnlyCopy { seq: u64, track: crate::TrackNum },
 }
 
 /// Why a resume cuts nothing ([WriteError::Resume]): the bytes of the piece stay as they are.
@@ -411,6 +416,10 @@ impl core::fmt::Display for InputError {
             Self::Removed(RemovedRefusal::NotAtHand { seq }) => {
                 write!(f, "piece {seq} is not a closed piece of the chain at hand")
             }
+            Self::Removed(RemovedRefusal::OnlyCopy { seq, track }) => write!(
+                f,
+                "piece {seq} lacks the state of track {track}, which only the pieces before it hold, and it can't be put again"
+            ),
             Self::Removed(RemovedRefusal::InTape { seq }) => write!(
                 f,
                 "piece {seq} lies inside the chain's tape after a piece that stays: only the tape's front is freed"

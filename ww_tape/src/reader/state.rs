@@ -1098,6 +1098,25 @@ impl<S: ByteSource> TapeReader<S> {
         Ok(end >= p.end.saturating_sub(p.start))
     }
 
+    /// The tracks of piece `i`'s head rows whose definition its carry was to hold and doesn't: a crash took the carry,
+    /// or a writer up to 0.35.0 closed the piece without it. Rows marked [TrackStart::not_carried] are passed over, and
+    /// none is given of a chain's first piece or of a head that doesn't read.
+    pub(crate) fn tracks_not_carried(&self, i: usize) -> R<Vec<TrackNum>, S> {
+        let head = self.head_of(self.piece(i)?)?;
+        let Some((_, rows)) = head.head.as_ref().filter(|(h, _)| h.prev.is_some()) else {
+            return Ok(Vec::new());
+        };
+        let ix = self.state_index(i, Scope::Definitions)?;
+        let mut lacking = Vec::new();
+        for r in rows.iter().filter(|r| !r.not_carried) {
+            let number = r.track_number;
+            if !self.carry_defines(i, &ix, Slot::Track { number })? {
+                lacking.push(number);
+            }
+        }
+        Ok(lacking)
+    }
+
     /// Where the blocks right after piece `i`'s head that `run` takes end, see [Self::carry_end].
     fn head_run_end(&self, i: usize, limit: u64, run: impl Fn(&Block<'_>) -> bool) -> R<u64, S> {
         let p = self.piece(i)?;

@@ -3,15 +3,17 @@
 //!
 //! A sequence is a text: a letter puts itself as the value of the one key with a record in one group, a digit is put as
 //! the key's value alone, `.` puts a record alone, `C` cuts, `L` leaves the writer without a close and resumes, `R`
-//! closes and resumes, `X` removes every piece but the last. The chain was closed once before it starts.
+//! closes and resumes, `X` removes every piece but the last, `H` the one before the last. The chain was closed once before it starts.
 //!
 //! `data_v2/stale-carry` holds the tapes ww_tape 0.35.0 wrote for four sequences, three of them with the older value
-//! carried as whole.
+//! carried as whole. The files `no-carry` there are those it closed after a crash took the carry of the last cut: `aCLR`,
+//! `aCLR.`, `aCLR..` and `aCLR.R` in one tape, `aCbCLR` in a tape per piece.
 
 use std::path::Path;
 
 use ww_tape::index::{IndexEntry, StateEntry};
 use ww_tape::reader::ByteSource;
+use ww_tape::writer::{InputError, RemovedRefusal, WriteError};
 use ww_tape::{
     Block, Definitions, FLAG_GROUP, FLAG_WITH_NEXT, GroupPut, MemPiece, MemPieces, OwnerId,
     PieceChain, PieceTapes, StatePolicy, TapeReader, TapeSink, TrackNum, TrackRepeat, TrackSpec,
@@ -60,15 +62,30 @@ impl Tape {
         tape.act('R')
     }
 
-    /// Go on in the tape `name` of `data_v2/stale-carry`.
-    fn stored(name: &str) -> Self {
+    /// Go on in the tapes `names` of `data_v2/stale-carry`, a piece each when there are several.
+    fn stored(names: &[&str]) -> Self {
+        Self::stored_with(names, |_, _| {})
+    }
+
+    /// [Self::stored] with the bytes of each tape changed by `change`, given its place.
+    fn stored_with(names: &[&str], change: impl Fn(u64, &mut Vec<u8>)) -> Self {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/data_v2/stale-carry");
-        let bytes = std::fs::read(dir.join(name)).unwrap();
+        let per = match names {
+            [_] => PieceTapes::One,
+            _ => PieceTapes::Each,
+        };
         let mem = MemPieces::new();
-        let mut sink = mem.create_whole(&0).unwrap();
-        sink.write_all(&bytes).unwrap();
-        drop(sink);
-        let per = PieceTapes::One;
+        for (key, name) in (0..).zip(names) {
+            let mut sink = match per {
+                PieceTapes::One => mem.create_whole(&key),
+                PieceTapes::Each => mem.create(&key),
+            }
+            .unwrap();
+            let mut bytes = std::fs::read(dir.join(name)).unwrap();
+            change(key, &mut bytes);
+            sink.write_all(&bytes).unwrap();
+            sink.close().unwrap();
+        }
         let (chain, _) = PieceChain::resume_on(mem.clone(), OWNER, 0, options(per)).unwrap();
         // the definitions, their numbers and the options are those of every sequence
         Self {
@@ -99,6 +116,10 @@ impl Tape {
                     .map(|c| c.piece.ident.unwrap().seq)
                     .collect();
                 assert!(self.chain.remove(&seqs).unwrap().is_none());
+            }
+            'H' => {
+                let before = self.chain.seq() - 1;
+                assert!(self.chain.remove(&[before]).unwrap().is_none());
             }
             '0'..='9' => {
                 self.tick += 1;
@@ -266,7 +287,7 @@ fn every_short_sequence_with_removals_in_one_tape_reads_its_newest_value() {
 #[test]
 fn a_stored_piece_without_its_keys_keeps_its_newer_value() {
     for s in ["RC.", "LC.", "C.", "RRC.", "R."] {
-        let tape = s.chars().fold(Tape::stored("unmarked.wwt"), Tape::act);
+        let tape = s.chars().fold(Tape::stored(&["unmarked.wwt"]), Tape::act);
         assert_eq!(tape.newest().0, Some('b'), "{s}");
         assert_eq!(tape.newest().1, s != "R.", "{s}");
     }
@@ -278,12 +299,12 @@ fn a_stored_piece_without_its_keys_keeps_its_newer_value() {
 fn a_stale_carry_is_mended_by_the_next_cut() {
     for name in ["unclosed.wwt", "closed.wwt", "cut-again.wwt"] {
         for s in ["C.", "RC.", ".RC.", "CC.", "LCRC."] {
-            let tape = Tape::stored(name);
+            let tape = Tape::stored(&[name]);
             assert_eq!(tape.newest(), (Some('a'), true), "{name}");
             let tape = s.chars().fold(tape, Tape::act);
             assert_eq!(tape.newest(), (Some('b'), true), "{name} {s}");
         }
-        let tape = "cC.".chars().fold(Tape::stored(name), Tape::act);
+        let tape = "cC.".chars().fold(Tape::stored(&[name]), Tape::act);
         assert_eq!(tape.newest(), (Some('c'), true), "{name}");
     }
 }
@@ -292,4 +313,86 @@ fn a_stale_carry_is_mended_by_the_next_cut() {
 #[test]
 fn a_piece_left_alone_keeps_its_keys_through_a_crash() {
     check_both(&["aCXL.", "aCLXL.", "aCXLR.", "aCLXR.", "aCRXL."]);
+}
+
+/// A piece 0.35.0 closed without its carry: with nothing after the close, one put, two, and closed again. The last
+/// lies in a tape per piece.
+const NO_CARRY: [&[&str]; 5] = [
+    &["no-carry.wwt"],
+    &["no-carry-put.wwt"],
+    &["no-carry-puts.wwt"],
+    &["no-carry-again.wwt"],
+    &["no-carry-0.wwt", "no-carry-1.wwt", "no-carry-2.wwt"],
+];
+
+/// A piece 0.35.0 closed without its carry: the pieces before it hold the only copy of its keys, so a removal of them
+/// first cuts to a piece that carries the keys.
+#[test]
+fn a_stored_piece_without_its_carry_keeps_its_keys_through_a_removal() {
+    for (names, value) in NO_CARRY.into_iter().zip(['a', 'a', 'a', 'a', 'b']) {
+        assert_eq!(Tape::stored(names).newest(), (None, false), "{names:?}");
+        for s in [
+            "X", "X.", "XL.", "XR.", ".X.", ".RX", ".LX.", "RXL", "LXLXR.", "XX", "XC.", "CX.",
+        ] {
+            let tape = s.chars().fold(Tape::stored(names), Tape::act);
+            assert_eq!(tape.newest(), (Some(value), true), "{names:?} {s}");
+        }
+        let tape = "XcLR.".chars().fold(Tape::stored(names), Tape::act);
+        assert_eq!(tape.newest(), (Some('c'), true), "{names:?}");
+    }
+}
+
+/// The piece before alone removed, an older one kept: its value isn't lost, nor the older one taken for it.
+#[test]
+fn a_removal_in_the_middle_keeps_the_keys_in_force() {
+    for s in ["H", "H.", "HL.", "HR.", ".HR.", "RHLXL."] {
+        let tape = s.chars().fold(Tape::stored(NO_CARRY[4]), Tape::act);
+        assert_eq!(tape.newest(), (Some('b'), true), "{s}");
+    }
+    check(
+        PieceTapes::Each,
+        &["aCbCH.", "aCbCHL.", "aCbCLHL.", "aCbCLHR.", "aCbCLRHL."],
+    );
+}
+
+/// A piece that carries its keys is never cut by a removal.
+#[test]
+fn a_removal_cuts_no_piece_that_has_its_carry() {
+    for per in [PieceTapes::Each, PieceTapes::One] {
+        for s in ["aCX", "aCLX", "aCLRX", "aCRX", "aCbRX", "aCbLRX"] {
+            let tape = s.chars().fold(Tape::new(per), Tape::act);
+            assert_eq!(tape.chain.seq(), 1, "{per:?} {s}");
+        }
+    }
+}
+
+/// The definitions of the piece before don't read, so its keys can't be carried: the removal is refused and takes
+/// nothing. A cut with the application's definitions starts a piece whose older ones may go.
+#[test]
+fn a_removal_that_would_lose_the_only_keys_is_refused() {
+    let mut tape = Tape::stored_with(NO_CARRY[4], |piece, bytes| {
+        let name = b"parts";
+        let at: Vec<usize> = (0..bytes.len() - name.len())
+            .filter(|i| piece == 1 && bytes[*i..].starts_with(name))
+            .collect();
+        assert_eq!(at.is_empty(), piece != 1);
+        for i in at {
+            bytes[i] ^= 0xff;
+        }
+    });
+    for _ in 0..2 {
+        let refused = tape.chain.remove(&[0, 1]).unwrap_err();
+        let why = RemovedRefusal::OnlyCopy {
+            seq: 2,
+            track: tape.keyed,
+        };
+        assert!(
+            matches!(&refused, WriteError::Input(InputError::Removed(w)) if *w == why),
+            "{refused:?}"
+        );
+        assert_eq!((tape.chain.seq(), tape.chain.closed().len()), (2, 2));
+    }
+    let tape = "Cc".chars().fold(tape, Tape::act);
+    let tape = "XLR.".chars().fold(tape, Tape::act);
+    assert_eq!(tape.newest().0, Some('c'));
 }

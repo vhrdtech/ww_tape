@@ -533,6 +533,7 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
   one.
 - The end of a piece puts the carry again that a crash took and no call put.
 - `PieceChain::remove` closes a piece that holds its carry alone before the pieces before it go.
+- It first cuts to a new piece when an older version closed the last one without its carry, and is refused where it can't.
 - A chain's resume compares carried keys with those of the piece before, so a stale carry is mended by the next cut.
 - Lives in: `ww_tape::writer::keyed`, `ww_tape::state`, `ww_tape::reader::state`.
 - Tested: golden files `v1-keyed.hex`, `v1-keyed-carried.hex`; `keyed.rs`, `keyed_carry.rs`, `keyed_carry_torn.rs`,
