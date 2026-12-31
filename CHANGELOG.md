@@ -16,6 +16,7 @@ benchmarks, golden files and book pages.
 - `TapeMux::set_summary_block_bytes` sets a track's summary block sizes, `lowest` and `above`; a resumed tree keeps its own (MUX-8).
 - `SeriesSummaries`, `SeriesTree` and `EventTree::set_max_block_bytes_by_level` take a `SummaryBlockBytes`, now in `ww_tape_summary` (MUX-8).
 - `TapeMux::set_near_policy` changes when definitions and state items are copied in a chain being written (MUX-1).
+- `TapeReader::lost_stretches` names what no list covers and how many data blocks are missing there; `BlockCount` counts them (FMT-4).
 
 ### Fixes
 
@@ -24,6 +25,7 @@ benchmarks, golden files and book pages.
 - A cut after a resume carries the state item in force, never an older one or none (TRACK-5).
 - A resume over damage no checkpoint lists leaves plain state items unknown until put again, never an older one (TRACK-5).
 - A lookup in a piece closed after a resume over damage names the bytes its index leaves out (TRACK-5).
+- A resume goes on behind a whole tail whose close is lost; `Resumed::lost_close` names the bytes (WRITE-2).
 - `Closed::states_unknown` leaves out keyed tracks, which every cut counted there; `keys_unknown` counts theirs (TRACK-8).
 - `keys_at` and a resume read a large group of puts in time linear in its blocks and records (WRITE-17, TRACK-8).
 - Items sent after a crash inside a piece's end are never summarised twice (MUX-2).

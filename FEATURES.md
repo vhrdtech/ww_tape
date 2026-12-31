@@ -75,6 +75,8 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Where a final index block of a closed piece is damaged, a reader finds its blocks the same way, once per piece.
   `TapeReader::index_loss` names the block, the bytes scanned and each stretch not read.
   A page read later without the reader (`IndexPage::read_entries`) is found so too.
+- `TapeReader::lost_stretches` names every stretch that no list of a piece covers. It says how many data blocks are
+  missing there, by the block numbers around it; 0 when only an index or a close lay there.
 - A writer that resumes such a piece takes no value as the newest where a stretch was not read.
 - A closed piece ends with a final index sorted by track, a close block and a fixed tail, found from the file's end.
 - The close holds a BLAKE3 hash of the piece's content.
@@ -82,7 +84,7 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - At the end of a piece the writer sorts the places of its entries, and copies those of one final block at a time.
 - Lives in: `ww_tape::index`, `ww_tape::piece` (`Close`, `Tail`).
 - Tested: golden file `v1-index.hex`; `index::tests`; `checkpoint_full.rs`, `checkpoint_damaged.rs`,
-  `index_damaged.rs`, `writer_allocations.rs`; fuzz targets `tape-index` and `tape-index-hostile`.
+  `index_damaged.rs`, `lost_stretches.rs`, `writer_allocations.rs`; fuzz targets `tape-index` and `tape-index-hostile`.
 - Docs: [Index, close and tail](docs/format.md#index-close-and-tail).
 
 ### ✅ FMT-6 series-tracks · `v0.5`
@@ -658,11 +660,12 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - The resumed piece ends with the same bytes as a write that never stopped.
 - A chain resume also reads its closed pieces back, and handles a crash between a cut's close and the next piece.
 - Where the sink refuses the cut, a piece whose layout has gaps goes on past the torn end, padded to a resume place.
+- A closed piece whose close is lost goes on behind its whole tail; `Resumed::lost_close` names the bytes left.
 - Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
   memory.
 - Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
 - Tested: `resume.rs`, `crashes.rs` cut pieces and chains at every block and at random bytes; `gap_resume.rs` crashes
-  at every byte on a sink that refuses the cut; fuzz target `tape-resume`.
+  at every byte on a sink that refuses the cut; `lost_close.rs`; fuzz target `tape-resume`.
 - Docs: [When the power fails](docs/crashes.md), [Beyond a torn block](docs/resume_cases.md).
 
 ### ✅ WRITE-3 writes-return-placement

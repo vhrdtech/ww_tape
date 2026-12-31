@@ -1753,6 +1753,9 @@ A lost index block costs a scan to the neighbouring checkpoint, and a lost tail 
 Where that scan stops at damage, `PieceInfo::gaps` names the bytes from there to the next block an index lists.
 For a lost final index of a closed piece, `TapeReader::index_loss` names them.
 
+`TapeReader::lost_stretches` gives all of these in one list, each with how many counted blocks are missing in it. The
+seqs of the good blocks around a stretch tell that. It is 0 where an index block or a close alone was lost.
+
 #### 7.3.1 Aligned piece ends {#aligned-piece-ends}
 
 A closed piece is a multiple of `PIECE_ALIGN` (4 KiB) long. The writer pads the close record's body with zeros after
@@ -2352,6 +2355,41 @@ close leads to it. A damaged append head is such a case: the resume never cuts o
 
 Blocks after an append head that names a whole close and tail are the piece going on. The resume keeps that close and
 goes on after the blocks.
+
+#### 9.4.1 A close that is lost {#a-close-that-is-lost}
+
+Damage may take the close record of a closed piece and leave its tail. The tail then still says where the close was
+and which content hash it had. The resume goes on behind the tail when all of this holds:
+
+- the tail reads whole and names no next piece;
+- it names the ident of the piece's head;
+- its piece length and close offset fit the place where it lies, to the byte;
+- the close record does not read as a block. One that reads must say what the tail says;
+- the bytes end there, or an append head that names it follows, or a torn append.
+
+The lost bytes stay, and `Resumed::lost_close` names them. The writer places the append head and a checkpoint at once.
+A reader finds the blocks behind the damage from that checkpoint. Its `prev` is the offset of the lost close, where no
+index block reads, so a reader scans what lies before it. Where the final index before the lost close reads whole,
+`prev` names that index instead.
+
+Blocks may have lain in the lost bytes. The writer then knows no state item, definition or key from before them, as
+[after other damage](#after-damage-inside-a-piece). The ids of lost blocks are not given again. With the close
+record alone lost, no block is missing.
+
+##### Item numbers after a lost close {#item-numbers-after-a-lost-close}
+
+The writer does not know the item numbers of lost chunks, and nothing refuses a number given twice. A caller that
+ignores `Resumed::lost_close` and counts on from `Resumed::entries` does harm where a chunk was lost:
+
+- new items get the numbers of the lost ones, so a link to a lost item now names another item;
+- samples placed by their count lie too early, by the length of what was lost, and no gap shows it.
+
+A caller takes the next number from its own records. Without them it leaves the piece as it is and starts a new tape.
+
+##### What stays lost {#what-stays-lost}
+
+The piece never verifies again, since its append head goes on from a close that no reader finds. The pieces that the
+lost close named as removed are no longer named.
 
 A close that names a next piece, a cut, ends its piece for good. The resume marks a tape in memory closed and returns
 `ResumeError::Continued` with the next piece's id.

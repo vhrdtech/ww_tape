@@ -52,6 +52,7 @@ use crate::{
 mod grid;
 mod group_walk;
 mod index_loss;
+mod lost;
 mod pages;
 mod runs;
 mod state;
@@ -61,6 +62,7 @@ mod unlisted;
 mod verify;
 pub use grid::GridTile;
 pub use index_loss::IndexLoss;
+pub use lost::LostStretch;
 pub use pages::IndexPage;
 pub use state::{
     DefinitionsAt, History, KeySlot, KeysAt, Lookup, Lost, STATE_CACHE_MAX, STATE_READ_MAX,

@@ -255,6 +255,37 @@ pub fn is_structural(kind: BlockKind) -> bool {
     )
 }
 
+/// What a good block says of its producer's count of blocks ([Block::seq]): two of them tell how many blocks are missing
+/// between them.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct BlockCount {
+    id: BlockId,
+    /// The seq is the block's own, not that of the counted block before it
+    own: bool,
+}
+
+impl BlockCount {
+    pub fn of(block: &Block<'_>) -> Self {
+        Self {
+            id: BlockId::new(block.session, block.seq),
+            own: !is_structural(block.kind) && !block.is_repeat(),
+        }
+    }
+
+    /// The counted blocks missing between this block and `after`, the next good one: chunks, summaries and records of
+    /// data. With 0 only index blocks, a close or puts lay there. None when that can't be told: another session, or no
+    /// counted block known before.
+    pub fn missing_to(&self, after: &Self) -> Option<u64> {
+        // seq 0 on a block that is not counted may stand for no block counted yet
+        let unsure = self.id.seq == 0 && !self.own;
+        if self.id.session != after.id.session || unsure {
+            return None;
+        }
+        let seen = self.id.seq.saturating_add(u64::from(after.own));
+        after.id.seq.checked_sub(seen)
+    }
+}
+
 /// Where a block is in its piece and what it holds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct IndexEntry {
