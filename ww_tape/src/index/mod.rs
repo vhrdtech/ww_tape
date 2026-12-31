@@ -498,7 +498,7 @@ impl IndexEntry {
             | BlockKind::AppendHead
             | BlockKind::CloseSummary
             | BlockKind::Parity => return None,
-            BlockKind::Events | BlockKind::Series => {
+            BlockKind::Events | BlockKind::Series | BlockKind::Levels => {
                 if let Some(c) = block.chunk() {
                     return Self::of_chunk(offset, bytes.len(), &c.head()).map(|e| Self {
                         relation_break: c.relation_break(),
@@ -584,7 +584,11 @@ impl IndexEntry {
     pub fn track(&self) -> Option<TrackNum> {
         let block = matches!(
             self.kind,
-            BlockKind::Events | BlockKind::Series | BlockKind::Summary | BlockKind::TileSummary
+            BlockKind::Events
+                | BlockKind::Series
+                | BlockKind::Levels
+                | BlockKind::Summary
+                | BlockKind::TileSummary
         );
         if block && self.track_id != STATE_TRACK_ID {
             TrackNum::try_new(self.number)

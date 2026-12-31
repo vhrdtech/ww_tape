@@ -230,6 +230,9 @@ impl core::fmt::Display for ColumnName {
             ColumnKind::OverviewMin => f.write_str("overview min"),
             ColumnKind::OverviewMax => f.write_str("overview max"),
             ColumnKind::OverviewMean => f.write_str("overview mean"),
+            ColumnKind::LEVEL_FRAME => f.write_str("level frame"),
+            ColumnKind::LEVEL_DIRECTORY => f.write_str("level directory"),
+            ColumnKind::LEVEL_STRETCHES => f.write_str("level stretches"),
             ColumnKind::Other(k) => write!(f, "kind {k}"),
         }
     }
@@ -239,6 +242,13 @@ impl ColumnKind {
     /// Reserved, kind 7: one leaf of the items' payload struct, its param the leaf's index. Read as
     /// [ColumnKind::Other] until it is built, so a reader refuses it.
     pub const PAYLOAD_LEAF: Self = Self::Other(7);
+    /// The level of every signal where a levels chunk starts (levels). A levels chunk alone gives the three level
+    /// columns a meaning: in one of another kind they are unknown columns.
+    pub const LEVEL_FRAME: Self = Self::Other(12);
+    /// Which stretches a levels chunk holds, of which signal, when and where (levels).
+    pub const LEVEL_DIRECTORY: Self = Self::Other(13);
+    /// The stretches back to back, [Codec::LEVEL_STRETCHES] (levels).
+    pub const LEVEL_STRETCHES: Self = Self::Other(14);
 
     pub fn from_u8(v: u8) -> Self {
         match v {
@@ -372,12 +382,7 @@ impl ChunkHead {
                 needed: CHUNK_HEAD_PREFIX,
             });
         };
-        if h.header.version != VERSION
-            || !matches!(
-                BlockKind::from_u8(h.header.kind),
-                BlockKind::Events | BlockKind::Series
-            )
-        {
+        if h.header.version != VERSION || !BlockKind::from_u8(h.header.kind).is_chunk() {
             return Err(BlockError::NotChunk);
         }
         payload_offset(header, len).map_err(BlockError::Chunk)
@@ -1011,10 +1016,12 @@ pub(crate) fn encode_chunk(
 }
 
 fn check_head(head: &ChunkHead, kinds: impl Iterator<Item = ColumnKind>) -> Result<(), ChunkError> {
-    if !matches!(head.kind, BlockKind::Events | BlockKind::Series) {
+    if !head.kind.is_chunk() {
         return Err(ChunkError::Invalid("not a chunk block kind"));
     }
-    if head.count == 0 {
+    let levels = head.kind == BlockKind::Levels;
+    // a levels chunk says what its signals are also where none changes
+    if head.count == 0 && !levels {
         return Err(ChunkError::Invalid("no items"));
     }
     if head.first_item.checked_add(u64::from(head.count)).is_none() {
@@ -1026,12 +1033,16 @@ fn check_head(head: &ChunkHead, kinds: impl Iterator<Item = ColumnKind>) -> Resu
     if head.latest_end < head.last_tick {
         return Err(ChunkError::Invalid("latest end before the last tick"));
     }
-    if (head.kind == BlockKind::Series || head.end_mode == EndMode::Absent)
+    if !levels
+        && (head.kind == BlockKind::Series || head.end_mode == EndMode::Absent)
         && head.latest_end != head.last_tick
     {
         return Err(ChunkError::Invalid(
             "latest end not the last tick in a chunk of instants or samples",
         ));
+    }
+    if levels && (head.time_mode != 0 || head.end_mode != EndMode::Absent) {
+        return Err(ChunkError::Invalid("a levels chunk has a time or end mode"));
     }
     if head.kind == BlockKind::Series && (head.time_mode != 0 || head.end_mode != EndMode::Absent) {
         return Err(ChunkError::Invalid(
@@ -1062,6 +1073,9 @@ fn check_head(head: &ChunkHead, kinds: impl Iterator<Item = ColumnKind>) -> Resu
         }
         (BlockKind::Events, None) if !head.tile.is_empty() => {
             return Err(ChunkError::Invalid("an events chunk with tile coordinates"));
+        }
+        (BlockKind::Levels, grid) if grid.is_some() || !head.tile.is_empty() => {
+            return Err(ChunkError::Invalid("a levels chunk with a grid"));
         }
         _ => {}
     }

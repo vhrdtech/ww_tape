@@ -1,0 +1,161 @@
+//! Levels chunks: the changes of a bank of digital signals, each of two, four or nine levels.
+//!
+//! A levels track holds a **bank**: a list of signals of 1 to 65,535 wires each ([BankShape]), fixed by the track's
+//! definition. A chunk ([BlockKind::Levels](crate::BlockKind::Levels), kind 18) holds what every signal is where the
+//! chunk starts and each change after that. It has the head of a chunk block ([chunk](crate::chunk)):
+//!
+//! ```text
+//!  12 u32  changes in the chunk, 0 where no signal changed
+//!  48 u64  changes of the track before the chunk
+//!  56 i64  start: the tick the chunk's frame says the levels at
+//!  64 i64  the tick of the last change; the start in a chunk without one
+//!  72 i64  end: every change before it is in this chunk or one before. The levels hold up to there
+//!  82  u8  0
+//!  83  u8  0
+//! ```
+//!
+//! A chunk that starts where the one before ends goes on from it. Ticks between a chunk's end and the next one's
+//! start are a gap of every signal. Two changes of one signal may be at one tick, also in two chunks: the later one
+//! is in force.
+//!
+//! The columns are one each, in this order, so the first two lie at the front of the payload:
+//!
+//! ```text
+//! frame       kind 12, RAW or LZ4: the level of each signal at the start, before any change of the chunk
+//!   u8    bits 0..4: the planes held (value, other, weak, special), bit 4: some levels are not known; the rest 0
+//!   per plane held: a bit per wire of the bank, signal after signal, LSB first, the last byte filled with 0
+//!   with bit 4: a bit per signal, 1 where its level is not known; its wires are 0 in every plane
+//! directory   kind 13, RAW or LZ4: the stretches by signal, those of one signal by time
+//!   uvar  step: the ticks one unit of the times below stands for, 1 and up
+//!   uvar  n stretches
+//!   n × uvar  signal, less that of the stretch before; the first as it is
+//!   n × uvar  changes, at most STRETCH_CHANGES_MAX; 0 for a gap
+//!   n × uvar  first change, in steps after the last change of the signal's stretch before, or after the start
+//!   n × uvar  last change, in steps after the first
+//!   n × uvar  levels seen, bit c for the level of code c; 0 for a gap
+//!   n × uvar  place: 2 × length for bytes of its own, right after those of the stretch before with its own;
+//!             2 × k + 1 for the bytes of the stretch k + 1 back among those with their own; 0 for a gap
+//! stretches   kind 14, LEVEL_STRETCHES: the stretches' own bytes back to back (ww_tape_codecs::levels::stretch)
+//! ```
+//!
+//! **Gaps.** A stretch of no changes says that its signal is not known from its first tick on. The signal's next
+//! stretch ends the gap, or the chunk's end does where the next chunk's frame knows the level. The first change after
+//! a level that is not known says what the level is. It is no edge.
+//!
+//! **Damage.** The frame and the directory are needed for every signal: a chunk with one of them damaged reads as a
+//! gap. A stretch says its own levels without the frame. So one in a damaged segment is a gap of its signal from its
+//! first change to the first change of the next one, or to the chunk's end.
+
+mod bits;
+mod directory;
+mod frame;
+mod read;
+#[cfg(test)]
+mod tests;
+mod write;
+
+use alloc::vec::Vec;
+
+pub use directory::{Directory, DirectoryError, StretchEntry};
+pub use frame::{Frame, FrameError, LevelBuf};
+pub use read::{LevelsChunk, LevelsReadError};
+pub use write::{LEVELS_COST_MAX, LevelsChunkBuilder, LevelsColumns, LevelsPushError};
+pub use ww_tape_codecs::levels::{
+    Alphabet, LevelSet, LevelsError, Planes, SIGNAL_WIDTH_MAX, STRETCH_BITS_MAX,
+    STRETCH_CHANGES_MAX, SignalWidth, Strength, StretchBuf, stretch,
+};
+
+/// Most signals of one bank.
+pub const BANK_SIGNALS_MAX: usize = 1 << 20;
+/// Most wires of a bank's signals together: a frame is at most 8 MiB and a bit per signal.
+pub const BANK_WIRES_MAX: usize = 16 << 20;
+/// Most changes of one levels chunk a reader takes; a writer closes one at
+/// [LEVELS_CHANGES_DEFAULT] unless told otherwise.
+pub const LEVELS_CHANGES_MAX: u32 = 4 << 20;
+/// The changes a writer closes a levels chunk at.
+pub const LEVELS_CHANGES_DEFAULT: u32 = 1 << 20;
+/// Most stretches of one levels chunk, gaps included.
+pub const LEVELS_STRETCHES_MAX: usize = 1 << 20;
+
+/// One signal of a bank.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Signal {
+    pub width: SignalWidth,
+    pub alphabet: Alphabet,
+}
+
+/// The signals of a bank: their widths and levels, numbered from 0.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BankShape {
+    signals: Vec<Signal>,
+    /// The bank's wires before each signal, then all of them
+    starts: Vec<usize>,
+}
+
+/// Why signals make no bank.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BankError {
+    /// No signal, or more than [BANK_SIGNALS_MAX].
+    Signals,
+    /// More than [BANK_WIRES_MAX] wires together.
+    Wires,
+}
+
+impl core::fmt::Display for BankError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Signals => write!(f, "a bank holds 1 to {BANK_SIGNALS_MAX} signals"),
+            Self::Wires => write!(f, "a bank holds at most {BANK_WIRES_MAX} wires"),
+        }
+    }
+}
+
+impl core::error::Error for BankError {}
+
+impl BankShape {
+    /// The bank of `signals`, in their order.
+    pub fn new(signals: impl IntoIterator<Item = Signal>) -> Result<Self, BankError> {
+        let mut shape = Self {
+            signals: Vec::new(),
+            starts: Vec::new(),
+        };
+        let mut wires = 0usize;
+        for s in signals {
+            if shape.signals.len() == BANK_SIGNALS_MAX {
+                return Err(BankError::Signals);
+            }
+            shape.starts.push(wires);
+            wires = wires.saturating_add(s.width.wires());
+            if wires > BANK_WIRES_MAX {
+                return Err(BankError::Wires);
+            }
+            shape.signals.push(s);
+        }
+        if shape.signals.is_empty() {
+            return Err(BankError::Signals);
+        }
+        shape.starts.push(wires);
+        Ok(shape)
+    }
+
+    /// The signals by number.
+    pub fn signals(&self) -> &[Signal] {
+        &self.signals
+    }
+
+    /// Signal `number`; None past the last.
+    pub fn signal(&self, number: u32) -> Option<Signal> {
+        self.signals.get(crate::chunk::u32_len(number)).copied()
+    }
+
+    /// The wires of all signals together.
+    pub fn wires(&self) -> usize {
+        self.starts.last().copied().unwrap_or(0)
+    }
+
+    /// The bank's wires before signal `number`.
+    fn start(&self, number: usize) -> Option<usize> {
+        self.starts.get(number).copied()
+    }
+}

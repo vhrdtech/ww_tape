@@ -250,6 +250,8 @@ pub use ww_tape_codecs::flag_runs;
 pub use ww_tape_codecs::from_file;
 pub use ww_tape_codecs::lz4;
 #[cfg(feature = "alloc")]
+pub mod levels;
+#[cfg(feature = "alloc")]
 pub mod payloads;
 pub mod samples;
 pub use samples::{
@@ -495,6 +497,8 @@ pub enum BlockKind {
     /// One batch of nodes of one level of the summary tree of one tile of a grid: a summary block whose tile
     /// coordinates follow its scale ([summary](crate::summary#tiles)).
     TileSummary,
+    /// One chunk of one levels track, the changes of a bank of digital signals (`levels`).
+    Levels,
     /// A kind this reader doesn't know: its body isn't read.
     Other(u8),
 }
@@ -523,6 +527,7 @@ impl BlockKind {
             15 => Self::CodedRecords,
             16 => Self::KeyedPuts,
             17 => Self::TileSummary,
+            18 => Self::Levels,
             other => Self::Other(other),
         }
     }
@@ -530,6 +535,11 @@ impl BlockKind {
     /// Whether a block of this kind holds records ([Block::records]): records blocks, coded or not, and keyed puts.
     pub fn holds_records(self) -> bool {
         matches!(self, Self::Records | Self::CodedRecords | Self::KeyedPuts)
+    }
+
+    /// Whether a block of this kind is a chunk block ([chunk]): of an events, a series or a levels track.
+    pub fn is_chunk(self) -> bool {
+        matches!(self, Self::Events | Self::Series | Self::Levels)
     }
 
     /// Whether a block of this kind is a summary block ([summary]): of a series or events tree, or of a tile's.
@@ -553,6 +563,7 @@ impl BlockKind {
             Self::CodedRecords => 15,
             Self::KeyedPuts => 16,
             Self::TileSummary => 17,
+            Self::Levels => 18,
             Self::Other(v) => v,
         }
     }
@@ -1606,7 +1617,7 @@ impl<'b> Block<'b> {
     }
 
     fn is_chunk(&self) -> bool {
-        matches!(self.kind, BlockKind::Events | BlockKind::Series)
+        self.kind.is_chunk()
     }
 
     fn is_summary(&self) -> bool {
