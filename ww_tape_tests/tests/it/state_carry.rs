@@ -31,7 +31,7 @@ fn resume(mem: &MemPieces, tapes: PieceTapes) -> PieceChain<MemPieces> {
         .0
 }
 
-fn put(chain: &mut PieceChain<MemPieces>, ticks: i64, item: &[u8]) {
+pub(crate) fn put(chain: &mut PieceChain<MemPieces>, ticks: i64, item: &[u8]) {
     assert!(chain.put(&defs(), PLAIN, ticks, item).unwrap());
 }
 
@@ -172,7 +172,7 @@ fn an_item_past_a_damaged_index_brings_back_no_older_one() {
 }
 
 /// Give `chain` record blocks until its piece `key` in `mem` holds `n` checkpoints; `block` numbers them.
-fn to_checkpoint(
+pub(crate) fn to_checkpoint(
     chain: &mut PieceChain<MemPieces>,
     mem: &MemPieces,
     key: u64,
@@ -223,7 +223,7 @@ fn an_item_between_damaged_checkpoints_brings_back_no_older_one() {
 }
 
 /// The tests' definitions, [PLAIN] labeled `label`.
-fn labeled(label: &'static str) -> ww_tape::Definitions {
+pub(crate) fn labeled(label: &'static str) -> ww_tape::Definitions {
     let mut defs = defs();
     let ww_tape::Describe::Track(t) = crate::definitions::state(PLAIN.get()) else {
         unreachable!("state() gives a track")
@@ -262,7 +262,7 @@ fn newest(mem: &MemPieces, slot: Slot) -> (Option<ww_tape::reader::StateItem>, b
 }
 
 /// The last piece of `mem` gives the item, the label and the key put last, or tells that a newer one may be lost.
-fn tells(mem: &MemPieces, what: &str) {
+pub(crate) fn tells(mem: &MemPieces, what: &str) {
     let (item, whole) = newest(mem, Slot::State { track: PLAIN });
     let new = item.is_some_and(|s| s.item == b"run");
     assert!(new || !whole, "an older item told as the newest: {what}");

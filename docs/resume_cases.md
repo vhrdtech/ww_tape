@@ -56,6 +56,10 @@ past the good blocks is damage, and the resume refuses and leaves the bytes as t
 | [`ResumeError::LookSpent`] | the look for good blocks past that point ran out before the end of the bytes |
 | [`InputError::Layout`], [`InputError::Producer`] | the options name another layout or producer than the file |
 
+One kind of damage does not stop a resume: a closed piece whose close record is lost but whose [[tail]] reads. The
+writer goes on behind the tail and leaves the lost bytes in place. `Resumed::lost_close` names them. The [format
+reference](format.md#a-close-that-is-lost) says when.
+
 The second case is the one to know. Suppose a sector of the disk went bad in the drive's file a few blocks before the
 end, and then the power failed. The [[reader]]'s scan stops at the bad sector, but good blocks follow it, so cutting
 there would lose them. The resume names the first good block and refuses. The file still reads past the damage with

@@ -2353,6 +2353,29 @@ close leads to it. A damaged append head is such a case: the resume never cuts o
 Blocks after an append head that names a whole close and tail are the piece going on. The resume keeps that close and
 goes on after the blocks.
 
+#### 9.4.1 A close that is lost {#a-close-that-is-lost}
+
+Damage may take the close record of a closed piece and leave its tail. The tail then still says where the close was
+and which content hash it had. The resume goes on behind the tail when all of this holds:
+
+- the tail reads whole and names no next piece;
+- it names the ident of the piece's head;
+- its piece length and close offset fit the place where it lies, to the byte;
+- the close record does not read as a block. One that reads must say what the tail says;
+- the bytes end there, or an append head that names it follows, or a torn append.
+
+The lost bytes stay, and `Resumed::lost_close` names them. The writer places the append head and a checkpoint at once.
+A reader finds the blocks behind the damage from that checkpoint. Its `prev` is the offset of the lost close, where no
+index block reads, so a reader scans what lies before it. Where the final index before the lost close reads whole,
+`prev` names that index instead.
+
+Blocks may have lain in the lost bytes. The writer then knows no state item, definition or key from before them, as
+[after other damage](#after-damage-inside-a-piece). The ids of lost blocks are not given again. The item numbers are not known: an
+application takes them from its own records. With the close record alone lost, no block is missing.
+
+The piece never verifies again, since its append head goes on from a close that no reader finds. The pieces that the
+lost close named as removed are no longer named.
+
 A close that names a next piece, a cut, ends its piece for good. The resume marks a tape in memory closed and returns
 `ResumeError::Continued` with the next piece's id.
 

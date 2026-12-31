@@ -552,27 +552,19 @@ fn a_broken_index_chain_after_an_append_keeps_the_close_before_it() {
     assert!(!p.is_closed());
 }
 
-/// A flipped bit in the last close record or its tail: the close before it is in force for a reader. A resume takes
-/// the flip as damage, never as a torn append: it refuses and every byte stays, the close record a reader took before
-/// the flip among them.
+/// A flipped bit in the tail of the last close: the close before it is in force for a reader. A resume takes the flip as
+/// damage, never as a torn append: it refuses and every byte stays, the close record a reader took before the flip
+/// among them. (One in the close record alone: [crate::lost_close].)
 #[test]
-fn a_flip_in_the_last_close_or_tail_refuses_a_resume() {
+fn a_flip_in_the_last_tail_refuses_a_resume() {
     let mut w = begin(0);
     write(&mut w, 0..6);
     let old = close(w);
     let (mut w, _) = reopen(&old, 0);
     write(&mut w, 6..9);
     let whole = close(w);
-    let close_at = closes(&whole).last().unwrap().0 as usize;
     let tail_at = whole.len() - ww_tape::piece::TAIL_LEN;
     for (name, at, want) in [
-        (
-            "close record",
-            close_at + 40,
-            ResumeError::GoodBlockAfterCut {
-                offset: tail_at as u64,
-            },
-        ),
         (
             "tail hash",
             tail_at + 70,

@@ -107,7 +107,7 @@ impl<S: ByteSource> TapeReader<S> {
             |s| {
                 let len = match s {
                     Walked::Block(b) => {
-                        named.saw(b);
+                        named.saw(since(at, p.start), b);
                         open = false;
                         wide(b.len())
                     }

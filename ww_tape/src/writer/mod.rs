@@ -2934,6 +2934,18 @@ impl<S: TapeSink> TapeWriter<S> {
         self.indexer.due() || by_time
     }
 
+    /// A checkpoint also when no entry waits for one: the link by which a reader finds what follows damage.
+    fn place_link(&mut self) -> Result<(), WriteError<S::Error>> {
+        if self.indexer.pending() > 0 {
+            return self.place_checkpoint();
+        }
+        let b = self
+            .indexer
+            .checkpoint(self.offset(), self.structural_id())
+            .map_err(WriteError::Index)?;
+        self.write_own(&b).map(drop)
+    }
+
     fn place_checkpoint(&mut self) -> Result<(), WriteError<S::Error>> {
         self.index_due = false;
         self.last_checkpoint = self.clock.now();
