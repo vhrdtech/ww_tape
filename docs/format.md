@@ -1274,7 +1274,8 @@ a piece whose head has no row of the track, unless the head sets flag bit 1
 
 A `PieceChain` resume compares the keys a piece carries with those of the piece before. A carried record older than the
 one there is stale, whatever the row says: ww_tape 0.17.0 to 0.35.0 could write one. The newer record then goes into the
-next cut. A reader of the stale piece alone can't tell.
+next cut. A key the piece before deleted but this one carries as live isn't seen. A reader of the stale piece alone
+can't tell either.
 
 A keyed track is never left out of a cut ([When carried definitions don't fit](carried_room.md)). The
 writer refuses a `put_key` that would make the carry too large for a piece. Its `InputError::CarryFull` names the

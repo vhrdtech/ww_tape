@@ -92,6 +92,17 @@ A chain written through a [`TapeMux`] removes pieces with [`TapeMux::remove`], o
 [`TapeMux::with_store`] calls the store on the writing thread between units, such as to label the next piece file
 ([`FilePieces::set_next_label`]) before [`TapeMux::cut`].
 
+### Stale keys in older files {#pieces-with-stale-keys}
+
+A chain that ww_tape 0.17.0 to 0.35.0 wrote may hold stale keys. After a crash and a [[cut]] the new
+[[piece]] could carry an older value of a key, or a key deleted since. The newer record is still in the piece before.
+
+The [[resume]] of a chain sees an older value there, and the next cut carries the newer one. It doesn't see a deleted
+key that was carried as live. An application that needs the deletion deletes the key again.
+
+Resume and cut such a chain before its older pieces go: without them no reader can tell. [Carried records that may be
+stale](format.md#stale-carried-records) says what the resume compares.
+
 ### When a piece file is not deleted
 
 A store may refuse a delete. A piece file in a read-only directory stays, and so may a file that another program holds
