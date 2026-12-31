@@ -704,6 +704,7 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
   The keys stay known when the bytes lost held indexes and closes alone.
 - An older end lost in the middle is gone on past where the blocks behind prove it; `Resumed::lost_ends` names each hole.
 - Item numbers lost with an end are never guessed: the caller states them (`TapeWriter::accept_next_item`).
+- Limit: a hole inside data that no close, index or append head points at looks like a damaged block, and names no end.
 - Writers write through a sink and chains through a store of tapes (`PieceStore`), so the same code writes files and
   memory.
 - Lives in: `ww_tape::writer::resume`, `ww_tape::sink`.
