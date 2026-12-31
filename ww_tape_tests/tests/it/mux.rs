@@ -992,7 +992,11 @@ fn a_mux_writes_on_when_a_piece_file_is_not_deleted() {
     let report = check_chain(&summaries);
     assert!(report.is_whole(), "{report:?}");
     assert_eq!(
-        report.removed.iter().map(|p| p.seq).collect::<Vec<_>>(),
+        report
+            .removed
+            .iter()
+            .flat_map(|h| h.first..=h.last)
+            .collect::<Vec<_>>(),
         [1]
     );
     std::fs::remove_dir_all(&dir).unwrap();

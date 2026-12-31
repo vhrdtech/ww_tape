@@ -936,9 +936,9 @@ fn padding(piece: &[u8]) -> Result<u64, Error> {
         .close_offset
         .zip(info.close.as_ref())
         .ok_or(Error::Settings("a closed piece"))?;
-    let pad = close_padding(at, ranges.len(), info.removed.len()) as u64;
+    let pad = close_padding(at, ranges.len(), &info.removed) as u64;
     debug_assert_eq!(
-        (at + ww_tape::piece::close_len(ranges.len(), info.removed.len()) as u64
+        (at + ww_tape::piece::close_len(ranges.len(), &info.removed) as u64
             + pad
             + TAIL_LEN as u64)
             % u64::from(ww_tape::PIECE_ALIGN),

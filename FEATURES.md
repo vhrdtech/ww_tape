@@ -747,6 +747,7 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - A close can name pieces of its chain that were removed on purpose, by sequence number, id and close hash.
 - `TapeWriter::record_removed` appends these rows to the chain's last piece, and every later close of that piece names
   them again.
+- Pieces next to each other take one row (WRITE-24).
 - The chain check links over the hole (`ChainLink::Removed`) when both ends match the rows.
 - Removing the piece that holds the rows means naming them again.
 - Lives in: `ww_tape::writer`, `ww_tape::piece`.
@@ -830,6 +831,23 @@ Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_
 - Lives in: `ww_tape::writer` (`CloseSync`).
 - Tested: `short_closes.rs` (`a_close_left_to_the_os_syncs_nothing`, `an_end_written_on_from_is_synced`).
 - Docs: [A close left to the system](docs/files.md#a-close-left-to-the-system).
+
+### ✅ WRITE-24 one-row-per-hole
+
+- Pieces removed next to each other are one hole, and one row of 80 bytes names it, however many pieces it holds.
+- Only a close with a hole of two or more pieces has the new form (version byte 4); older releases refuse its piece.
+- A chain takes at most 45,875 holes (`REMOVED_HOLES_MAX`); `PieceChain::holes` gives them, and a removal past the limit is
+  refused before anything is written.
+- Holes that touch are joined once their pieces are deleted.
+- `PieceChain::name_removed` puts the rows into the close of the next cut; `take_deletable` hands the pieces out only after
+  it, for any thread to delete. `TapeMux` has the same calls.
+- A resume tells the pieces a crash left in a hole (`left`) from tapes that nothing proves to be those (`unproven`), which
+  only `remove_unproven` deletes.
+- Lives in: `ww_tape::piece` (`RemovedHole`, `holes`, `writer`), `ww_tape_mux`.
+- Tested: golden file `v2-w2.1-holes.hex`; `holes.rs`, `holes_heap.rs` (a hole of 100 pieces after each of 1,000 kept ones; `WW_TAPE_HOLE_PIECES=1000` for 1,000,000);
+  `piece::tests`; fuzz targets `tape-stores`, `tape-index-hostile`.
+- Docs: [Removing pieces all the time](docs/old_pieces.md#removing-at-the-next-cut),
+  [A close with holes](docs/format.md#close-with-holes).
 
 ## Writing from many threads (`MUX`)
 

@@ -6,7 +6,7 @@ use zerocopy::{FromBytes, Immutable, IntoBytes, KnownLayout, Unaligned};
 
 use super::{
     APPEND_HEAD_LEN, CLOSE_FIXED_LEN, CLOSE_TRACK_LEN, HEAD_FIXED_LEN, HEAD_TRACK_LEN,
-    REMOVED_ROW_LEN, SHORT_LEN, TAIL_LEN,
+    HOLE_ROW_LEN, REMOVED_ROW_LEN, SHORT_LEN, TAIL_LEN,
 };
 use crate::{CRC_LEN, HEADER_LEN};
 
@@ -100,6 +100,17 @@ pub(super) struct RemovedRow {
     pub(super) hash: [u8; 32],
 }
 
+/// The row of a hole of removed pieces, in a close with holes.
+#[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
+#[repr(C)]
+pub(super) struct HoleRow {
+    pub(super) first: U64,
+    pub(super) last: U64,
+    pub(super) first_id: [u8; 16],
+    pub(super) last_id: [u8; 16],
+    pub(super) hash: [u8; 32],
+}
+
 /// A tail's body, bytes 32..160.
 #[derive(FromBytes, IntoBytes, KnownLayout, Immutable, Unaligned)]
 #[repr(C)]
@@ -150,6 +161,10 @@ const _: () = {
     assert!(
         size_of::<RemovedRow>() == REMOVED_ROW_LEN,
         "a removed-piece row is 56 bytes"
+    );
+    assert!(
+        size_of::<HoleRow>() == HOLE_ROW_LEN,
+        "a hole row is 80 bytes"
     );
     assert!(
         HEADER_LEN + size_of::<TailLayout>() + CRC_LEN == TAIL_LEN,

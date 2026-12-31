@@ -17,9 +17,10 @@ use ww_tape::index::{
     StretchRow, TrackStretches, index_len_as, write_index_as,
 };
 use ww_tape::piece::{
-    Close, CloseReason, ContentHash, OwnerId, PieceHead, PieceId, PieceIdent, REMOVED_PIECES_MAX,
-    RemovedPiece, SHORT_CLOSE_VERSION, ShortClose, TAIL_LEN, Tail, TrackHash, TrackRange,
-    TrackStart, close_len, piece_head_len, write_close, write_piece_head,
+    Close, CloseReason, ContentHash, HOLE_CLOSE_VERSION, OwnerId, PieceHead, PieceId, PieceIdent,
+    REMOVED_HOLES_MAX, REMOVED_PIECES_MAX, RemovedHole, SHORT_CLOSE_VERSION, ShortClose, TAIL_LEN,
+    Tail, TrackHash, TrackRange, TrackStart, close_len, piece_head_len, write_close,
+    write_piece_head,
 };
 use ww_tape::{BlockId, BlockKind, KeyId, MAX_BLOCK_LEN, STATE_KEY_LEN_MAX, SessionTag};
 
@@ -546,13 +547,29 @@ pub(crate) fn close_block(
         short: None,
     };
     let mut seq = 0u64;
-    let removed: Vec<RemovedPiece> = (0..d.below(4))
+    let holes = d.bool();
+    let removed: Vec<RemovedHole> = (0..d.below(4))
         .map(|_| {
             seq += 1 + u64::from(d.u8() % 3);
-            RemovedPiece {
-                seq,
-                id: PieceId([d.u8() | 1; 16]),
-                hash: ContentHash([d.u8(); 32]),
+            let first = seq;
+            let first_id = PieceId([d.u8() | 1; 16]);
+            // one piece, or a hole of up to 2^40
+            let more = if holes {
+                [0, 1, 2, 1 << 40][d.below(4)]
+            } else {
+                0
+            };
+            seq += more;
+            RemovedHole {
+                first,
+                last: seq,
+                first_id,
+                last_id: if more == 0 {
+                    first_id
+                } else {
+                    PieceId([d.u8() | 1; 16])
+                },
+                last_hash: ContentHash([d.u8(); 32]),
             }
         })
         .collect();
@@ -570,7 +587,11 @@ pub(crate) fn close_block(
         padding = padding.saturating_sub(SHORT_LEN);
     }
     let short = if close.short.is_some() { SHORT_LEN } else { 0 };
-    let mut buf = vec![0u8; close_len(tracks.len(), removed.len()) + short + padding];
+    if removed.iter().any(|h| h.first != h.last) {
+        // each row is 24 bytes longer
+        padding = padding.saturating_sub(removed.len() * 24);
+    }
+    let mut buf = vec![0u8; close_len(tracks.len(), &removed) + short + padding];
     debug_assert!(buf.len() <= 1024, "a close of {} bytes", buf.len());
     let n = write_close(&mut buf, id, &close, (&tracks, &removed), padding).expect("a valid close");
     buf.truncate(n);
@@ -582,14 +603,27 @@ const SHORT_LEN: usize = 16;
 
 /// Whether the close record `block` is a short one, by its version byte.
 pub(crate) fn is_short(block: &[u8]) -> bool {
-    block.get(4) == Some(&SHORT_CLOSE_VERSION)
+    match block.get(4) {
+        Some(&SHORT_CLOSE_VERSION) => true,
+        Some(&HOLE_CLOSE_VERSION) => get(block, 168, 4) & 4 != 0,
+        _ => false,
+    }
 }
 
-/// The fields of a close record, `short` or not, with `tracks` and `removed` removed pieces.
+/// The length of a removed row of the close record `block`, by its version byte.
+pub(crate) fn removed_row_len(block: &[u8]) -> usize {
+    match block.get(4) {
+        Some(&HOLE_CLOSE_VERSION) => 80,
+        _ => 56,
+    }
+}
+
+/// The fields of a close record, `short` or not, with `tracks` and `removed` rows of removed pieces, each of the length
+/// that comes with their count.
 pub(crate) fn close_fields<'c>(
     d: &mut Draw<'_>,
     short: bool,
-    (tracks, removed): (usize, usize),
+    (tracks, (removed, row_len)): (usize, (usize, usize)),
     len: &'c [u64],
 ) -> Vec<Field<'c>> {
     let rows_at = 192 + if short { SHORT_LEN } else { 0 };
@@ -600,16 +634,18 @@ pub(crate) fn close_fields<'c>(
         Field::new(80, 8, caps),
         Field::new(88, 8, caps),
         Field::new(160, 8, &[]),
-        Field::new(168, 4, &[1]),
+        Field::new(168, 4, &[1, 4, 5]),
         Field::new(172, 4, &[4095, 4096, u32::MAX as u64]),
         Field::new(176, 8, caps),
         Field::new(184, 4, &[]),
         Field::new(34, 2, &[0, 128, 135, 137, 0xFFFF]),
-        Field::new(36, 2, &[0, 55, 57, 0xFFFF]),
+        Field::new(36, 2, &[0, 55, 56, 57, 79, 80, 81, 0xFFFF]),
         Field::new(
             188,
             4,
             &[
+                REMOVED_HOLES_MAX as u64,
+                REMOVED_HOLES_MAX as u64 + 1,
                 REMOVED_PIECES_MAX as u64,
                 REMOVED_PIECES_MAX as u64 + 1,
                 u32::MAX as u64,
@@ -624,8 +660,10 @@ pub(crate) fn close_fields<'c>(
         ]);
     }
     // a removed piece's seq: out of order, or one named twice
-    let row = rows_at + tracks * 136 + d.below(removed + 1) * 56;
+    let row = rows_at + tracks * 136 + d.below(removed + 1) * row_len;
     f.push(Field::new(row, 8, &[0, 1, u64::MAX]));
+    // a hole's last seq: before its first, or 2^64 pieces
+    f.push(Field::new(row + 8, 8, &[0, 1, u64::MAX]));
     let at = rows_at + d.below(tracks + 1) * 136;
     f.extend([
         Field::new(at + 12, 4, &[]),
@@ -752,6 +790,7 @@ pub fn index(data: &[u8]) -> Vec<u8> {
             let removed = get(&b, 188, 4) as usize;
             let len = [b.len() as u64];
             let short = is_short(&b);
+            let removed = (removed, removed_row_len(&b));
             let fields = close_fields(&mut d, short, (tracks, removed), &len);
             hit_some(&mut d, &mut b, &fields);
             seal(&mut b);

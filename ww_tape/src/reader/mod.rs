@@ -39,7 +39,7 @@ use crate::index::{
 use crate::piece::rows::{CloseRows, Gathered};
 use crate::piece::{
     APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
-    Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedPiece, TAIL_LEN, Tail,
+    Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedHole, TAIL_LEN, Tail,
     TrackHash, TrackRange, TrackStart, UnitHash, Walked, check_chain, payload_hash, walk_piece,
 };
 use crate::series::{EntrySpan, GridFollow, SeriesError, SeriesGrid, SeriesTimeline};
@@ -388,7 +388,7 @@ pub struct PieceInfo {
     short_rows: Option<CloseRows>,
     /// The pieces of the chain the close names as removed on purpose, ascending by sequence number; empty without a
     /// close.
-    pub removed: Vec<RemovedPiece>,
+    pub removed: Vec<RemovedHole>,
     /// Why a good close record of the piece didn't read as its close: damage the block CRC missed, or rows this build
     /// doesn't read. The piece then has no end: its tail, if read, ends no chain ([TapeReader::summary]).
     pub close_error: Option<IndexError>,
@@ -446,7 +446,7 @@ pub struct PieceInfo {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct InForce {
     close: (Close, Vec<TrackRange>),
-    removed: Vec<RemovedPiece>,
+    removed: Vec<RemovedHole>,
     offset: Option<u64>,
     tail: Tail,
 }
@@ -897,7 +897,7 @@ pub struct TapeReader<S> {
 type R<T, S> = Result<T, ReadError<<S as ByteSource>::Error>>;
 
 /// A close record and its rows, its offset in the piece and its tail, read whole.
-type WholeClose = (((Close, Vec<TrackRange>), Vec<RemovedPiece>), u64, Tail);
+type WholeClose = (((Close, Vec<TrackRange>), Vec<RemovedHole>), u64, Tail);
 
 /// A series timeline and the chunks left out of it, each with its error.
 type Timeline<S> = (SeriesTimeline, Vec<ReadError<<S as ByteSource>::Error>>);
@@ -1132,6 +1132,7 @@ impl<S: ByteSource> TapeReader<S> {
             .iter_mut()
             .chain(&mut r.strays)
             .chain(&mut r.refused)
+            .chain(&mut r.unproven)
         {
             // check_chain's indices are into the summaries, one per piece in `at`
             if let Some(i) = at.get(*k) {

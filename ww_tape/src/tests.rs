@@ -2018,14 +2018,23 @@ fn chunk_on(number: u32, id: TrackId) -> (ChunkHead, (ColumnSpec, Vec<u8>)) {
 }
 
 /// A close of [TRACKS_PER_PIECE_MAX] rows and [REMOVED_PIECES_MAX](crate::piece::REMOVED_PIECES_MAX) removed
-/// pieces, padded as much as a close is, is a block a reader takes.
+/// pieces, or [REMOVED_HOLES_MAX](crate::piece::REMOVED_HOLES_MAX) holes, padded as much as a close is, is a block a reader takes.
 #[test]
 fn a_close_of_the_most_tracks_fits_a_block() {
     let rows = TRACKS_PER_PIECE_MAX;
-    let removed = crate::piece::REMOVED_PIECES_MAX;
+    let hole = |pieces: u64| crate::piece::RemovedHole {
+        first: 1,
+        last: pieces,
+        first_id: crate::piece::PieceId([1; 16]),
+        last_id: crate::piece::PieceId([if pieces == 1 { 1 } else { 2 }; 16]),
+        last_hash: crate::piece::ContentHash([3; 32]),
+    };
+    let singles = vec![hole(1); crate::piece::REMOVED_PIECES_MAX];
+    let holes = vec![hole(2); crate::piece::REMOVED_HOLES_MAX];
     let padding = crate::piece::PIECE_ALIGN as usize - 1;
-    assert!(crate::piece::close_len(rows, removed) + padding <= MAX_BLOCK_LEN);
-    assert!(crate::piece::close_len(rows + 1, removed) + padding > MAX_BLOCK_LEN);
+    assert!(crate::piece::close_len(rows, &singles) + padding <= MAX_BLOCK_LEN);
+    assert!(crate::piece::close_len(rows + 1, &singles) + padding > MAX_BLOCK_LEN);
+    assert!(crate::piece::close_len(rows, &holes) + padding <= MAX_BLOCK_LEN);
 }
 
 /// What verify holds doesn't grow with the piece: one entry per track list of its final index and the entries of

@@ -23,6 +23,8 @@ shrink_wrap = { workspace = true, features = ["std"] }
 smol.workspace = true
 tokio.workspace = true
 ww_tape = { workspace = true, features = ["std"] }
+# the outputs the book shows
+ww_tape_book_outputs.workspace = true
 ww_tape_fs = { workspace = true, features = ["parallel"] }
 # the golden files, named by format version
 ww_tape_golden.workspace = true

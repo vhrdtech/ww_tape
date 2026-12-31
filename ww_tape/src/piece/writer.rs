@@ -9,8 +9,8 @@ use exact_units::units::Chunk;
 use exact_units::{Bytes, Count};
 
 use super::{
-    CloseReason, OwnerId, PieceHead, PieceId, PieceIdent, Removed, RemovedPiece, TAIL_LEN,
-    TrackStart, UnitHash,
+    AtHand, ChainHoles, CloseReason, ContentHash, Holes, OwnerId, PieceHead, PieceId, PieceIdent,
+    Place, REMOVED_HOLES_MAX, RemovedHole, TAIL_LEN, TrackStart, UnitHash,
 };
 use crate::index::{IndexEntry, IndexError, TrackIdent};
 use crate::reader::{ByteSource, DefinitionsAt, ReadError, TapeReader};
@@ -109,6 +109,99 @@ pub struct PiecesLeft<K, E> {
     pub error: E,
 }
 
+/// Pieces of a chain named as removed in a close that is on the disk: only now may their tapes be deleted.
+///
+/// [PieceChain::take_deletable] alone makes one, so nothing is deleted before the chain reads without it. It may go to
+/// another thread, with a store of its own over the same tapes. What comes of it goes back to the chain
+/// ([PieceChain::deleted]). Dropped, it deletes nothing: the pieces stay in the store, and a resume finds them
+/// ([PieceChain::left]).
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "the pieces stay in the store until they are deleted"]
+pub struct Deletable<K> {
+    pieces: Vec<ChainPiece<K>>,
+}
+
+impl<K> Deletable<K> {
+    /// The pieces, oldest first.
+    pub fn pieces(&self) -> &[ChainPiece<K>] {
+        &self.pieces
+    }
+
+    /// Take the pieces out of `store` ([PieceStore::remove]), oldest first, up to the first it fails to take.
+    pub fn delete_from<T: PieceStore<Key = K>>(self, store: &mut T) -> Deleted<K, T::Error>
+    where
+        K: Ord + Clone + core::fmt::Debug,
+    {
+        self.delete_with(|tape| store.remove(tape).map(|_was_there| ()))
+    }
+
+    /// Delete the tape of each piece by `delete`, oldest first, up to the first that fails.
+    ///
+    /// `delete` returns once the delete is durable. The order matters: a resume knows a piece a crash left by the
+    /// pieces after it.
+    pub fn delete_with<E>(self, mut delete: impl FnMut(&K) -> Result<(), E>) -> Deleted<K, E> {
+        let mut gone = Vec::with_capacity(self.pieces.len());
+        let mut rest = self.pieces.into_iter();
+        while let Some(c) = rest.next() {
+            if let Err(error) = delete(&c.tape) {
+                let pieces = core::iter::once(c).chain(rest).collect();
+                return Deleted {
+                    gone,
+                    left: Some(PiecesLeft { pieces, error }),
+                };
+            }
+            gone.extend(seq_of(&c));
+        }
+        Deleted { gone, left: None }
+    }
+}
+
+/// What came of a [Deletable]: for [PieceChain::deleted].
+#[derive(Debug, PartialEq, Eq)]
+#[must_use = "the chain keeps a row for these pieces until it is told that they are gone"]
+pub struct Deleted<K, E> {
+    /// The sequence numbers of the pieces deleted
+    gone: Vec<u64>,
+    left: Option<PiecesLeft<K, E>>,
+}
+
+impl<K, E> Deleted<K, E> {
+    /// The sequence numbers of the pieces deleted, ascending.
+    pub fn gone(&self) -> &[u64] {
+        &self.gone
+    }
+
+    /// The pieces not deleted and why; None when all are gone.
+    pub fn left(&self) -> Option<&PiecesLeft<K, E>> {
+        self.left.as_ref()
+    }
+}
+
+/// A tape found in a hole of removed pieces that nothing shows to be the piece removed ([PieceChain::unproven]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnprovenPiece<K> {
+    /// The tape: where it lies.
+    pub tape: K,
+    /// The sequence number the store gives it.
+    pub seq: u64,
+    /// The bytes it holds.
+    pub bytes: Bytes<u64>,
+}
+
+/// The pieces a removal asks for, by sequence number ([PieceChain::at_hand]).
+#[derive(Default)]
+struct Asked {
+    /// Closed pieces of the chain
+    gone: BTreeSet<u64>,
+    /// Pieces named before, their tapes not deleted yet
+    again: BTreeSet<u64>,
+}
+
+/// The sequence number of a closed piece; None for one without a head, which is in no chain.
+fn seq_of<K>(c: &ChainPiece<K>) -> Option<u64> {
+    c.piece.ident.map(|i| i.seq)
+}
+
 /// The [PiecesLeft] of a chain in store `T`.
 type LeftIn<T> = PiecesLeft<<T as PieceStore>::Key, <T as PieceStore>::Error>;
 
@@ -126,6 +219,16 @@ pub struct PieceChain<T: PieceStore> {
     closed: Vec<ChainPiece<T::Key>>,
     /// Pieces removed whose tapes are still in the store, by sequence number: taken out at the next removal
     left: Vec<ChainPiece<T::Key>>,
+    /// Pieces named as removed in the piece being written ([Self::name_removed]), whose rows no synced close holds yet
+    waiting: Vec<ChainPiece<T::Key>>,
+    /// Pieces named as removed whose rows a synced close holds: handed out by [Self::take_deletable]
+    deletable: Vec<ChainPiece<T::Key>>,
+    /// Pieces handed out ([Deletable]) whose [Deleted] has not come back, by sequence number
+    handed_out: BTreeSet<u64>,
+    /// The holes the pieces removed leave after the lowest piece at hand
+    holes: ChainHoles,
+    /// Pieces a resume found in a hole that nothing shows to be the ones removed
+    unproven: Vec<UnprovenPiece<T::Key>>,
     /// The definitions of the piece before in the one tape of a chain, read by a resume that found the last piece
     /// without the carry of its cut ([Self::put_lost_carry]): the writer holds the tape from then on
     before: Option<Definitions>,
@@ -181,6 +284,11 @@ impl<T: PieceStore> PieceChain<T> {
             seq: 0,
             closed: Vec::new(),
             left: Vec::new(),
+            waiting: Vec::new(),
+            deletable: Vec::new(),
+            handed_out: BTreeSet::new(),
+            holes: ChainHoles::default(),
+            unproven: Vec::new(),
             before: None,
             unchecked: None,
         })
@@ -189,7 +297,9 @@ impl<T: PieceStore> PieceChain<T> {
     /// Reopen chain `chain` of `owner` in `store` to write on, after a crash or after its close, from the lowest piece
     /// there ([PieceStore::first_from]): the pieces before it were deleted (a head cut). A hole between pieces is walked
     /// over when the closes at hand name its pieces as removed on purpose and link both ends, as
-    /// [ChainLink::Removed](super::ChainLink::Removed); any other is refused ([ResumeError::Gap]). The pieces closed by
+    /// [ChainLink::Removed](super::ChainLink::Removed); any other is refused ([ResumeError::Gap]). A piece still there
+    /// inside such a hole is no piece of the chain: one of the pieces removed ([Self::left]), or a tape that nothing
+    /// shows to be one ([Self::unproven]). The pieces closed by
     /// a cut are read from their tails ([Self::closed]), the last piece is resumed ([TapeWriter::resume_on]): an
     /// unclosed one goes on after its last good block, a closed one is written on after its last close record. After
     /// a crash between a cut's close and the next piece's start, the next piece is started as the cut would have.
@@ -229,8 +339,12 @@ impl<T: PieceStore> PieceChain<T> {
         chain: u64,
         options: &ChainOptions,
     ) -> Result<(Self, Resumed), WriteError<T::Error>> {
-        let (walk, key, reopened, left) = {
-            let (walk, left) = walk_over_left(&mut store)?;
+        let (walk, key, reopened, left, unproven) = {
+            let WalkLeft {
+                walk,
+                left,
+                unproven,
+            } = walk_over_left(&mut store)?;
             // the last piece's head unread, no piece just before it to start it again (deleted, or a hole): refused,
             // with its own bytes' refusal when they are more than a head a crash cut off
             let unread = walk.last_seen.as_ref().is_some_and(|s| s.head.is_none());
@@ -271,7 +385,7 @@ impl<T: PieceStore> PieceChain<T> {
             }
             let key = store.key_of(walk.seq);
             if walk.last_seen.is_none() {
-                (walk, key, None, left)
+                (walk, key, None, left, unproven)
             } else {
                 let sink = store
                     .reopen(&key)
@@ -281,9 +395,11 @@ impl<T: PieceStore> PieceChain<T> {
                     )))?;
                 // the walk read every piece closed by a cut as closed: the last piece isn't one
                 let r = TapeWriter::resume_on(sink, options.writer.clone())?;
-                (walk, key, Some(r), left)
+                (walk, key, Some(r), left, unproven)
             }
         };
+        let holes = chain_holes(&walk, &left);
+        let seen_rows = walk.last_seen.as_ref().map(|s| s.removed.clone());
         let Walk {
             closed,
             gaps,
@@ -347,6 +463,14 @@ impl<T: PieceStore> PieceChain<T> {
         };
         writer.take_newest(&newest);
         writer.take_grids(&grids);
+        // a close whose tail a crash took is cut off with its rows: the holes it named are named again, and nothing in
+        // them is deleted before a close holds them
+        let cut_off: Vec<RemovedHole> = seen_rows
+            .into_iter()
+            .flatten()
+            .filter(|h| h.last < seq && !writer.removed().contains(h))
+            .collect();
+        writer.record_holes(&cut_off)?;
         let resumed = numbers.under(resumed);
         Ok((
             Self {
@@ -358,6 +482,11 @@ impl<T: PieceStore> PieceChain<T> {
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left,
+                waiting: Vec::new(),
+                deletable: Vec::new(),
+                handed_out: BTreeSet::new(),
+                holes,
+                unproven,
                 before: None,
                 unchecked: Some(seq),
             },
@@ -457,6 +586,11 @@ impl<T: PieceStore> PieceChain<T> {
                 seq,
                 closed: closed.into_iter().map(|(f, _)| f).collect(),
                 left: Vec::new(),
+                waiting: Vec::new(),
+                deletable: Vec::new(),
+                handed_out: BTreeSet::new(),
+                holes: ChainHoles::default(),
+                unproven: Vec::new(),
                 before,
                 unchecked: Some(seq),
             },
@@ -882,6 +1016,8 @@ impl<T: PieceStore> PieceChain<T> {
         reserve_piece(&mut next, self.cut);
         self.writer = Some(next);
         self.closed.push(ChainPiece { tape, piece });
+        // the cut's close is synced, and holds the rows of the pieces that waited for it
+        self.deletable.append(&mut self.waiting);
         self.seq = seq;
         self.started = self.writer.as_ref().and_then(|w| w.clock().now());
         Ok(())
@@ -919,8 +1055,8 @@ impl<T: PieceStore> PieceChain<T> {
     /// Remove the closed pieces of sequence numbers `seqs` from the store, on purpose, so that the chain still reads
     /// and resumes, also after a crash part way.
     ///
-    /// A piece after one that stays is named first ([TapeWriter::record_removed]) in the piece being written, with
-    /// the rows the removed pieces held of pieces gone before; that piece is then closed and synced, and goes on after
+    /// A piece after one that stays is named first ([TapeWriter::record_holes]) in the piece being written, one row for
+    /// each run of pieces, with the holes the removed pieces named; that piece is then closed and synced, and goes on after
     /// its close ([TapeWriter::close_and_go_on]). Only then are the pieces taken out of the store, oldest first
     /// ([PieceStore::remove]); when the piece being written becomes the lowest, it is synced first. While it holds its
     /// carry alone, which a crash would take, it is closed so too. A piece that a writer up to 0.35.0 closed without its
@@ -935,7 +1071,8 @@ impl<T: PieceStore> PieceChain<T> {
     /// ([RemovedRefusal::OnlyCopy](crate::writer::RemovedRefusal::OnlyCopy)); a piece that is not a closed piece of the
     /// chain at hand ([RemovedRefusal::NotAtHand](crate::writer::RemovedRefusal::NotAtHand)), the piece being written
     /// among them; a piece inside a tape of several after one that stays
-    /// ([RemovedRefusal::InTape](crate::writer::RemovedRefusal::InTape)); rows [TapeWriter::record_removed] refuses.
+    /// ([RemovedRefusal::InTape](crate::writer::RemovedRefusal::InTape)); more holes than a close names
+    /// ([RemovedRefusal::TooMany](crate::writer::RemovedRefusal::TooMany), see [Self::holes]).
     ///
     /// A close that fails leaves the chain failed ([WriteError::Failed] from then on), as a failed cut does, with no
     /// piece removed: the piece reads as a crash left it, and a resume goes on from there.
@@ -946,23 +1083,160 @@ impl<T: PieceStore> PieceChain<T> {
     /// named again and is taken out so, without a second row. A resume finds a piece left that a row names, and walks
     /// over it as over a hole; a piece left before every piece that stays has no row, and reads as closed again.
     pub fn remove(&mut self, seqs: &[u64]) -> Result<Option<LeftIn<T>>, WriteError<T::Error>> {
+        let Asked { gone, again } = self.at_hand(seqs)?;
+        let unsaved = self
+            .waiting
+            .iter()
+            .any(|c| seq_of(c).is_some_and(|s| again.contains(&s)));
+        // pieces left, whose rows a crash cut off and a resume took over
+        let left_unsaved = !self.left.is_empty() && self.writer()?.has_unclosed_removed();
+        if !gone.is_empty() || unsaved || left_unsaved {
+            let ends = self.name(&gone)?;
+            self.save_names(ends)?;
+        }
+        // a piece named before goes with every earlier one named: one of them left behind would have a gap after it, or
+        // be linked to no row
+        let last = again.last().copied();
+        let asked = |c: &mut ChainPiece<T::Key>| {
+            seq_of(c).is_some_and(|s| gone.contains(&s) || last.is_some_and(|last| s <= last))
+        };
+        self.left.extend(self.deletable.extract_if(.., asked));
+        self.left.sort_by_key(seq_of);
+        let left = self.take_out();
+        self.settle_holes();
+        Ok(left)
+    }
+
+    /// Name the closed pieces `seqs` as removed in the piece being written, and write nothing now: the close of the
+    /// next cut holds the rows. Once it is on the disk, [Self::take_deletable] gives the pieces to delete, on this
+    /// thread or another.
+    ///
+    /// [Self::remove] costs a close and two syncs of its own; this costs the rows in a close that comes anyway. Until
+    /// that close a crash leaves the chain as it was, with every piece: name them again after a resume. A
+    /// [Self::remove] meanwhile closes the piece, and the pieces named are given out then. Closing the chain gives none
+    /// out: a resume finds them ([Self::left]).
+    ///
+    /// Refused as [Self::remove] is, and for every piece of a chain in one tape
+    /// ([RemovedRefusal::InTape](crate::writer::RemovedRefusal::InTape)): it has no piece to delete alone. A piece
+    /// named before is passed over.
+    pub fn name_removed(&mut self, seqs: &[u64]) -> Result<(), WriteError<T::Error>> {
         use crate::writer::{InputError, RemovedRefusal};
-        let refuse = |why| Err(WriteError::Input(InputError::Removed(why)));
-        let seq_of = |c: &ChainPiece<T::Key>| c.piece.ident.map(|i| i.seq);
-        let mut gone: BTreeSet<u64> = BTreeSet::new();
-        for &seq in seqs {
-            if self.left.iter().any(|c| seq_of(c) == Some(seq)) {
-                continue;
-            }
-            if !self.closed.iter().any(|c| seq_of(c) == Some(seq)) {
-                return refuse(RemovedRefusal::NotAtHand { seq });
-            }
-            gone.insert(seq);
+        let Asked { gone, .. } = self.at_hand(seqs)?;
+        if self.pieces == PieceTapes::One
+            && let Some(&seq) = gone.first()
+        {
+            return Err(WriteError::Input(InputError::Removed(
+                RemovedRefusal::InTape { seq },
+            )));
         }
         if !gone.is_empty() {
-            self.take_off(&gone)?;
+            self.name(&gone)?;
         }
-        Ok(self.take_out())
+        Ok(())
+    }
+
+    /// The pieces named as removed whose rows are on the disk and which were not given out yet, to delete; None when
+    /// there are none. A cut after [Self::name_removed] makes some.
+    ///
+    /// Hand what comes of it back with [Self::deleted]. Until then the pieces keep rows of their own, so that a resume
+    /// after a crash knows them.
+    pub fn take_deletable(&mut self) -> Option<Deletable<T::Key>> {
+        if self.deletable.is_empty() {
+            return None;
+        }
+        let mut pieces = core::mem::take(&mut self.deletable);
+        pieces.sort_by_key(seq_of);
+        self.handed_out.extend(pieces.iter().filter_map(seq_of));
+        Some(Deletable { pieces })
+    }
+
+    /// Take back what came of a [Deletable] of this chain. The holes of the pieces gone may now be joined with those
+    /// they touch; the pieces whose delete failed are [Self::left], and the next [Self::remove] tries them again.
+    pub fn deleted<E>(&mut self, deleted: Deleted<T::Key, E>) {
+        for seq in &deleted.gone {
+            self.handed_out.remove(seq);
+        }
+        for c in deleted.left.into_iter().flat_map(|l| l.pieces) {
+            if seq_of(&c).is_some_and(|seq| self.handed_out.remove(&seq)) {
+                self.left.push(c);
+            }
+        }
+        self.left.sort_by_key(seq_of);
+        self.settle_holes();
+    }
+
+    /// The holes the removed pieces leave after the lowest piece at hand, ascending; two that touch are one once their
+    /// pieces are deleted.
+    ///
+    /// A chain takes at most [REMOVED_HOLES_MAX](crate::REMOVED_HOLES_MAX) of them. A removal that would make more is
+    /// refused ([RemovedRefusal::TooMany](crate::writer::RemovedRefusal::TooMany)), so watch the count of a chain that
+    /// keeps pieces for a long time. Removing a kept piece between two holes makes one of them, and removing the
+    /// oldest pieces drops the holes among them.
+    pub fn holes(&self) -> &[RemovedHole] {
+        self.holes.all()
+    }
+
+    /// The tapes a resume found inside a hole that nothing shows to be the pieces removed, ascending: no row names them
+    /// by id and hash, and their links lead to no piece one names. A copy put back is one, or a damaged piece.
+    ///
+    /// They are no pieces of the chain and no damage of it, and [Self::remove] never deletes them.
+    /// [Self::remove_unproven] does.
+    pub fn unproven(&self) -> &[UnprovenPiece<T::Key>] {
+        &self.unproven
+    }
+
+    /// Take the tapes `seqs` of [Self::unproven] out of the store; gives what was removed.
+    ///
+    /// Refused ([RemovedRefusal::NotAtHand](crate::writer::RemovedRefusal::NotAtHand)) with nothing removed for any other
+    /// sequence number. A store that fails to take one out ends the call with its error; those removed before it are no
+    /// longer listed, and the chain writes on.
+    pub fn remove_unproven(
+        &mut self,
+        seqs: &[u64],
+    ) -> Result<Vec<UnprovenPiece<T::Key>>, WriteError<T::Error>> {
+        use crate::writer::{InputError, RemovedRefusal};
+        let unknown = |seq: &&u64| !self.unproven.iter().any(|u| u.seq == **seq);
+        if let Some(&seq) = seqs.iter().find(unknown) {
+            return Err(WriteError::Input(InputError::Removed(
+                RemovedRefusal::NotAtHand { seq },
+            )));
+        }
+        let mut removed = Vec::new();
+        while let Some(i) = self.unproven.iter().position(|u| seqs.contains(&u.seq)) {
+            if let Some(u) = self.unproven.get(i) {
+                self.store
+                    .remove(&u.tape)
+                    .map_err(sink_err("removing a tape found in a hole"))?;
+            }
+            removed.push(self.unproven.remove(i));
+        }
+        Ok(removed)
+    }
+
+    /// The pieces `seqs`: those still closed pieces of the chain, and those removed before whose tapes this chain has
+    /// yet to delete. Any other is refused.
+    fn at_hand(&self, seqs: &[u64]) -> Result<Asked, WriteError<T::Error>> {
+        use crate::writer::{InputError, RemovedRefusal};
+        let all = |pieces: &[ChainPiece<T::Key>]| -> BTreeSet<u64> {
+            pieces.iter().filter_map(seq_of).collect()
+        };
+        let closed = all(&self.closed);
+        let mut named = all(&self.left);
+        named.append(&mut all(&self.waiting));
+        named.append(&mut all(&self.deletable));
+        let mut asked = Asked::default();
+        for &seq in seqs {
+            if named.contains(&seq) {
+                asked.again.insert(seq);
+            } else if closed.contains(&seq) {
+                asked.gone.insert(seq);
+            } else {
+                return Err(WriteError::Input(InputError::Removed(
+                    RemovedRefusal::NotAtHand { seq },
+                )));
+            }
+        }
+        Ok(asked)
     }
 
     /// The pieces removed whose tapes are still in the store, oldest first: a removal whose delete failed left them
@@ -971,49 +1245,46 @@ impl<T: PieceStore> PieceChain<T> {
         &self.left
     }
 
-    /// Take the closed pieces `gone` off the chain ([Self::remove]): named where a row is due, then moved from
-    /// [Self::closed] to [Self::left], for [Self::take_out].
-    fn take_off(&mut self, gone: &BTreeSet<u64>) -> Result<(), WriteError<T::Error>> {
+    /// Take the closed pieces `gone` off the chain and name them in the piece being written where a row is due; they
+    /// wait in [Self::waiting] for a synced close. Whether the piece must be closed for its carry's sake before any
+    /// piece before it is deleted.
+    fn name(&mut self, gone: &BTreeSet<u64>) -> Result<bool, WriteError<T::Error>> {
         use crate::writer::{InputError, RemovedRefusal};
         let refuse = |why| Err(WriteError::Input(InputError::Removed(why)));
-        let seq_of = |c: &ChainPiece<T::Key>| c.piece.ident.map(|i| i.seq);
-        let kept: BTreeSet<u64> = self
+        let is_gone = |c: &ChainPiece<T::Key>| seq_of(c).is_some_and(|s| gone.contains(&s));
+        // the pieces that stay, ascending: those before the lowest of them go as a head cut
+        let mut staying: Vec<u64> = self
             .closed
             .iter()
+            .filter(|c| !is_gone(c))
             .filter_map(seq_of)
-            .filter(|s| !gone.contains(s))
-            .chain([self.seq])
             .collect();
-        // the lowest piece that stays: the pieces before it go as a head cut
-        let lowest = self
-            .closed
-            .iter()
-            .filter_map(seq_of)
-            .find(|s| !gone.contains(s))
-            .unwrap_or(self.seq);
+        staying.push(self.seq);
+        let mut lowest = staying.first().copied().unwrap_or(self.seq);
+        if self.pieces == PieceTapes::Each {
+            // a piece removed before whose tape may still be there: a crash with those after it deleted leaves a hole
+            // behind it, so they need rows as behind a piece that stays
+            lowest = self.undeleted().first().map_or(lowest, |s| lowest.min(*s));
+        }
         if self.pieces == PieceTapes::One
             && let Some(&seq) = gone.iter().find(|&&s| s > lowest)
         {
             return refuse(RemovedRefusal::InTape { seq });
         }
-        let removed: Vec<ChainPiece<T::Key>> = self
-            .closed
-            .iter()
-            .filter(|c| seq_of(c).is_some_and(|s| gone.contains(&s)))
-            .cloned()
-            .collect();
-        let mut rows: Vec<RemovedPiece> = Vec::new();
-        for c in &removed {
-            let Some(ident) = c.piece.ident.filter(|i| i.seq > lowest) else {
-                continue;
-            };
-            rows.push(RemovedPiece {
-                seq: ident.seq,
-                id: ident.id,
-                hash: c.piece.hash,
-            });
+        let removed: Vec<ChainPiece<T::Key>> =
+            self.closed.iter().filter(|c| is_gone(c)).cloned().collect();
+        let new = runs(removed.iter().filter(|c| seq_of(c) > Some(lowest)));
+        // counted before anything is written, over the whole chain: with the holes that touch as the one they become
+        let count = self.holes.count_with(&new);
+        if !new.is_empty() && count > REMOVED_HOLES_MAX {
+            let singles = self.holes.all().iter().chain(&new);
+            let max = crate::piece::removed_max(&singles.copied().collect::<Vec<_>>());
+            if count > max {
+                return refuse(RemovedRefusal::TooMany { max });
+            }
         }
-        // the rows a removed piece holds of pieces gone before: named again, or the hole they cover reads as a gap
+        // the holes a removed piece names: named again, or they read as gaps
+        let mut held: BTreeSet<u64> = BTreeSet::new();
         if self.pieces == PieceTapes::Each {
             for c in &removed {
                 let Some(src) = self
@@ -1024,33 +1295,80 @@ impl<T: PieceStore> PieceChain<T> {
                     continue;
                 };
                 let reader = TapeReader::open(&src).map_err(WriteError::Read)?;
-                let held = reader.pieces().first().map(|p| p.removed.clone());
-                rows.extend(
-                    held.unwrap_or_default()
-                        .into_iter()
-                        .filter(|r| r.seq > lowest && !kept.contains(&r.seq)),
-                );
+                let rows = reader.pieces().first().map(|p| p.removed.as_slice());
+                held.extend(rows.unwrap_or_default().iter().map(|r| r.first));
             }
         }
         // once pieces before the one written are gone, its carry may be the only copy of the state and keys in force: a
         // carry lost is put again, and a close ends the carry's run, which a resume would drop unfinished
         let mended = self.mend_carry()?;
-        let ends = mended || self.writer()?.may_lose_carry();
-        if !rows.is_empty() || ends {
-            self.writer()?.record_removed(&rows)?;
+        // the holes this piece names already may have grown: named whole again, one row each
+        held.extend(self.writer()?.removed().iter().map(|r| r.first));
+        let mut rows: BTreeMap<u64, RemovedHole> = held
+            .iter()
+            .filter_map(|seq| self.holes.holding(*seq))
+            // the pieces taken off now are there until they are deleted: a hole after one of them needs its row too
+            .filter(|h| h.first > gone.first().map_or(lowest, |s| lowest.min(*s)))
+            .chain(&new)
+            .map(|h| (h.first, *h))
+            .collect();
+        for h in rows.values() {
+            let from = staying.partition_point(|seq| *seq < h.first);
+            // a row over a piece that stays would have a later resume take it for one removed
+            assert!(
+                staying.get(from).is_none_or(|seq| *seq > h.last),
+                "a hole of removed pieces holds no piece that stays"
+            );
+        }
+        let w = self.writer()?;
+        for r in w.removed() {
+            if rows.get(&r.first) == Some(r) {
+                rows.remove(&r.first);
+            }
+        }
+        w.record_holes(&rows.into_values().collect::<Vec<_>>())?;
+        self.holes.add(&new);
+        self.closed.retain(|c| !is_gone(c));
+        self.waiting.extend(removed);
+        self.settle_holes();
+        Ok(mended || self.writer()?.may_lose_carry())
+    }
+
+    /// Join the holes that touch and whose pieces are deleted, and drop those before the lowest piece at hand.
+    fn settle_holes(&mut self) {
+        let at_hand = self.undeleted();
+        let lowest = self.closed.first().and_then(seq_of).unwrap_or(self.seq);
+        let lowest = at_hand.first().map_or(lowest, |s| lowest.min(*s));
+        self.holes.settle(lowest, &at_hand);
+    }
+
+    /// The pieces removed whose tapes may still be in the store, ascending: left, named, or given out to delete.
+    fn undeleted(&self) -> Vec<u64> {
+        let mut seqs: Vec<u64> = [&self.left, &self.waiting, &self.deletable]
+            .into_iter()
+            .flatten()
+            .filter_map(seq_of)
+            .chain(self.handed_out.iter().copied())
+            .collect();
+        seqs.sort_unstable();
+        seqs
+    }
+
+    /// Make the rows of the pieces named so far durable, so that their tapes may go: the piece being written is closed,
+    /// synced, and goes on after its close. It is closed too when it `ends` its carry so. The pieces that waited are
+    /// deletable then.
+    fn save_names(&mut self, ends: bool) -> Result<(), WriteError<T::Error>> {
+        if self.writer()?.has_unclosed_removed() || ends {
             let w = self.writer.take().ok_or(WriteError::Failed)?;
             let (mut w, _) = w.close_and_go_on()?;
             reserve_piece(&mut w, self.cut);
             self.writer = Some(w);
-        } else if lowest == self.seq {
+        } else if self.closed.is_empty() {
             // the piece written becomes the lowest: its head, which a cut wrote unsynced, must outlive the pieces
             // before it, or a crash leaves no piece to resume from
             self.writer()?.sync()?;
         }
-        self.closed
-            .retain(|c| !seq_of(c).is_some_and(|s| gone.contains(&s)));
-        self.left.extend(removed);
-        self.left.sort_by_key(|c| seq_of(c));
+        self.deletable.append(&mut self.waiting);
         Ok(())
     }
 
@@ -1258,47 +1576,201 @@ struct Walk<K> {
     numbers: ChainNumbers,
 }
 
-/// A piece the resume goes on in, read before it is touched: its head and the removed pieces its close in force names.
+/// A piece the resume goes on in, read before it is touched: its head and the holes its close in force names.
 #[derive(Default)]
 struct Seen {
     /// None when the head doesn't read: cut off inside it, or damaged
     head: Option<PieceHead>,
-    removed: Vec<RemovedPiece>,
+    removed: Vec<RemovedHole>,
 }
 
-/// [walk_each], and the closed pieces at hand that a close names as removed on purpose: left by a removal whose
-/// delete failed ([PiecesLeft]). The walk goes over them as if they were deleted, so the chain resumes as it would
-/// without them, and they are not named again.
-fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, WriteError<T::Error>> {
-    let walk = walk_each(store, &BTreeSet::new())?;
-    let named: BTreeMap<u64, RemovedPiece> = walk
-        .closed
-        .iter()
-        .flat_map(|(_, l)| &l.removed)
-        .chain(walk.last_seen.iter().flat_map(|s| &s.removed))
-        .map(|r| (r.seq, *r))
-        .collect();
-    let left: Vec<ChainPiece<T::Key>> = walk
-        .closed
-        .iter()
-        .map(|(c, _)| c)
-        .filter(|c| {
-            c.piece.ident.is_some_and(|i| {
-                named
-                    .get(&i.seq)
-                    .is_some_and(|r| r.id == i.id && r.hash == c.piece.hash)
-            })
-        })
-        .cloned()
-        .collect();
-    if left.is_empty() {
-        return Ok((walk, left));
+/// The runs of pieces next to each other in `pieces`, ascending, a hole each.
+fn runs<'c, K: 'c>(pieces: impl Iterator<Item = &'c ChainPiece<K>>) -> Vec<RemovedHole> {
+    let mut out: Vec<RemovedHole> = Vec::new();
+    for c in pieces {
+        let Some(ident) = c.piece.ident else {
+            continue;
+        };
+        let one = RemovedHole {
+            first: ident.seq,
+            last: ident.seq,
+            first_id: ident.id,
+            last_id: ident.id,
+            last_hash: c.piece.hash,
+        };
+        match out.last_mut() {
+            Some(run) if run.last.checked_add(1) == Some(ident.seq) => {
+                run.last = one.last;
+                run.last_id = one.last_id;
+                run.last_hash = one.last_hash;
+            }
+            _ => out.push(one),
+        }
     }
-    let skip: BTreeSet<u64> = left
-        .iter()
-        .filter_map(|c| c.piece.ident.map(|i| i.seq))
-        .collect();
-    Ok((walk_each(store, &skip)?, left))
+    out
+}
+
+/// The holes the closes the walk read name.
+fn holes_named<K>(walk: &Walk<K>) -> Holes {
+    let closed = walk.closed.iter().flat_map(|(_, l)| &l.removed);
+    Holes::of(closed.chain(walk.last_seen.iter().flat_map(|s| &s.removed)))
+}
+
+/// The holes of the chain the walk read, past its lowest piece or the lowest of `left`, ascending: those still there. A
+/// row that names a piece of the chain names no hole.
+fn chain_holes<K>(walk: &Walk<K>, left: &[ChainPiece<K>]) -> ChainHoles {
+    let mut staying: Vec<u64> = walk.closed.iter().filter_map(|(c, _)| seq_of(c)).collect();
+    staying.push(walk.seq);
+    let lowest = staying.first().copied().unwrap_or(walk.seq);
+    let lowest = left
+        .first()
+        .and_then(seq_of)
+        .map_or(lowest, |s| lowest.min(s));
+    let apart = |h: &&RemovedHole| {
+        let from = staying.partition_point(|seq| *seq < h.first);
+        staying.get(from).is_none_or(|seq| *seq > h.last)
+    };
+    let rows = holes_named(walk).to_name(|_, _| 0);
+    ChainHoles::read(&Holes::of(rows.iter().filter(apart)), lowest)
+}
+
+/// [walk_each] over the pieces of the chain alone, and the tapes at hand inside a hole the closes name. The walk goes
+/// over those as if they were deleted, so the chain resumes as it would without them.
+///
+/// A piece is one of the removed, left by a crash or a failed delete, when its row or its links show it
+/// ([Holes::place]). Any other in a hole is unproven, whatever it holds.
+fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, WriteError<T::Error>> {
+    let walk = walk_each(store, &BTreeSet::new());
+    // a walk that reads every piece there and meets none in a hole is the chain
+    if let Ok(w) = &walk {
+        let holes = holes_named(w);
+        let in_hole = w
+            .closed
+            .iter()
+            .filter_map(|(c, _)| seq_of(c))
+            .any(|seq| holes.holds(seq));
+        let is_all = match w.seq.checked_add(1).filter(|_| w.last_seen.is_some()) {
+            Some(after) => store
+                .first_from(after)
+                .map_err(sink_err("finding a piece after the last"))?
+                .is_none(),
+            None => true,
+        };
+        if is_all && !in_hole {
+            return walk.map(WalkLeft::whole);
+        }
+    }
+    let found = look_at_each(store)?;
+    let holes = Holes::of(found.iter().flat_map(|f| &f.removed));
+    let at_hand: Vec<AtHand> = found.iter().map(|f| f.at_hand).collect();
+    let mut skip = BTreeSet::new();
+    let mut left = Vec::new();
+    let mut unproven = Vec::new();
+    for (f, place) in found.iter().zip(holes.place(&at_hand)) {
+        let seq = f.at_hand.seq;
+        let tape = store.key_of(seq);
+        match place {
+            Place::Kept => continue,
+            Place::Left => {
+                let src = store
+                    .closed(&tape)
+                    .map_err(sink_err("opening a piece left"))?
+                    .ok_or(WriteError::Index(IndexError::Invalid(
+                        "a piece left in a hole is gone",
+                    )))?;
+                let reader = TapeReader::open(&src).map_err(WriteError::Read)?;
+                let (piece, _) = read_closed_at(&reader, 0)?;
+                left.push(ChainPiece { tape, piece });
+            }
+            Place::Unproven => unproven.push(UnprovenPiece {
+                tape,
+                seq,
+                bytes: Bytes::new(f.bytes),
+            }),
+        }
+        skip.insert(seq);
+    }
+    if skip.is_empty() {
+        return walk.map(WalkLeft::whole);
+    }
+    Ok(WalkLeft {
+        walk: walk_each(store, &skip)?,
+        left,
+        unproven,
+    })
+}
+
+/// A tape of the store, as far as its place in the holes needs it ([look_at_each]).
+struct Found {
+    at_hand: AtHand,
+    removed: Vec<RemovedHole>,
+    bytes: u64,
+}
+
+impl Found {
+    /// The tape of piece `seq` in `src`: one whose piece doesn't read, or is another one, links to nothing.
+    fn read<B: ByteSource>(seq: u64, src: &B) -> Result<Self, WriteError<B::Error>> {
+        let bytes = src
+            .size()
+            .map_err(crate::sink::sink_err("reading a piece's length"))?;
+        let nothing = Self {
+            at_hand: AtHand {
+                seq,
+                id: PieceId::NONE,
+                prev: None,
+                end: None,
+            },
+            removed: Vec::new(),
+            bytes,
+        };
+        let summary = TapeReader::open(src).and_then(|r| r.summary(0));
+        let s = match summary {
+            Ok(Some(s)) if s.ident.seq == seq => s,
+            Err(ReadError::Source(error)) => {
+                return Err(WriteError::Read(ReadError::Source(error)));
+            }
+            _ => return Ok(nothing),
+        };
+        let end = s.end.filter(|_| !s.unclosed);
+        Ok(Self {
+            at_hand: AtHand {
+                seq,
+                id: s.ident.id,
+                prev: s.prev,
+                end: end.and_then(|(_, hash, next): (_, ContentHash, _)| Some((hash, next?))),
+            },
+            removed: s.removed,
+            bytes,
+        })
+    }
+}
+
+/// Every tape of the store with a piece of its own, ascending by sequence number, whatever it holds.
+fn look_at_each<T: PieceStore>(store: &mut T) -> Result<Vec<Found>, WriteError<T::Error>> {
+    let mut found = Vec::new();
+    let mut from = Some(0);
+    while let Some(at) = from {
+        let Some(seq) = store
+            .first_from(at)
+            .map_err(sink_err("finding the next piece"))?
+        else {
+            break;
+        };
+        let key = store.key_of(seq);
+        let closed = store
+            .closed(&key)
+            .map_err(sink_err("opening a closed piece"))?;
+        if let Some(src) = closed {
+            found.push(Found::read(seq, &src)?);
+        } else if let Some(sink) = store
+            .reopen(&key)
+            .map_err(sink_err("reopening an unclosed piece"))?
+        {
+            found.push(Found::read(seq, &SinkSource(&sink))?);
+        }
+        from = seq.checked_add(1);
+    }
+    Ok(found)
 }
 
 /// The lowest sequence number from `from` on whose piece has a tape of its own, past those of `skip`; `what` names
@@ -1317,8 +1789,24 @@ fn first_past<T: PieceStore>(
     }
 }
 
-/// A walk of a chain's pieces and the pieces left that it walked over ([walk_over_left]).
-type WalkLeft<K> = (Walk<K>, Vec<ChainPiece<K>>);
+/// A walk of a chain's pieces and the tapes in its holes that it walked over ([walk_over_left]).
+struct WalkLeft<K> {
+    walk: Walk<K>,
+    /// Pieces removed whose delete is not done, ascending
+    left: Vec<ChainPiece<K>>,
+    unproven: Vec<UnprovenPiece<K>>,
+}
+
+impl<K> WalkLeft<K> {
+    /// A walk that met no tape in a hole.
+    fn whole(walk: Walk<K>) -> Self {
+        Self {
+            walk,
+            left: Vec::new(),
+            unproven: Vec::new(),
+        }
+    }
+}
 
 /// Read the pieces of a chain of a tape per piece from the lowest there, writing nothing ([PieceChain::resume_on]).
 /// The pieces of `skip` are read as missing.
@@ -1437,11 +1925,11 @@ fn check_gaps<K, E>(
     if gaps.is_empty() {
         return Ok(());
     }
-    let resumed: &[RemovedPiece] = last.map_or(&[], |s| &s.removed);
-    let removed = Removed::of_rows(closed.iter().flat_map(|(_, l)| &l.removed).chain(resumed));
+    let resumed: &[RemovedHole] = last.map_or(&[], |s| &s.removed);
+    let removed = Holes::of(closed.iter().flat_map(|(_, l)| &l.removed).chain(resumed));
     for &(from, to, before) in gaps {
         let gap = WriteError::Resume(ResumeError::Gap { from, to });
-        let Some((first, end)) = removed.span(from, to) else {
+        let Some(ends) = to.checked_sub(1).and_then(|last| removed.ends(from, last)) else {
             return Err(gap);
         };
         let cut = before
@@ -1457,7 +1945,8 @@ fn check_gaps<K, E>(
             },
             (None, None) => None,
         };
-        if cut != Some(first.id) || head != Some(Some((end.hash, end.id))) {
+        // no piece on either side lies in a hole: the walk went over those
+        if !ends.follows(cut, false) || !ends.leads_to(head.flatten(), false) {
             return Err(gap);
         }
     }
@@ -1621,8 +2110,8 @@ struct LastPiece {
     kept: Kept,
     /// The plain state tracks whose newest record in it doesn't read
     unread: Vec<TrackNum>,
-    /// The pieces of the chain its close in force names as removed on purpose
-    removed: Vec<RemovedPiece>,
+    /// The holes of the chain its close in force names, of pieces removed on purpose
+    removed: Vec<RemovedHole>,
     /// Its close in force says keyed tracks without a row in the next head may have keys before it
     /// ([crate::piece::Close::unlisted_keys_unknown])
     unlisted: bool,

@@ -1935,7 +1935,7 @@ The **close** (kind 8) follows the final index:
 | 32 | u8 | reason | 1 closed, 2 aborted |
 | 33 | u8 | final index kind | the kind of the last final index (offset 80): 1; another is a kind this reader doesn't read; 0 with none |
 | 34 | u16 | track row length | 136; a reader takes longer rows and reads their first 136 bytes |
-| 36 | u16 | removed-piece row length | 56; a reader takes longer rows and reads their first 56 bytes; 0 with no rows |
+| 36 | u16 | removed-piece row length | 56, or 80 in a [close with holes](#close-with-holes); a reader takes longer rows and reads their first bytes; 0 with no rows |
 | 38 | [2] | reserved | |
 | 40 | [32] | content hash | the piece's [content hash](#content-hash) |
 | 72 | u64 | newest checkpoint | the newest checkpoint index's offset |
@@ -1945,13 +1945,13 @@ The **close** (kind 8) follows the final index:
 | 112 | [16] | next piece id | |
 | 128 | [32] | owner id | |
 | 160 | u64 | sequence number | |
-| 168 | u32 | flags | bit 0: the piece has a head; bit 1: the next head sets its bit 1 |
+| 168 | u32 | flags | bit 0: the piece has a head; bit 1: the next head sets its bit 1; bit 2: a close with holes is a [short close](#short-closes) |
 | 172 | u32 | padding | the zero bytes after the rows, below `PIECE_ALIGN` |
 | 176 | u64 | close summary offset | `u64::MAX` for none |
 | 184 | u32 | close summary length | |
-| 188 | u32 | removed pieces | at most `REMOVED_PIECES_MAX`; their rows follow the tracks |
+| 188 | u32 | removed-piece rows | at most `REMOVED_PIECES_MAX`, or `REMOVED_HOLES_MAX` in a close with holes; they follow the tracks |
 | 192 | tracks × 136 | track rows | one per track with a counted chunk or record in the piece, ascending id then owner |
-| ... | removed × 56 | removed-piece rows | ascending distinct sequence numbers (`RemovedPiece`) |
+| ... | removed × 56 or 80 | removed-piece rows | ascending by sequence number, no piece in two (`RemovedHole`) |
 | ... | padding | zeros | covered by the CRC |
 
 A piece that goes on in the next one, which the next piece id names, has the reason closed. Offsets are `u64::MAX` for
@@ -1984,6 +1984,26 @@ Each removed-piece row of the close holds:
 | 0 | u64 | sequence number | of the removed piece |
 | 8 | [16] | piece id | |
 | 24 | [32] | content hash | of its close in force |
+
+##### 7.3.2.3 A close with holes {#close-with-holes}
+
+Pieces removed next to each other are one **hole**, and one row names it, however many pieces it holds. A close that
+names a hole of two pieces or more has the header version byte 4 (`HOLE_CLOSE_VERSION`). Every removed-piece row of it
+then has this form, those of single pieces too:
+
+| Offset | Size | Field | Meaning |
+|---:|---|---|---|
+| 0 | u64 | first sequence number | of the hole's first piece |
+| 8 | u64 | last sequence number | of its last piece, at or after the first |
+| 16 | [16] | first piece id | |
+| 32 | [16] | last piece id | the first piece's id in a hole of one |
+| 48 | [32] | content hash | of the last piece's close in force |
+
+A close that names single pieces alone keeps the 56-byte rows and its version byte, 2 or 3. A short close with holes
+sets bit 2 of the flags, since its version byte no longer says that it is short.
+
+A reader refuses a row whose first number is past its last, or that shares a piece with the row before it. It also
+refuses a hole of one piece with two ids. The count of pieces in a row is a number of the file, up to 2^64. No reader makes a list of them.
 
 The **tail** (kind 9) is `TAIL_LEN` bytes, the last of the piece:
 
@@ -2180,8 +2200,8 @@ file again writes on after the last piece's close ([Closing more than once](#clo
 A chain whose first pieces were deleted, as in a rolling window, reads as *head cut*, not as damage. A chain whose last
 piece has no tail is open: it is being written, or a crash cut it off.
 
-A close record may name pieces of its chain that were removed on purpose. Each takes 56 bytes after the track rows:
-its sequence number, id and content hash. `check_chain` links over such pieces. A chain whose first pieces are named so
+A close record may name pieces of its chain that were removed on purpose. Each hole that they leave takes one row
+([A close with holes](#close-with-holes)). `check_chain` links over such holes. A chain whose first pieces are named so
 reads as removed, not head cut ([Pieces removed on purpose](old_pieces.md#pieces-removed-on-purpose)).
 
 ### 8.1 The chain report {#the-chain-report}
@@ -2195,21 +2215,35 @@ reads as removed, not head cut ([Pieces removed on purpose](old_pieces.md#pieces
 - how the chain ends;
 - the pieces that do not belong (`strays`): a second piece with one sequence number, or a piece of another owner;
 - the pieces whose head names an integrity level the reader does not know (`refused`);
-- the pieces the closes at hand name as removed (`removed`).
+- the tapes inside a hole that nothing shows to be the pieces removed (`unproven`);
+- the holes the closes at hand name (`removed`).
 
 `ChainReport::is_whole` says whether all is well, and takes removed pieces as part of a whole chain.
 
 A hole of removed pieces is checked at its ends only. The piece before the hole names the first removed piece's id, and
-the piece after it names the last removed piece's content hash and id. No piece at hand names the rows between, so a
-hole of two pieces or more links whatever those rows say. A row that disagrees with either end reads as broken, and a
-hole the rows do not cover whole reads as a gap. A head removed on purpose needs rows from sequence number 0 on.
+the piece after it names the last removed piece's content hash and id. No piece at hand names the pieces between, so a
+row names its two ends only. A row that disagrees with either end reads as broken, and a hole the rows do not cover
+whole reads as a gap. A head removed on purpose needs rows from sequence number 0 on.
 
 Rows go on the last piece and name only pieces before it, so the last pieces of a chain cannot be named as removed. To
 remove the piece that holds rows later, name its rows again on the new last piece. The writer refuses:
 
 - a row for a piece that is not before its own;
-- a second row for one piece with another id or hash;
-- more than `REMOVED_PIECES_MAX` rows in one close.
+- a second row for one piece with another id or hash, or a hole that shares only some of its pieces with another;
+- a hole whose first piece is past its last;
+- more than `REMOVED_PIECES_MAX` rows in one close, or `REMOVED_HOLES_MAX` in a close with holes.
+
+#### 8.1.1 Pieces still there in a hole {#pieces-in-a-hole}
+
+A piece still at hand inside a hole is one of three:
+
+- **Left**: a piece removed, its delete not done. A row names it by id and hash, or its links lead over the pieces after
+  it to such a piece. A hole's pieces are deleted oldest first, so those that a crash leaves are always linked this way.
+  Its links count as those of any piece.
+- **Unproven**: nothing links it to the row, as a copy put back alone. It is in `unproven`, takes no part in the chain
+  and is no damage.
+- **Kept**: it links to the piece after the hole's rows, against what they say. What is there wins over a row, and the
+  piece stays in the chain.
 
 ## 9 Resuming after a crash {#resuming-after-a-crash}
 
@@ -2472,6 +2506,14 @@ at hand name every missing piece alike, as for `ChainLink::Removed`. The cut bef
 and the head after it names the last one's hash and id. Any other hole refuses with `ResumeError::Gap`, which gives
 the missing sequence numbers.
 
+Tapes still at hand inside such a hole are walked over as if they were gone. `PieceChain::left` lists those proven to be
+the pieces removed. `PieceChain::unproven` lists the others with their sizes
+([Pieces still there in a hole](#pieces-in-a-hole)). Only where there are such tapes, a resume reads each tape's head
+and closes once more to tell them apart.
+
+A crash can leave a close whole and its tail missing. The resume cuts that close off and takes its holes over into the
+piece it goes on with. It deletes nothing in them before a new close names them.
+
 A piece after removed pieces whose head was cut off can't be started again, since the piece before it is gone:
 `ResumeError::HeadLost`. A damaged head with bytes after it refuses as the piece's own resume does, with
 `ResumeError::GoodBlockAfterCut` or `ResumeError::Damaged`.
@@ -2672,6 +2714,10 @@ wrote version 1. Releases 0.23 to 0.27 wrote parts of this index under that byte
 
 A [short close](#short-closes) is the one block of version 3 in a piece of version 2. Releases up to ww_tape 0.32 don't
 know it. They take it as the start of a piece of version 3, and refuse to read or resume that piece.
+
+A [close with holes](#close-with-holes) is the one block of version 4 in a piece of version 2. Releases up to ww_tape
+0.36 refuse to read or resume its piece in the same way. They read every other piece of the chain, and a chain that
+removed no two pieces next to each other holds no such close.
 
 A reader skips a block of a kind it doesn't know by its length, as it skips definitions of a variant it doesn't know.
 New kinds and new flags are added within a version the same way. Header bits 1 and 3 belong to the contract, and every
@@ -3545,7 +3591,8 @@ would pass one:
 | `TRACKS_PER_PIECE_MAX` | 466430 | the tracks with data in one piece, so its close fits a block |
 | `HEAD_TRACKS_MAX` | 699006 | the tracks a piece head carries over the chain, so the head fits a block |
 | `CLOSE_SUMMARY_MAX` | 1 MiB | the body of the summary block a close names |
-| `REMOVED_PIECES_MAX` | 65536 | the removed pieces one close names |
+| `REMOVED_PIECES_MAX` | 65536 | the removed pieces one close names in rows of a piece each |
+| `REMOVED_HOLES_MAX` | 45875 | the holes one close names once one of them is longer than a piece, and the holes of a chain |
 | `WALK_MISS_BASE_MAX` | 1 MiB | the bytes a content-hash walk's missed blocks claim at its start |
 | `WALK_MISS_PER_BYTE_MAX` | 4 | the bytes they claim per byte walked, past that |
 | `RESUME_LOOK_MAX` | 128 MiB | the bytes past a reader's stop a resume looks through for a good block |
