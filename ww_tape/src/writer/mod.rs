@@ -405,7 +405,7 @@ pub struct Closed {
     pub tracks: Vec<TrackStart>,
     /// After a cut, the state tracks whose definition the next piece carries without their newest item: the writer
     /// didn't hold it, forgotten past [NearPolicy::kept_bytes_max] or lying only in a piece before a resume. The next
-    /// put of such a track writes its item. 0 for a piece not cut.
+    /// put of such a track writes its item. Keyed tracks count in [Self::keys_unknown] alone. 0 for a piece not cut.
     pub states_unknown: usize,
     /// After a cut, the keyed state tracks the next piece carries without knowing every live key: a record of
     /// theirs didn't read, or lies only in a piece before a resume. Their rows aren't marked
@@ -4400,6 +4400,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let states_unknown = tracks
             .iter()
             .filter(|t| !t.not_carried && !states.contains_key(&t.track_number))
+            .filter(|t| !keyed.contains(&t.track_number))
             .filter(|t| defs.track_identity(t.track_number) == Some((t.track_id, t.owner.0)))
             .filter(|t| {
                 defs.track(t.track_number)

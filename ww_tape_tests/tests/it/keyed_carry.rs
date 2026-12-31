@@ -132,6 +132,7 @@ fn a_cut_carries_every_live_key() {
     let pieces = chain.close().unwrap();
     assert_eq!(pieces.len(), 2);
     assert_eq!(pieces[0].piece.keys_unknown, 0);
+    assert_eq!(pieces[0].piece.states_unknown, 0, "no plain state track");
     let second = piece_bytes(&mem, pieces[1].tape);
     assert!(keyed_row(&second).unwrap().keys_carried);
     let (keys, whole) = keys_of(&second, 0);
