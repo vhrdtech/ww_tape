@@ -27,6 +27,7 @@ benchmarks, golden files and book pages.
 - `TapeWriter::set_near_policy` within a piece holds for the copies of its layout and producer too (TRACK-12).
 - A definition's first copy lies 4 KiB past the first record's end; one sector could cost both (TRACK-12).
 - A long item put with a use no longer brings the copies of definitions right behind them (TRACK-12).
+- A resume keeps the first group of puts after a cut, never an older value called whole (TRACK-8).
 
 ### Changed
 

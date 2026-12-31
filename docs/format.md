@@ -1226,7 +1226,9 @@ Whether a key lives is the record's to say: the index's deletion mark lists slot
 
 A cut carries every live key into the new piece, after the track's definition. Each key gets one record, its last
 value, in key order. Blocks of keyed puts hold them, each at most `CARRIED_BLOCK_LEN` (4 KiB); many keys take longer
-blocks. A deleted key is not carried. The carry belongs with the first block of data
+blocks. A deleted key is not carried.
+
+The carry belongs with the first block of data
 (`FLAG_WITH_NEXT`): a crash keeps all of it or none, and the next call puts it again.
 
 The next head marks the track's row `TrackStart::keys_carried` (row flag bit 2) when the writer knew every live key.
@@ -1246,8 +1248,11 @@ A piece that follows another may leave the track's row unmarked. A reader of it 
 piece's start. `KeysAt::not_carried` says so, and so does `Lookup::not_carried` of a key it found no record of; their
 `is_whole()` is false then.
 
-The piece's carry is the blocks after its head that belong with the next. A record found
-only there may be stale too, so the key reads as not whole. A first piece holds every record of the track. So does
+##### Carried records that may be stale {#stale-carried-records}
+
+The piece's carry is the blocks of puts after its head that belong with the next. A block of a group of puts
+(`FLAG_GROUP`) ends it: the first call's group holds newer records. A record found
+only in the carry may be stale too, so the key reads as not whole. A first piece holds every record of the track. So does
 a piece whose head has no row of the track, unless the head sets flag bit 1
 ([After damage inside a piece](#after-damage-inside-a-piece)).
 

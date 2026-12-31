@@ -4480,11 +4480,12 @@ impl<S: TapeSink> TapeWriter<S> {
         older.retain(&rows);
         self.indexer.puts_before(older.take_puts());
         let bytes_max = self.kept_bytes_max();
-        match &mut self.keys_base {
+        if let Some((_, _, inherited)) = &mut self.keys_base {
             // older than the keys and items of the closed piece, which are read later: kept apart until then
-            Some((_, _, inherited)) => inherited.after(older, bytes_max),
-            None => self.kept.after(older, bytes_max),
+            inherited.after(older, bytes_max);
+            return;
         }
+        self.kept.after(older, bytes_max);
     }
 
     /// Go on from `older`, the grids of the series tracks' newest chunks in the pieces before: a resume's.

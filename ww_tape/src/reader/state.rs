@@ -1073,9 +1073,20 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// Where the carry of piece `i` ([Self::in_carry]) ends, as an offset in the piece: its first block past the head
-    /// not marked [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT), or the piece's end; 0 when the piece doesn't start with its
+    /// that no cut writes there, or the piece's end. A carry is blocks of puts marked
+    /// [FLAG_WITH_NEXT](crate::FLAG_WITH_NEXT), none of a group ([FLAG_GROUP](crate::FLAG_GROUP)): the blocks of the
+    /// first call's group are marked with next too, and hold newer records. Puts of the first call that aren't in a
+    /// group look like carried ones and count as such, so a record in the carry may be the piece's own. 0 when the piece doesn't start with its
     /// head, `u64::MAX` past a block on the way that doesn't read. The walk stops past `limit`.
     pub(crate) fn carry_end(&self, i: usize, limit: u64) -> R<u64, S> {
+        self.head_run_end(i, limit, |b| {
+            b.kind.holds_records()
+                && b.flags & (crate::FLAG_WITH_NEXT | crate::FLAG_GROUP) == crate::FLAG_WITH_NEXT
+        })
+    }
+
+    /// Where the blocks right after piece `i`'s head that `run` takes end, see [Self::carry_end].
+    fn head_run_end(&self, i: usize, limit: u64, run: impl Fn(&Block<'_>) -> bool) -> R<u64, S> {
         let p = self.piece(i)?;
         let target = p.start.saturating_add(limit);
         let mut at = p.start;
@@ -1090,7 +1101,7 @@ impl<S: ByteSource> TapeReader<S> {
                     return Ok(0);
                 }
                 head = false;
-            } else if b.flags & crate::FLAG_WITH_NEXT == 0 {
+            } else if !run(&b) {
                 break;
             }
             at = end;

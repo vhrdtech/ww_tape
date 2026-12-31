@@ -130,8 +130,9 @@ pub(crate) fn read_states<B: ByteSource>(
 /// track's keys are complete when every record read and the piece carries the keys in force at its start
 /// ([KeysAt::is_whole](crate::reader::KeysAt::is_whole)). When every record read but the piece doesn't carry them
 /// ([KeysAt::not_carried](crate::reader::KeysAt::not_carried)), they are the records the piece wrote after its carry,
-/// deletions too, incomplete: the keys of the piece before go under them ([super::kept::Kept::keys_after]). Else they
-/// are doubted. `idents` gives the
+/// deletions too, incomplete: the keys of the piece before go under them ([super::kept::Kept::keys_after]), and the
+/// records its carry holds are kept apart to be compared with those ([super::kept::Kept::key_carried]). Else they are
+/// doubted. `idents` gives the
 /// track each number stands for; a track it doesn't name is passed over. The keys count under `bytes_max`, the plain
 /// items of `kept` forgotten first.
 pub(crate) fn read_keys<B: ByteSource>(
@@ -150,31 +151,45 @@ pub(crate) fn read_keys<B: ByteSource>(
             .map(|r| r.track_number),
     );
     for n in tracks {
-        let Some(ident) = idents.get(&n).copied() else {
-            continue;
-        };
-        let (keys, deleted) = reader.keys_with_deletions(i, n, b"", before)?;
-        let read = keys.lost.is_empty() && keys.uncovered.is_empty() && !keys.spent;
-        let whole = read && !keys.not_carried;
-        let mut items: Vec<_> = keys.items.values().collect();
-        if read && !whole {
-            // the piece's own records over the keys of the pieces before, its deletions too; a record its carry
-            // holds may be stale
-            items.extend(&deleted);
-            let carry_end = reader.carry_end(i, u64::MAX)?;
-            items.retain(|s| s.offset >= carry_end);
+        if let Some(ident) = idents.get(&n).copied() {
+            read_track_keys(reader, i, (n, ident), before, bytes_max, kept)?;
         }
-        items.sort_by_key(|s| s.offset);
-        for s in items {
-            kept.key_placed(n, ident, s.at, &s.item, whole, bytes_max);
+    }
+    Ok(())
+}
+
+/// [read_keys] of keyed state track `track` alone.
+fn read_track_keys<B: ByteSource>(
+    reader: &TapeReader<B>,
+    i: usize,
+    (n, ident): (crate::TrackNum, crate::index::TrackIdent),
+    before: u64,
+    bytes_max: usize,
+    kept: &mut super::kept::Kept,
+) -> Result<(), ReadError<B::Error>> {
+    let (keys, deleted) = reader.keys_with_deletions(i, n, b"", before)?;
+    let read = keys.lost.is_empty() && keys.uncovered.is_empty() && !keys.spent;
+    let whole = read && !keys.not_carried;
+    let mut items: Vec<_> = keys.items.values().collect();
+    if read && !whole {
+        // the piece's own records over the keys of the pieces before; a record in its carry may be stale, but a
+        // deletion there is the piece's own: a cut carries none
+        let carry_end = reader.carry_end(i, u64::MAX)?;
+        for s in items.extract_if(.., |s| s.offset < carry_end) {
+            kept.key_carried(n, ident, s.at, &s.item);
         }
-        if read {
-            kept.keys_known(n, ident, whole);
-        } else {
-            // the live keys alone: the piece's deletions of older keys aren't among them, so older keys never make
-            // these complete
-            kept.keys_doubted(n, ident);
-        }
+        items.extend(&deleted);
+    }
+    items.sort_by_key(|s| s.offset);
+    for s in items {
+        kept.key_placed(n, ident, s.at, &s.item, whole, bytes_max);
+    }
+    if read {
+        kept.keys_known(n, ident, whole);
+    } else {
+        // the live keys alone: the piece's deletions of older keys aren't among them, so older keys never make
+        // these complete
+        kept.keys_doubted(n, ident);
     }
     Ok(())
 }
