@@ -25,6 +25,8 @@ const KEYED_PIECES: usize = 300;
 const BYTES_PIECES: usize = 2_000;
 /// Inputs of the grid target: a block of definitions and up to 4 grid chunks each, read as blocks and as a tape.
 const GRID_PIECES: usize = 100_000;
+/// Inputs of the levels target: a bank, a chunk of up to 200 changes and its summary each, written, hit and read.
+const LEVELS_CASES: usize = 50_000;
 /// Hostile run pieces a stream checks: each opens a piece, follows a file of it and resumes it.
 const RUNS_PIECES: usize = 200;
 /// Bytes of each input: enough for every draw of a builder.
@@ -155,4 +157,5 @@ streams! {
     keyed_hostile_stream: "tape-keyed-hostile" => targets::keyed_hostile, 0xcbbb_9d5d_c105_9ed8, KEYED_PIECES, ten;
     runs_hostile_stream: "tape-runs-hostile" => targets::runs_hostile, 0x2f1e_8a3b_c4d5_6e7f, RUNS_PIECES, ten;
     bytes_hostile_stream: "tape-bytes-hostile" => targets::bytes_hostile, 0x7137_449e_d5a7_9f3c, BYTES_PIECES, ten;
+    levels_hostile_stream: "tape-levels-hostile" => targets::levels_hostile, 0xe9b5_dba5_8189_dbbc, LEVELS_CASES, ten;
 }

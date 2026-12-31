@@ -17,6 +17,7 @@ mod flags;
 mod grid;
 mod index;
 mod keyed;
+mod levels;
 mod payloads;
 mod records;
 mod runs;
@@ -39,6 +40,8 @@ pub use keyed::{
 pub(crate) use keyed::{
     definitions as keyed_definitions, fresh_writer as keyed_writer, options as keyed_options,
 };
+pub use levels::levels;
+pub(crate) use levels::{bank as levels_bank, chunk as levels_chunk, fill as levels_fill};
 pub use payloads::payloads;
 pub use records::records;
 #[cfg(test)]

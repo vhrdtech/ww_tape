@@ -1130,6 +1130,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(byte_string_seeds());
     out.extend(order_seeds());
     out.extend(chain_seeds());
+    out.extend(levels_seeds());
     out.extend(torn_carry_seeds());
     out.extend(carried_tape_seeds());
     out.extend(golden_blocks("tape-chunk", "v2-chunks", GOLDEN_CHUNKS));
@@ -1207,6 +1208,25 @@ fn order_seeds() -> Vec<Seed> {
         // the one hostile varint: the count of clocks, 1 as it was
         bytes.extend([0, 0, 0, 0, 0, 1]);
         out.push(seed("tape-records-hostile", name, bytes));
+    }
+    out
+}
+
+/// Banks of signals with their changes for both levels targets: numbers from a multiplier, the first ones as drawn by
+/// [crate::hostile] (how many signals, then a width and an alphabet for each).
+fn levels_seeds() -> Vec<Seed> {
+    let mut out = vec![];
+    for (name, signals, len) in [
+        ("one-signal", 0u8, 40u8),
+        ("three-signals", 2, 80),
+        ("six-signals", 5, 120),
+        ("six-signals-long", 5, 250),
+    ] {
+        for target in ["tape-levels", "tape-levels-hostile"] {
+            let mut bytes = vec![signals, 0];
+            bytes.extend((1..len).map(|i| i.wrapping_mul(109).rotate_left(3)));
+            out.push(seed(target, name, bytes));
+        }
     }
     out
 }

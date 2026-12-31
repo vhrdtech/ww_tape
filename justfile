@@ -15,7 +15,7 @@ rf_gib := "100"
 # The WireWeaver command line that checks the API snapshot: `ww` from PATH, or the binary `WW` names
 ww := env_var_or_default('WW', 'ww')
 
-fuzz_targets := "reader resume reclose stores seal chunk summary index times samples series grid grid-hostile payloads records-hostile chunk-hostile times-hostile payloads-hostile samples-hostile series-hostile summary-hostile index-hostile reader-hostile state-hostile flags flags-hostile runs runs-hostile keyed keyed-hostile"
+fuzz_targets := "reader resume reclose stores seal chunk summary index times samples series grid grid-hostile payloads records-hostile chunk-hostile times-hostile payloads-hostile samples-hostile series-hostile summary-hostile index-hostile reader-hostile state-hostile flags flags-hostile runs runs-hostile keyed keyed-hostile levels levels-hostile"
 # cargo-fuzz defaults its fuzz target to the triple its own binary was built for; a
 # prebuilt cargo-fuzz release (taiki-e/install-action's cargo-binstall fallback uses
 # one) is a static musl build, so that default becomes a musl target this host never
@@ -464,6 +464,16 @@ fuzz-tape-keyed:
 [working-directory('fuzz')]
 fuzz-tape-keyed-hostile:
     cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-keyed-hostile -- -max_len=256 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
+
+# Fuzz ww_tape levels chunks: reads of any bytes, changes written and read back, one byte flipped (TRACK-20)
+[working-directory('fuzz')]
+fuzz-tape-levels:
+    cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-levels -- -max_len=4096 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
+
+# Fuzz ww_tape levels chunks and summaries whose numbers lie behind good CRCs, every stretch read (TRACK-20)
+[working-directory('fuzz')]
+fuzz-tape-levels-hostile:
+    cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-levels-hostile -- -max_len=256 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
 
 # Fuzz ww_tape bytes tracks: values of the tracks a file of any bytes names, read whole or refused (TRACK-10)
 [working-directory('fuzz')]
