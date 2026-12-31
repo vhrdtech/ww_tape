@@ -818,6 +818,21 @@ fn by_tick(
         let (Slot::State { track } | Slot::Keyed { track, .. }) = *slot else {
             continue;
         };
+        for &tick in &at {
+            if let Ok(found) = r.keys_at_tick(i, track, b"", tick) {
+                let places: Vec<_> = found.iter().chain(found.deleted()).collect();
+                for p in places {
+                    assert!(
+                        entries.iter().any(|(e, s)| e.offset == p.offset
+                            && s.slot == Slot::Keyed { track, key: p.key }
+                            && s.hash == p.hash
+                            && s.ticks == p.ticks
+                            && s.ticks <= tick),
+                        "an entry of the piece at or before the tick"
+                    );
+                }
+            }
+        }
         let from = at.first().copied().unwrap_or(0);
         let to = at.get(1).copied().unwrap_or(0);
         if let Ok(got) = r.state_entries_in(i, track, from..=to) {

@@ -100,6 +100,9 @@ A chain that ww_tape 0.17.0 to 0.35.0 wrote may hold stale keys. After a crash a
 The [[resume]] of a chain sees an older value there, and the next cut carries the newer one. It doesn't see a deleted
 key that was carried as live. An application that needs the deletion deletes the key again.
 
+[`ChainPieces::check_carries`] finds the stale keys of a chain at hand without writing to it, and the lookups by tick
+after it answer with the newer records.
+
 Resume and cut such a chain before its older pieces go: without them no reader can tell. [Carried records that may be
 stale](format.md#stale-carried-records) says what the resume compares.
 

@@ -57,6 +57,8 @@ mod keyed;
 mod keyed_carry;
 mod keyed_carry_torn;
 mod keyed_groups;
+mod keys_tick;
+mod keys_tick_model;
 mod lock;
 mod long_bundles;
 mod lost_close;

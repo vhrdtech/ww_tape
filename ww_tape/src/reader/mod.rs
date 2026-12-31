@@ -52,6 +52,7 @@ use crate::{
 mod grid;
 mod group_walk;
 mod index_loss;
+mod keys_tick;
 mod lost;
 mod pages;
 mod runs;
@@ -62,6 +63,10 @@ mod unlisted;
 mod verify;
 pub use grid::GridTile;
 pub use index_loss::IndexLoss;
+pub use keys_tick::{
+    CarryCheck, ChainPieces, ChainPiecesError, KeyPlace, KeyRead, KeysAtTick, KeysChanged, Missing,
+    MissingWhat, StaleKey,
+};
 pub use lost::LostStretch;
 pub use pages::IndexPage;
 pub use state::{
@@ -881,6 +886,8 @@ pub struct TapeReader<S> {
     /// [OpenOptions::check_payloads] as it applies to the source
     check_payloads: bool,
     pieces: Vec<PieceInfo>,
+    /// [OpenOptions::medium]
+    medium: Medium,
     /// [OpenOptions::state_read_max]
     state_read_max: u64,
     /// The pieces' state entries sorted, shared by the reader's lookups
@@ -913,6 +920,7 @@ impl<S: ByteSource> TapeReader<S> {
             front,
             check_payloads,
             pieces: Vec::new(),
+            medium: options.medium,
             state_read_max: options.state_read_max.get(),
             states: state::StateCache::new(crate::cap_usize(options.state_cache_max.get())),
         })

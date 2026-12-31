@@ -637,6 +637,25 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Docs: [Order clocks](docs/format.md#order-clocks), [Rows without a time](docs/clocks.md#rows-without-a-time).
 - Refs: TRACK-7 (the clock owner, on the same wire revision).
 
+### ✅ TRACK-19 keys-as-of-a-tick
+
+- `ChainPieces::keys_at_tick` lists every key of a keyed state track as of a tick, over the pieces of a chain. They
+  may lie in one tape or several.
+- `TapeReader::keys_at_tick` does so for one piece.
+- Each key comes with its record's place, tick and hash from the index alone; `ChainPieces::read` reads one value.
+- The answer names what it may lack (`KeysAtTick::missing`): pieces gone, damage, a head or a carry that doesn't read.
+- `is_whole` trusts nothing about the clock; `is_whole_if_rising` trusts the caller that its ticks never went back.
+- `known_from` gives the first tick that the pieces left after a removal answer for.
+- `ChainPieces::rising` stops reading at the first piece behind a later put.
+- `ChainPieces::keys_changed` lists the keys with a record between two ticks.
+- `ChainPieces::check_carries` finds the stale keys that ww_tape 0.17.0 to 0.35.0 could carry; the answers mend them.
+- Lives in: `ww_tape::reader::keys_tick`.
+- Tested: `keys_tick.rs`, `keys_tick_model.rs` (random chains, pieces removed, sectors lost, ticks that go back);
+  bench `keys_tick`.
+- Docs: [Every key as of a tick](docs/state.md#keys-as-of-a-tick),
+  [the rules](docs/format.md#keys-of-a-chain).
+- Refs: TRACK-8, TRACK-18.
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.

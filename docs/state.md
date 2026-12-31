@@ -142,6 +142,32 @@ $ cargo run -p example_settings
 --8<-- "docs/generated/settings_keys.txt"
 ```
 
+### Every key as of a tick {#keys-as-of-a-tick}
+
+An application may keep a document in a keyed track and show an earlier version of it. That version is every key with
+the value it had at a [[tick]]. The records behind that version may lie in several pieces. [`ChainPieces`] takes the pieces of a
+[[chain]] and answers for all of them:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/keys_tick.rs:version"
+```
+
+[`ChainPieces::keys_at_tick`] lists each live key with the place of its record and the hash of its key and value. The
+list comes from the index alone, so 2 versions compare without reading a value. [`ChainPieces::keys_changed`]
+lists the keys with a record between 2 ticks, which is less work than comparing 2 whole versions.
+
+An answer may lack a record, because a piece was removed or a sector was lost. It then names what it lacks in
+[`KeysAtTick::missing`], and is whole in one of two ways:
+
+- [`KeysAtTick::is_whole`] trusts nothing about the clock. A lost record may have had any tick.
+- [`KeysAtTick::is_whole_if_rising`] trusts you that the ticks of the track never went back. A record lost behind a
+  later tick than the one asked can't matter then. A clock that counts places in an order fits this.
+
+Only you know whether the clock rises. The ticks that do read prove nothing for the ones that don't.
+
+After older pieces are removed, [`KeysAtTick::known_from`] gives the first tick that the pieces left can answer for.
+[What a lookup over pieces reads](format.md#keys-of-a-chain) gives the rules.
+
 The keyed records go into blocks of their own kind, keyed puts. The index lists each record by its key, so a lookup
 reads only that key's records. [Keyed state tracks](format.md#keyed-state-tracks) gives the layout of a keyed item.
 

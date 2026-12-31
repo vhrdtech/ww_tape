@@ -2569,6 +2569,40 @@ Such a stretch is a gap a scan read past, or the bytes past a cut. Which stretch
 - `definitions_at`: those before the place, `u64::MAX` standing for the end of the piece;
 - `item_by_hash`: those after the record.
 
+#### Every key as of a tick, over a chain {#keys-of-a-chain}
+
+`ChainPieces::keys_at_tick` answers for all keys of a keyed track from the index of several pieces. It starts at the
+newest piece that carries the track's keys, with no record later than the tick in any piece before it. That piece is
+`KeysAtTick::from`. The page rows state those ticks, so finding the piece reads no entries.
+
+From there on, a key's record in force is the one of the largest tick up to the tick asked. Of equal ticks the last in
+the chain counts.
+
+Where ticks go back over a cut, the answer follows the carry. A cut carries each live key's last record, and a deletion
+isn't carried.
+
+`missing` names each part the answer lacks. `is_whole` is true only when there is none. `is_whole_if_rising` passes
+over a part that can't matter when the track's ticks never went back:
+
+| Where the part lies | It can't matter when |
+|---|---|
+| before the piece the answer starts at | a record after it, past the carry, is at or before the tick asked |
+| in or after that piece | a record before it is later than the tick asked |
+
+At the largest tick (`i64::MAX`) nothing before the piece the answer starts at can matter, whatever the ticks.
+In a file, bytes past the last block of a piece that belong to no piece count as such a part too, also blank ones.
+
+`known_from` rests on the same trust. It is the tick of the first record known to lie past the carry of the oldest
+piece held.
+
+The deletion mark of the index decides which keys are listed. `ChainPieces::read` reads one record and tells where the
+record says otherwise (`KeyRead::mark_differs`). `KeysAtTick::deleted` lists the keys marked deleted.
+
+Older writers could carry a [stale record](#stale-carried-records), so a lookup compares the carry it starts with to
+the piece before. `mended` names the keys it took from the piece before.
+Later cuts of such a chain carried the stale record on, which only a comparison of all pieces shows:
+`ChainPieces::check_carries` makes it once.
+
 The reader keeps the sorted entries in one cache over all pieces, at most `OpenOptions::state_cache_max` entries
 (`STATE_CACHE_MAX`, 2 Mi, by default). The piece used longest ago goes first. A piece with more state entries than
 the cache holds is sorted again for each lookup.

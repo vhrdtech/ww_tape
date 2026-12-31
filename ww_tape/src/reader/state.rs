@@ -158,7 +158,7 @@ impl StateCache {
 
 /// Which state entries of a piece an index sorts: the lists it reads.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Scope {
+pub(super) enum Scope {
     /// Every state entry.
     All,
     /// The definitions, the records of track 0.
@@ -423,7 +423,7 @@ impl StateIndex {
     }
 
     /// The entries of `slot` whose block starts before `before`, oldest first.
-    fn of_slot(
+    pub(super) fn of_slot(
         &self,
         slot: Slot,
         before: u64,
@@ -463,6 +463,27 @@ impl StateIndex {
         prefix: &[u8],
         before: u64,
     ) -> Vec<(KeyId, &(IndexEntry, StateEntry), bool)> {
+        let mut out: Vec<(KeyId, &(IndexEntry, StateEntry), bool)> = Vec::new();
+        for (key, found, sure) in self.keyed(track, prefix) {
+            if found.0.offset >= before {
+                continue;
+            }
+            match out.last_mut() {
+                // sorted by offset within a slot: a later one is newer
+                Some(last) if last.0 == key => last.1 = found,
+                _ => out.push((key, found, sure)),
+            }
+        }
+        out
+    }
+
+    /// The entries of `track`'s keys that may start with `prefix`, in key order, those of a key in file order, each
+    /// with whether the index alone decides the prefix.
+    pub(super) fn keyed<'x, 'p>(
+        &'x self,
+        track: TrackNum,
+        prefix: &'p [u8],
+    ) -> impl Iterator<Item = (KeyId, &'x (IndexEntry, StateEntry), bool)> + use<'x, 'p> {
         let mut head = [0u8; crate::KEY_HEAD_LEN];
         for (d, s) in head.iter_mut().zip(prefix) {
             *d = *s;
@@ -478,31 +499,29 @@ impl StateIndex {
         let key = |i: &usize| self.at(i).map(|(_, s)| s.slot);
         let lo = self.by_slot.partition_point(|i| key(i) < Some(from));
         let n = prefix.len().min(crate::KEY_HEAD_LEN);
-        let mut out: Vec<(KeyId, &(IndexEntry, StateEntry), bool)> = Vec::new();
-        for i in self.by_slot.get(lo..).unwrap_or_default() {
-            let Some(found) = self.at(i) else { continue };
-            let Slot::Keyed { track: t, key } = found.1.slot else {
-                break;
-            };
-            if t != track || key.head.get(..n) != prefix.get(..n) {
-                break;
-            }
-            let Some(sure) = key
-                .has_prefix(prefix)
-                .map_or(Some(false), |m| m.then_some(true))
-            else {
-                continue;
-            };
-            if found.0.offset >= before {
-                continue;
-            }
-            match out.last_mut() {
-                // sorted by offset within a slot: a later one is newer
-                Some(last) if last.0 == key => last.1 = found,
-                _ => out.push((key, found, sure)),
-            }
-        }
-        out
+        self.by_slot
+            .get(lo..)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|i| self.at(i))
+            .map_while(move |found| match found.1.slot {
+                Slot::Keyed { track: t, key }
+                    if t == track && key.head.get(..n) == prefix.get(..n) =>
+                {
+                    Some((key, found))
+                }
+                _ => None,
+            })
+            .filter_map(move |(key, found)| match key.has_prefix(prefix) {
+                Some(true) => Some((key, found, true)),
+                Some(false) => None,
+                None => Some((key, found, false)),
+            })
+    }
+
+    /// The entries in file order.
+    pub(super) fn entries(&self) -> &[(IndexEntry, StateEntry)] {
+        &self.entries
     }
 
     /// The definition slots with an entry whose block starts before `before`.
@@ -606,7 +625,7 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// Piece `i`'s state entries of `scope` sorted: from the reader's cache, or read from their lists, sorted and put
     /// there.
-    fn state_index(&self, i: usize, scope: Scope) -> R<Arc<StateIndex>, S> {
+    pub(super) fn state_index(&self, i: usize, scope: Scope) -> R<Arc<StateIndex>, S> {
         let p = self.piece(i)?;
         if let Some(ix) = self.states.get(p.start, scope) {
             return Ok(ix);
@@ -649,6 +668,10 @@ impl<S: ByteSource> TapeReader<S> {
     /// The record of `slot` in force at tick `tick` in piece `i`: of the slot's records, the one of the largest tick
     /// at most `tick`, of those the last in the file; an older one where that block doesn't read. A record of track
     /// 0 is at tick 0.
+    ///
+    /// It answers for this piece alone. In a piece after another, a record at a tick before the piece's first own put may
+    /// have been in force only in the pieces before, and [Lookup::is_whole] doesn't tell so:
+    /// [ChainPieces::keys_at_tick](super::ChainPieces::keys_at_tick) does, for a keyed track.
     ///
     /// Only pages whose rows reach `tick` are read ([Self::state_pages], [Self::definition_pages]), the newest
     /// first, until no page left can hold a newer record. Its `uncovered` stretches are those of the whole piece: a
@@ -1145,7 +1168,7 @@ impl<S: ByteSource> TapeReader<S> {
     /// or it follows another piece and its head's row of the track isn't marked [TrackStart::keys_carried]. A track
     /// without a row has no records before the piece, unless the head says the pieces before met bytes their writer
     /// couldn't read ([PieceHead::unlisted_keys_unknown](crate::piece::PieceHead::unlisted_keys_unknown)).
-    fn keys_not_carried(&self, i: usize, track: TrackNum) -> R<bool, S> {
+    pub(super) fn keys_not_carried(&self, i: usize, track: TrackNum) -> R<bool, S> {
         let piece = self.piece(i)?;
         let head = self.head_of(piece)?;
         if head.error.is_some() {
@@ -1172,7 +1195,7 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// Whether piece `p`, whose head didn't read, was begun without one: it starts with another good block.
-    fn is_headless(&self, p: &PieceInfo) -> R<bool, S> {
+    pub(super) fn is_headless(&self, p: &PieceInfo) -> R<bool, S> {
         let first = self.good_block(p.start, p.end)?;
         Ok(first.is_ok_and(|(b, _)| b.block().kind != crate::BlockKind::PieceHead))
     }
@@ -1188,7 +1211,11 @@ impl<S: ByteSource> TapeReader<S> {
     }
 
     /// The first of `candidates` (newest first) whose record reads and is the one its entry names.
-    fn first_good(&self, i: usize, candidates: &[&(IndexEntry, StateEntry)]) -> R<Lookup, S> {
+    pub(super) fn first_good(
+        &self,
+        i: usize,
+        candidates: &[&(IndexEntry, StateEntry)],
+    ) -> R<Lookup, S> {
         let wanted: BTreeSet<(Slot, ItemHash)> =
             candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect();
         let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);

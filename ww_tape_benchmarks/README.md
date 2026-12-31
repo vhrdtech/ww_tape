@@ -22,6 +22,7 @@ into `docs/bench/`:
 | `rf_core` | `just bench-rf-core` | the RF capture's writer and reader on one core, per codec |
 | `rf_chain` | `just bench-rf-chain` | the RF capture into a chain of piece files at full speed, then read back |
 | `carried` | `just bench-carried` | the definitions a piece carries for the tracks of its head, and the most a cut carries |
+| `keys_tick` | `just bench-keys-tick` | every key of a keyed track as of a tick, over 1 and 20 pieces, cold and warm; the keys changed in a range; values read |
 | `ethernet` | `just bench-ethernet` | a protocol analyser on both directions of a 10 Gbps link: receive queues a port, one mux or two, against the link; the link into a window in memory, the triage's speed and the bytes it keeps |
 | `wideband` | `just bench-wideband` | a wideband receiver at 1 GS/s in channels over one or several muxes, against its rate; one channel's overview read from its summaries; 250 MS/s into a window in memory, the triage's speed and the bytes it keeps |
 | `read_check` | `just bench-read-check` | `TapeReader::read_block` of chunks and records blocks in memory, payload CRCs checked and not |

@@ -121,6 +121,10 @@ bench-summaries *args:
 bench-tracks *args:
     cargo run -q --release -p ww_tape_benchmarks --bin tracks -- {{ args }}
 
+# ww_tape: every key of a keyed track as of a tick, over 1 and 20 pieces (TRACK-19); `just bench-keys-tick --help`
+bench-keys-tick *args:
+    cargo run -q --release -p ww_tape_benchmarks --bin keys_tick -- {{ args }}
+
 # ww_tape: the definitions a piece carries for the tracks of its head, per piece (TRACK-5); `just bench-carried --help`
 bench-carried *args:
     cargo run -q --release -p ww_tape_benchmarks --bin carried -- {{ args }}
