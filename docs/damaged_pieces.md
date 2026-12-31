@@ -124,6 +124,9 @@ definition, the [[layout]] or the producer once, after its head.
 The state lookups go by index entries. A damaged block where a scan stopped has no known kind and no entries. The
 lookups therefore take the newest record before it and report the stretch after it as uncovered by the index.
 
+Blank bytes at the end of a file held records that never reached the disk, or were lost with a sector. A lookup reports
+them as uncovered too. The next [[resume]] cuts zeros off and refuses 0xFF as damage.
+
 A writer that goes on over damage closes the piece later. The close then says that the index leaves bytes out, and a
 lookup in the closed piece reports them as uncovered in the same way. Readers of version 0.35.0 or older don't.
 

@@ -88,7 +88,8 @@ lock, so a crash leaves nothing behind.
 - a cut block;
 - a block whose seq goes back.
 
-Blank bytes at the end (all 0x00 or all 0xFF) are the end of the file, not damage. With `Recovery::Resync`, the reader
+Blank bytes at the end (all 0x00 or all 0xFF) are the end of the file, not damage. [State lookups](#state-lookups) name
+them, since bytes were written there. With `Recovery::Resync`, the reader
 reads on past damage instead.
 
 Track 0 can carry the producer's API bundles as [definitions](#definitions-on-track-0).
@@ -2569,6 +2570,15 @@ Such a stretch is a gap a scan read past, or the bytes past a cut. Which stretch
 - `definitions_at`: those before the place, `u64::MAX` standing for the end of the piece;
 - `item_by_hash`: those after the record.
 
+Blank bytes at the end of a file are such a stretch too, for a lookup that reaches the end of the piece. No writer
+reserves room in a file, so bytes written there are gone. The next resume cuts zeros off, and lookups are whole again.
+
+A file may show its new length before its new bytes. When the first new byte has come by the time of the lookup, a
+writer is at work, and the lookup names nothing.
+
+On a raw medium, blank space past the data names nothing. Open the image of a card with `Medium::Raw`, also when it
+lies in a file.
+
 #### Every key as of a tick, over a chain {#keys-of-a-chain}
 
 `ChainPieces::keys_at_tick` answers for all keys of a keyed track from the index of several pieces. It starts at the
@@ -2590,7 +2600,6 @@ over a part that can't matter when the track's ticks never went back:
 | in or after that piece | a record before it is later than the tick asked |
 
 At the largest tick (`i64::MAX`) nothing before the piece the answer starts at can matter, whatever the ticks.
-In a file, bytes past the last block of a piece that belong to no piece count as such a part too, also blank ones.
 
 `known_from` rests on the same trust. It is the tick of the first record known to lie past the carry of the oldest
 piece held.

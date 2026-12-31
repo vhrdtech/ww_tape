@@ -16,6 +16,7 @@
 //! Integration tests of ww_tape, through the public API.
 
 mod appends;
+mod blank_ends;
 mod book;
 mod book_frame;
 mod book_pages;
