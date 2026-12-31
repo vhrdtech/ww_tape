@@ -15,6 +15,9 @@
 //!   piece defines or its head carries it, no series or state track) leaves them out of its hash and its close row
 //!   is marked incomplete ([TrackRange::incomplete](crate::piece::TrackRange::incomplete)), as is the track of a
 //!   damaged chunk whose entry holds no unit hash;
+//! - junk may hold a record of any slot: no plain state item is known after it, none of a piece before is taken for
+//!   it, and the next put or use writes whatever lies near. A torn end behind a pad and an index block a good one
+//!   after it names hold none, and leave them known;
 //! - a checkpoint index block moves the indexer on as placing it did; in an aligned piece a checkpoint due after a
 //!   block waits for the next chunk, as it did.
 //!
@@ -1224,6 +1227,8 @@ impl<S: TapeSink> TapeWriter<S> {
         let start = base.map_or(0, |b| b.close_at);
         let mut hash = blake3::Hasher::new();
         let mut walked: Vec<Walk> = Vec::new();
+        // where the index blocks lie that the good index blocks after them name
+        let mut indexes = alloc::collections::BTreeSet::new();
         let mut pos = start;
         let tries = walk_piece(
             start,
@@ -1236,6 +1241,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 let (len, good) = match s {
                     Walked::Block(b) => {
                         hash_block(&mut hash, b, None);
+                        indexes.extend(index_before(b));
                         (wide(b.len()), true)
                     }
                     Walked::Raw(r) => {
@@ -1333,7 +1339,7 @@ impl<S: TapeSink> TapeWriter<S> {
                 if end > next_good.min(kept_bytes) {
                     continue;
                 }
-                w.replay_junk(&Step::junk(done, x), &mut buf)?;
+                w.replay_junk(&Step::junk(done, x), true, &mut buf)?;
                 buf.resize(len, 0);
                 w.sink
                     .read_at(x, &mut buf)
@@ -1342,7 +1348,12 @@ impl<S: TapeSink> TapeWriter<S> {
                 done = end;
             }
             if done < s.end() {
-                w.replay_junk(&Step::junk(done, s.end()), &mut buf)?;
+                // what a crash left of an append, and the pad behind it, was never part of the piece
+                let torn = pad::torn_and_padded(&w.sink, done, s.end(), &options.layout)?;
+                // nor does a damaged index block hold a record
+                let index = indexes.contains(&done)
+                    && header_step(&w.sink, done, s.end())?.is_some_and(|b| b.end() == s.end());
+                w.replay_junk(&Step::junk(done, s.end()), !torn && !index, &mut buf)?;
             }
         }
         // a group the replay leaves open is no group a reader takes whole
@@ -1529,6 +1540,7 @@ impl<S: TapeSink> TapeWriter<S> {
             if let crate::state::Slot::State { track } = s.slot {
                 self.kept.forget(track);
                 if let Some(key) = self.indexer.key_of(track, None) {
+                    self.kept.lose(track, key);
                     self.indexer.state_placed(key, track);
                 }
             }
@@ -1536,14 +1548,25 @@ impl<S: TapeSink> TapeWriter<S> {
         Ok(())
     }
 
-    /// Bytes no block or entry explains: hashed, placed, never listed.
-    fn replay_junk(&mut self, step: &Step, buf: &mut Vec<u8>) -> Result<(), WriteError<S::Error>> {
+    /// Bytes no block or entry explains: hashed, placed, never listed. Where they are `damage`, neither a torn end a
+    /// resume wrote on behind nor an index block, they may hold the newest record of any slot: no plain item is known until it is put again, and
+    /// the next put or use of a definition or an item writes it whatever lies near.
+    fn replay_junk(
+        &mut self,
+        step: &Step,
+        damage: bool,
+        buf: &mut Vec<u8>,
+    ) -> Result<(), WriteError<S::Error>> {
         let mut at = step.at;
         let end = step.end();
         if at < end {
             // bytes no block explains may hold keyed records of the tracks known so far, and the definitions and
             // keyed records of tracks the writer doesn't know
             let known: Vec<_> = self.indexer.known().collect();
+            if damage {
+                self.kept.lose_all(known.iter().copied());
+                self.near.clear();
+            }
             self.kept.all_keys_doubted(known);
             self.unlisted_doubted();
             self.group_damaged();
@@ -1712,6 +1735,15 @@ fn read_layout<S: TapeSink>(
         gap_max: u64::from(options.layout.gap_max.get()),
     };
     Ok((layout, p.cut, base))
+}
+
+/// Where the index block before the one in the good block `bytes` starts, when it is one and names one.
+fn index_before(bytes: &[u8]) -> Option<u64> {
+    if bytes.get(5).copied().map(BlockKind::from_u8) != Some(BlockKind::Index) {
+        return None;
+    }
+    let block = Block::read(bytes).ok()?;
+    IndexBlock::read(&block).ok()?.prev()
 }
 
 /// The block at `at` in `src` as its header says, when it ends by `end`.

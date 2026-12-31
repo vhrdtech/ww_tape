@@ -8,7 +8,7 @@
 
 use alloc::vec;
 
-use super::{torn_end, window_of};
+use super::{SECTOR_LEN, block_len, torn_end, window_of};
 use crate::reader::wide;
 use crate::sink::{TapeSink, sink_err};
 use crate::writer::WriteError;
@@ -162,10 +162,78 @@ pub(super) fn torn_end_padded<S: TapeSink>(
     size: u64,
     layout: &Layout,
 ) -> Result<Option<u64>, WriteError<S::Error>> {
-    let align = u64::from(layout.resume_align.get());
     if layout.gap_max.get() == 0 {
         return torn_end(src, from, size);
     }
+    let align = u64::from(layout.resume_align.get());
+    each_padded(src, from, size, align, |start, pad, _| {
+        torn_end(src, start, pad)
+    })
+}
+
+/// Whether the bytes of `src` from `from` to `to`, where a good block or the end of the piece follows, are torn ends a
+/// resume wrote on behind in a `layout` with gaps, each before its pad, and not damage. Where a block's last sectors
+/// read as a pad does (FFh, an erased flash) up to a block on a resume place, it is taken for damage.
+pub(super) fn torn_and_padded<S: TapeSink>(
+    src: &S,
+    from: u64,
+    to: u64,
+    layout: &Layout,
+) -> Result<bool, WriteError<S::Error>> {
+    let align = u64::from(layout.resume_align.get());
+    // a longer stretch is no gap, and stays unread here
+    if to.saturating_sub(from) > u64::from(layout.gap_max.get())
+        || to.checked_rem(align) != Some(0)
+        || pad_start(src, from, to)? == to
+    {
+        return Ok(false);
+    }
+    let damaged = each_padded(src, from, to, align, |start, pad, end| {
+        Ok(match torn_end(src, start, pad)? {
+            Some(at) => Some(at),
+            None => erased(src, start, pad, end)?.then_some(start),
+        })
+    })?;
+    Ok(damaged.is_none())
+}
+
+/// Whether the FFh bytes from `pad` to `to` in `src` may be erased sectors of a block rather than a pad behind the torn
+/// record of the bytes from `start`: they start on a sector of the file, and no record cut off there reaches past `to`.
+fn erased<S: TapeSink>(
+    src: &S,
+    start: u64,
+    pad: u64,
+    to: u64,
+) -> Result<bool, WriteError<S::Error>> {
+    if src.base().saturating_add(pad).checked_rem(SECTOR_LEN) != Some(0) {
+        return Ok(false);
+    }
+    let mut at = start;
+    while pad.saturating_sub(at) >= wide(HEADER_LEN) {
+        let mut header = [0u8; HEADER_LEN];
+        src.read_at(at, &mut header)
+            .map_err(sink_err("reading back a header before a pad"))?;
+        let Ok(len) = block_len(&header) else {
+            return Ok(true);
+        };
+        // a block is never empty
+        at = at.saturating_add(wide(len.max(1)));
+        if at > pad {
+            return Ok(at <= to);
+        }
+    }
+    Ok(true)
+}
+
+/// `judge` each stretch of the bytes of `src` from `from` to `size` up to its pad, given where it starts, where its pad
+/// starts and where the pad ends: at `size`, or at a multiple of `align` where a block starts. The first answer ends it.
+fn each_padded<S: TapeSink>(
+    src: &S,
+    from: u64,
+    size: u64,
+    align: u64,
+    mut judge: impl FnMut(u64, u64, u64) -> Result<Option<u64>, WriteError<S::Error>>,
+) -> Result<Option<u64>, WriteError<S::Error>> {
     let mut start = from;
     let mut window = window_of(size.saturating_sub(from));
     let most = window.len();
@@ -187,7 +255,7 @@ pub(super) fn torn_end_padded<S: TapeSink>(
                 && place.checked_rem(align) == Some(0)
                 && starts_block(src, place, size)?
             {
-                if let Some(offset) = torn_end(src, start, pad_start(src, start, place)?)? {
+                if let Some(offset) = judge(start, pad_start(src, start, place)?, place)? {
                     return Ok(Some(offset));
                 }
                 start = place;
@@ -195,5 +263,5 @@ pub(super) fn torn_end_padded<S: TapeSink>(
         }
         at = at.saturating_add(wide(n.max(1)));
     }
-    torn_end(src, start, pad_start(src, start, size)?)
+    judge(start, pad_start(src, start, size)?, size)
 }

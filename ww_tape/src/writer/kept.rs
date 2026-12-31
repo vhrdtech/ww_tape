@@ -235,6 +235,9 @@ pub(crate) struct Kept {
     /// The tracks whose keys are doubted for bytes no block explains: those the writer knew then, also when first
     /// seen later or brought by older keys ([Self::all_keys_doubted])
     doubted: BTreeSet<TrackIdent>,
+    /// The tracks whose newest plain item isn't known, a newer one than any kept before these lost: none of older items
+    /// is taken for it ([Self::after]) until one is placed
+    unknown: BTreeSet<TrackIdent>,
     /// The newest put of each state track's list of the pieces before, for the next piece's index
     /// ([PagePuts](crate::PagePuts)): set at a cut or read from a closed piece, never learned from a record
     puts: BTreeMap<ListKey, PutKey>,
@@ -255,6 +258,7 @@ impl Kept {
         let same = self.states.get(&number).filter(|s| s.hash == hash);
         let item: Arc<[u8]> = same.map_or_else(|| Arc::from(item), |s| s.item.clone());
         self.forget(number);
+        self.unknown.remove(&key);
         self.placed = self.placed.saturating_add(1);
         self.bytes = self.bytes.saturating_add(item.len());
         self.by_age.insert((self.placed, number));
@@ -283,7 +287,9 @@ impl Kept {
             let Some((_, oldest)) = self.by_age.first().copied() else {
                 break;
             };
-            self.forget(oldest);
+            if let Some(key) = self.states.get(&oldest).map(|s| s.key) {
+                self.lose(oldest, key);
+            }
         }
         if total(self) > bytes_max && self.gone_bytes > 0 {
             self.seal_keys();
@@ -449,7 +455,23 @@ impl Kept {
             .fold(0usize, |n, k| n.saturating_add(k.gone_bytes));
     }
 
-    /// Forget the item of track `number`: its newest record lies in a block that doesn't read.
+    /// The newest item of track `number`, standing for `key`, isn't known from here on: no older one is taken for it.
+    pub(crate) fn lose(&mut self, number: TrackNum, key: TrackIdent) {
+        self.forget(number);
+        self.unknown.insert(key);
+    }
+
+    /// The newest plain item of every track among `tracks`, the tracks the writer knows, and of every track with one
+    /// isn't known: bytes no block explains may hold a newer one ([Self::lose]).
+    pub(crate) fn lose_all(&mut self, tracks: impl IntoIterator<Item = TrackIdent>) {
+        self.unknown.extend(tracks);
+        self.unknown.extend(self.states.values().map(|s| s.key));
+        self.states.clear();
+        self.by_age.clear();
+        self.bytes = 0;
+    }
+
+    /// Forget the item of track `number`; an older one may be taken for it ([Self::lose] takes none).
     pub(crate) fn forget(&mut self, number: TrackNum) {
         if let Some(old) = self.states.remove(&number) {
             self.by_age.remove(&(old.placed, number));
@@ -463,12 +485,24 @@ impl Kept {
     }
 
     /// Go on after `older`, the items kept before these: each of them, oldest first, then each of these, at most
-    /// `bytes_max` bytes.
+    /// `bytes_max` bytes. An item of `older` isn't taken for a track whose newest item isn't known here.
     pub(crate) fn after(&mut self, mut older: Self, bytes_max: usize) {
         let mut out = Self::default();
         let mut newer = core::mem::take(self);
         out.keyed = core::mem::take(&mut newer.keyed);
         out.doubted = core::mem::take(&mut newer.doubted);
+        let mut unknown = core::mem::take(&mut newer.unknown);
+        let lost: alloc::vec::Vec<TrackNum> = older
+            .states
+            .iter()
+            .filter(|(_, s)| unknown.contains(&s.key))
+            .map(|(n, _)| *n)
+            .collect();
+        for n in lost {
+            older.forget(n);
+        }
+        unknown.append(&mut older.unknown);
+        out.unknown = unknown;
         out.keys_after(older.take_keys());
         for from in [older, newer] {
             for (_, n) in &from.by_age {

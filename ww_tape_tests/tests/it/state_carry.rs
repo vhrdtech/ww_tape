@@ -171,10 +171,16 @@ fn an_item_past_a_damaged_index_brings_back_no_older_one() {
     }
 }
 
-/// Give `chain` record blocks until its first piece in `mem` holds `n` checkpoints; `block` numbers them.
-fn to_checkpoint(chain: &mut PieceChain<MemPieces>, mem: &MemPieces, block: &mut u64, n: usize) {
+/// Give `chain` record blocks until its piece `key` in `mem` holds `n` checkpoints; `block` numbers them.
+fn to_checkpoint(
+    chain: &mut PieceChain<MemPieces>,
+    mem: &MemPieces,
+    key: u64,
+    block: &mut u64,
+    n: usize,
+) {
     let session = ww_tape::SessionTag::writable(0x6461_7461);
-    while blocks_of(&piece_bytes(mem, 0), ww_tape::BlockKind::Index).len() < n {
+    while blocks_of(&piece_bytes(mem, key), ww_tape::BlockKind::Index).len() < n {
         let tick = 100 + i64::try_from(*block).unwrap();
         let bytes = crate::pieces::records(ww_tape::BlockId::new(session, *block), tick);
         chain.adopt_block(&defs(), &bytes).unwrap();
@@ -192,9 +198,9 @@ fn an_item_between_damaged_checkpoints_brings_back_no_older_one() {
         let mut chain = PieceChain::create_on(mem.clone(), OWNER, 0, &[], checkpointed()).unwrap();
         let mut block = 0;
         put(&mut chain, 1, b"idle");
-        to_checkpoint(&mut chain, &mem, &mut block, 1);
+        to_checkpoint(&mut chain, &mem, 0, &mut block, 1);
         put(&mut chain, 2, b"run");
-        to_checkpoint(&mut chain, &mem, &mut block, 3);
+        to_checkpoint(&mut chain, &mem, 0, &mut block, 3);
         drop(chain);
         let bytes = piece_bytes(&mem, 0);
         let at = blocks_of(&bytes, ww_tape::BlockKind::Index);
@@ -214,4 +220,112 @@ fn an_item_between_damaged_checkpoints_brings_back_no_older_one() {
         );
         assert_eq!(unknown(&pieces), 0, "a block damaged: {damaged}");
     }
+}
+
+/// The tests' definitions, [PLAIN] labeled `label`.
+fn labeled(label: &'static str) -> ww_tape::Definitions {
+    let mut defs = defs();
+    let ww_tape::Describe::Track(t) = crate::definitions::state(PLAIN.get()) else {
+        unreachable!("state() gives a track")
+    };
+    let renamed = ww_tape::Describe::Track(ww_tape::TrackDef { label, ..t });
+    crate::definitions::hold(&mut defs, &[renamed]).unwrap();
+    defs
+}
+
+/// A chain left unclosed: "idle", three checkpoints with "run" and a new label of the track between the first two, in
+/// the first piece or after a cut that carries "idle".
+fn unclosed(cut: bool) -> MemPieces {
+    let mem = MemPieces::new();
+    let mut chain = PieceChain::create_on(mem.clone(), OWNER, 0, &[], checkpointed()).unwrap();
+    let mut block = 0;
+    put(&mut chain, 1, b"idle");
+    if cut {
+        chain.cut_now(&defs()).unwrap();
+    }
+    let key = u64::from(cut);
+    to_checkpoint(&mut chain, &mem, key, &mut block, 1);
+    assert!(chain.put(&labeled("renamed"), PLAIN, 2, b"run").unwrap());
+    to_checkpoint(&mut chain, &mem, key, &mut block, 3);
+    mem
+}
+
+/// The newest record in `slot` of the last piece of `mem`, and whether nothing newer can hide.
+fn newest(mem: &MemPieces, slot: Slot) -> (Option<ww_tape::reader::StateItem>, bool) {
+    let (_, bytes) = last_tape(mem);
+    let r = TapeReader::open(&bytes[..]).unwrap();
+    let found = r.state_at(r.pieces().len() - 1, slot, u64::MAX).unwrap();
+    let whole = found.is_whole();
+    (found.item, whole)
+}
+
+/// Each block of an unclosed piece damaged in turn, alone and with the checkpoint that lists it: a reader never gives
+/// an older item without telling of the damage, and the cut after a resume carries the newest item or none, never an
+/// older one. The older item and the older definition put again after the damage are written.
+#[test]
+fn a_damaged_block_of_an_unclosed_piece_brings_back_no_older_item() {
+    const ITEM: Slot = Slot::State { track: PLAIN };
+    const NAME: Slot = Slot::Track { number: PLAIN };
+    let (mut kept, mut lost, mut refused) = (0, 0, 0);
+    for (cut, unlisted) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mem = unclosed(cut);
+        let (key, bytes) = last_tape(&mem);
+        let checkpoints = blocks_of(&bytes, ww_tape::BlockKind::Index);
+        let run = usize::try_from(newest(&mem, ITEM).0.unwrap().offset).unwrap();
+        assert!(checkpoints[0] < run && run < checkpoints[1]);
+        let mut all = boundaries(&bytes);
+        all.pop();
+        for at in all {
+            let what = format!("cut: {cut}, unlisted: {unlisted}, block at {at}, run at {run}");
+            let damaged = || {
+                let mem = unclosed(cut);
+                flip(&mem, key, at + 33);
+                let lists = checkpoints.iter().find(|c| **c > at);
+                if let Some(c) = lists.filter(|_| unlisted) {
+                    flip(&mem, key, c + 40);
+                }
+                mem
+            };
+            let mem = damaged();
+            // a resume refuses a damaged piece head, and damage behind the newest checkpoint that reads
+            let resumed = PieceChain::resume_on(mem.clone(), OWNER, 0, checkpointed());
+            let Ok((mut chain, _)) = resumed else {
+                refused += 1;
+                continue;
+            };
+            let (found, whole) = newest(&mem, ITEM);
+            if found.is_none_or(|s| s.item != b"run") {
+                assert!(!whole, "an older item told as the newest: {what}");
+            }
+            chain.cut_now(&defs()).unwrap();
+            let pieces = chain.close().unwrap();
+            if let Some(item) = carried(&mem) {
+                assert_eq!(item, b"run", "{what}");
+                assert_eq!(unknown(&pieces), 0, "{what}");
+                kept += 1;
+            } else {
+                assert!(at >= run, "damage before the newest item: {what}");
+                assert_eq!(unknown(&pieces), 1, "{what}");
+                lost += 1;
+            }
+
+            let mem = damaged();
+            let (mut chain, _) =
+                PieceChain::resume_on(mem.clone(), OWNER, 0, checkpointed()).unwrap();
+            assert!(chain.put(&defs(), PLAIN, 3, b"idle").unwrap(), "{what}");
+            let (item, _) = newest(&mem, ITEM);
+            assert_eq!(item.unwrap().item, b"idle", "{what}");
+            let (name, _) = newest(&mem, NAME);
+            let name = name.unwrap().item;
+            let renamed = name.windows(7).any(|w| w == b"renamed");
+            assert!(!renamed, "the label put last isn't the newest: {what}");
+            chain.cut_now(&defs()).unwrap();
+            let pieces = chain.close().unwrap();
+            assert_eq!(carried(&mem).as_deref(), Some(&b"idle"[..]), "{what}");
+            assert_eq!(unknown(&pieces), 0, "{what}");
+        }
+    }
+    eprintln!("kept {kept}, lost {lost}, refused {refused}");
+    assert!(kept > 0, "no damage left the item known");
+    assert!(lost > 2, "no damage hid the item");
 }

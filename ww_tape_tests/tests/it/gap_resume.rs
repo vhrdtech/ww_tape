@@ -297,6 +297,40 @@ fn a_resume_that_cannot_cut_goes_on_past_the_torn_end() {
     }
 }
 
+/// A torn end behind a pad was never part of the piece: the state item before it stays known to each resume, so the
+/// same item put again is no new record. Where the torn record stops on a sector and would have ended within the pad,
+/// the pad may be its erased sectors: the item is then unknown and put again.
+#[test]
+fn a_state_item_stays_known_past_a_pad() {
+    let (defs, track) = (defs(), TrackNum::new(11));
+    for layout in layouts() {
+        for on_sector in [false, true] {
+            let what = format!("{layout:?}, torn on a sector: {on_sector}");
+            let mut w = begin(layout);
+            let tape = w.sink().tape();
+            write(&mut w, [1]);
+            assert!(w.put(&defs, track, 1, &[7; 40]).unwrap(), "{what}");
+            let from = tape.held().unwrap();
+            w.put(&defs, TrackNum::new(12), 2, &[8; 1500]).unwrap();
+            let end = tape.held().unwrap();
+            let sector = from.next_multiple_of(512) + 512;
+            assert!(sector + 9 < end, "{what}");
+            let cut = usize::try_from(sector).unwrap() + if on_sector { 0 } else { 9 };
+            let bytes = tape.to_vec().unwrap();
+            let (mut w, resumed) = resume_refusing(&bytes[..cut], layout).unwrap();
+            // a record longer than the bytes up to where the writer goes on was cut off
+            let erased = on_sector && end <= resumed.padded_to.unwrap();
+            write(&mut w, [2]);
+            let bytes = crashed(&w);
+            let (mut again, _) = resume_refusing(&bytes, layout).unwrap();
+            for w in [&mut w, &mut again] {
+                let written = w.put(&defs, track, 3, &[7; 40]).unwrap();
+                assert_eq!(written, erased, "{what}");
+            }
+        }
+    }
+}
+
 /// Every how many cuts of a sweep the resumed writer goes far ([goes_on]): a prime, so the cuts meet every offset in
 /// a sector and each shard its share.
 const FAR: usize = 7;

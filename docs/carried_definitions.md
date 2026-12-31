@@ -68,6 +68,7 @@ The writer keeps the newest item of each state track for this, learned from ever
 | a chain resumes | learns the items of the piece it resumes, and from the pieces before it those that piece lacks |
 | the newest record of a state track does not read at a resume | carries no older item for it |
 | a cut finds no item for a state track | carries its definition alone, counted in `Closed::states_unknown`; the next put writes the item |
+| a resume meets damage that no checkpoint lists | takes no state item from before it: each counts in `Closed::states_unknown` until it is put again |
 
 `just bench-carried` measures what a carried state costs in two chains:
 
