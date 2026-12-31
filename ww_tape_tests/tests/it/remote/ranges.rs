@@ -147,6 +147,32 @@ const APART: [Range<u64>; 3] = [
     3 * BLOCK + 7..3 * BLOCK + 2000,
 ];
 
+/// A question whether bytes are here fetches nothing, is true of exactly the ranges that came, and false past the end.
+#[test]
+fn asking_what_is_here_fetches_nothing() {
+    let bytes = small(80);
+    let dir = scratch("remote_is_here");
+    let home = Home::of("a", &bytes);
+    let link = Many::new(&home, RANGES_MAX);
+    let folder = link.open(&dir, 1 << 30);
+    let file = folder.file("a", WAIT).unwrap();
+    let asked = BLOCK - 100..BLOCK + 100;
+    let before = link.requests().len();
+    assert!(!file.is_here(asked.clone()));
+    assert_eq!(link.requests().len(), before, "it asks for nothing");
+
+    fetch_all(&folder, "a", &bytes, std::slice::from_ref(&asked));
+    let after = link.requests().len();
+    assert!(file.is_here(asked.clone()), "over the edge of two parts");
+    assert!(!file.is_here(asked.start - 1..asked.end));
+    assert!(!file.is_here(asked.start..asked.end + 1));
+    let len = bytes.len() as u64;
+    assert!(!file.is_here(len - 1..len + 1), "past the end");
+    assert_eq!(link.requests().len(), after, "it asks for nothing");
+    drop((file, folder));
+    remove(&dir);
+}
+
 #[test]
 fn many_ranges_come_in_one_request_and_stay() {
     let bytes = small(80);

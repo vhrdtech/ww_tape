@@ -164,6 +164,13 @@ impl RemoteFile {
         Ok(false)
     }
 
+    /// Whether the bytes `range` are here, in memory or in this machine's cache. It asks for nothing and never waits for the
+    /// transport; false past the length shown. For a reader that takes a coarser answer where they aren't.
+    pub fn is_here(&self, range: Range<u64>) -> bool {
+        self.check_end(range.end).is_ok()
+            && parts(range).all(|part| self.shared().is_here(&self.open, &part))
+    }
+
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.open.shared
     }

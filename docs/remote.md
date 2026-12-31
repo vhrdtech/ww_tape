@@ -67,7 +67,8 @@ these bytes are here.
 The crate fetches parts of 256 KiB, which suits a reader that goes through a file in order. An [[index]] often names a
 few short blocks far apart instead, and a whole part for each of them is mostly bytes that nobody reads.
 [`RemoteFile::ask_ranges`] takes those places before the reads. It fetches exactly these bytes, and the reads that
-follow wait for them or give `NotHere`, without asking for a whole part.
+follow wait for them or give `NotHere`, without asking for a whole part. [`RemoteFile::is_here`] says whether bytes are
+on this machine and asks for nothing, for a reader that can draw a coarser answer meanwhile.
 
 A transport that can put many ranges in one request says how many with `ranges_max` and brings them with
 `fetch_ranges`. The number is asked before each request, so an application can wait until the home says which version

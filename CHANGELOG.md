@@ -9,6 +9,7 @@ benchmarks, golden files and book pages.
 ### Features
 
 - `RemoteFile::ask_ranges` fetches exact ranges, many in one request with `Transport::fetch_ranges` and `ranges_max` (READ-14).
+- `RemoteFile::is_here` says whether bytes are on this machine, without asking for them or waiting (READ-14).
 - `RemoteStats::awaited` gives the bytes that reads and views ask for now and that have not come yet (READ-14).
 - `check_ranges` checks a request for ranges at the home: count, bytes, order and end (READ-14).
 - `BlockCache` keeps exact ranges beside its blocks; older versions share the directory and ignore them (FS-6).
