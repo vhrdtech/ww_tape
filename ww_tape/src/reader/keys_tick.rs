@@ -28,7 +28,7 @@ use crate::piece::{OwnerId, PieceId};
 use crate::state::{ItemHash, KeyId, Slot};
 use shrink_wrap::prelude::DeserializeShrinkWrap;
 
-use crate::{Describe, FLAG_GROUP, FLAG_WITH_NEXT, Medium, TrackId, TrackNum};
+use crate::{Describe, FLAG_GROUP, FLAG_WITH_NEXT, TrackId, TrackNum};
 
 /// The pieces of one chain, oldest first, for the lookups that need more than one of them.
 ///
@@ -586,13 +586,7 @@ impl<S: ByteSource> Track<'_, '_, S> {
     fn holes(&self) -> R<Vec<Hole>, S> {
         let mut holes = self.gaps.clone();
         for (n, p) in self.chain.pieces.iter().enumerate() {
-            let mut lacks = p.reader.uncovered(p.reader.piece(p.i)?, 0..u64::MAX)?;
-            if let Some(past) = p.reader.unread_past(p.i)?
-                && lacks.last().is_none_or(|l| l.end != u64::MAX)
-            {
-                lacks.push(past);
-            }
-            for range in lacks {
+            for range in p.reader.uncovered(p.reader.piece(p.i)?, 0..u64::MAX)? {
                 holes.push(Hole {
                     at: (n, range.start.saturating_add(1)),
                     what: MissingWhat::Uncovered { piece: n, range },
@@ -1083,16 +1077,6 @@ impl<S: ByteSource> TapeReader<S> {
             Some(t) => t.keys_at_tick(None, prefix, tick),
             None => Err(ReadError::NoPiece(i)),
         }
-    }
-
-    /// The bytes of a file past piece `i` that belong to no piece: they may have held puts appended to it, also where
-    /// they are blank. None on a raw medium, whose bytes past the data are old or blank.
-    fn unread_past(&self, i: usize) -> R<Option<Range<u64>>, S> {
-        let p = self.piece(i)?;
-        let next = i.checked_add(1).and_then(|n| self.pieces.get(n));
-        let to = next.map_or(self.len, |n| n.start);
-        let end = p.end.saturating_sub(p.start);
-        Ok((self.medium == Medium::File && p.end < to).then_some(end..u64::MAX))
     }
 
     fn links(&self, i: usize) -> R<(Held<'_, S>, Links), S> {

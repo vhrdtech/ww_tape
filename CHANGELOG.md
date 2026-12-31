@@ -41,6 +41,7 @@ benchmarks, golden files and book pages.
 - `PieceChain::remove` first cuts when 0.35.0 or older closed the last piece without its keys (TRACK-8).
 - A chain's resume mends stale keys that 0.17.0 to 0.35.0 carried, from the piece before (TRACK-8).
 - `keys_at` no longer calls the keys of a later piece whole when its head is lost (TRACK-8).
+- Lookups name the blank end of a file in `uncovered`; they called the older value before it whole (TRACK-5, TRACK-8).
 - A close or cut writes the first copies due; a piece of one long chunk held each definition once (TRACK-12).
 
 ### Changed

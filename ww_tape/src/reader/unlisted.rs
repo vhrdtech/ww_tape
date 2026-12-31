@@ -8,11 +8,11 @@ use core::cell::RefCell;
 use core::ops::Range;
 
 use super::{ByteSource, Found, PieceInfo, R, ReadError, TapeReader, since, wide};
-use crate::HEADER_LEN;
 use crate::piece::named::NamedBlocks;
 use crate::piece::{Walked, walk_piece};
 use crate::sink::TapeSink;
 use crate::writer::resume::torn_and_padded;
+use crate::{HEADER_LEN, Medium};
 
 impl PieceInfo {
     /// The stretches of the piece its writer couldn't read, as [Self::gaps] gives a scan's, once a lookup looked for
@@ -25,14 +25,42 @@ impl PieceInfo {
 impl<S: ByteSource> TapeReader<S> {
     /// The stretches of `stretch` (offsets in piece `p`) no lookup sees: those `p`'s index doesn't cover
     /// ([super::state::uncovered]), among them what its writer couldn't read, looked for once and only where its close
-    /// says there is such.
+    /// says there is such, and the bytes past it that no piece holds ([Self::blank_past]).
     pub(super) fn uncovered(&self, p: &PieceInfo, stretch: Range<u64>) -> R<Vec<Range<u64>>, S> {
         if p.unlisted.0.get().is_none() {
             let found = self.find_unlisted(p)?;
             // another lookup may have put the same there meanwhile
             let _held = p.unlisted.0.set(found);
         }
-        Ok(super::state::uncovered(p, stretch))
+        let to_end = stretch.end == u64::MAX;
+        let from = stretch.start;
+        let mut out = super::state::uncovered(p, stretch);
+        if to_end && let Some(past) = self.blank_past(p)? {
+            out.push(past.start.max(from)..past.end);
+        }
+        Ok(out)
+    }
+
+    /// The bytes of a file past the end of `p` that no piece holds and no scan stopped at ([PieceInfo::cut]): blank
+    /// ones. No writer reserves room in a file, so bytes written there are gone: a sector lost, or a power cut before
+    /// they reached the disk. None on a raw medium, blank past its data.
+    ///
+    /// A file may show its new length before its new bytes. Where the first of them has come since the reader opened,
+    /// a writer is at work, and the reader sees the piece as it was before that write.
+    fn blank_past(&self, p: &PieceInfo) -> R<Option<Range<u64>>, S> {
+        if self.medium == Medium::Raw || p.cut.is_some() {
+            return Ok(None);
+        }
+        let next = self.pieces.partition_point(|n| n.start <= p.start);
+        let next = self.pieces.get(next).map(|n| n.start);
+        if p.end >= next.unwrap_or(self.len) {
+            return Ok(None);
+        }
+        let written_now = || Ok(!self.read(p.end, 1)?.iter().all(|b| crate::is_blank(*b)));
+        if next.is_none() && written_now()? {
+            return Ok(None);
+        }
+        Ok(Some(since(p.end, p.start)..u64::MAX))
     }
 
     /// The stretches of `p` up to its close that neither the index lists nor a good block explains, where that close says

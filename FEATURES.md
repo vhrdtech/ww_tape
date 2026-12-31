@@ -52,7 +52,8 @@ The bytes of blocks, records, chunks, sessions and the index, in the crate `ww_t
 - Tested: golden files `v1.hex`, `v1-coded.hex`; tests cut and flip every byte; fuzz targets `tape-reader`,
   `tape-reader-hostile`, `tape-records-hostile`.
 - Docs: [Blocks](docs/blocks.md#blocks).
-- Open: preallocating piece files.
+- Open: preallocating piece files. The tape must then state its reserved room, for lookups take a blank end of a file
+  for lost bytes.
 - Refs: TR-14 (WireWeaver's link tap), eventfull CORE-19.
 
 ### ✅ FMT-3 chunk-blocks · `v0.5`
