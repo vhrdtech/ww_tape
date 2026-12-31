@@ -1090,12 +1090,16 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - `Reading::Wait` fetches what is not here and waits up to a deadline; it goes on trying while the link is down.
 - `Reading::Present` never waits for the transport: it gives `NotHere` with the range and asks in the background.
 - What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
+- `RemoteFile::ask_ranges` fetches exactly the places named, many in one request where `Transport::ranges_max` says so.
+- The default is one range a request: near ones are joined, so there are no more requests than for whole blocks.
+- An answer is checked for the number of ranges and the length of each before a byte is kept.
+- `check_ranges` is the home's check of a request: at most 1024 ranges, 4 MiB, in order, inside the final length.
 - A new length is shown once its bytes are here, and only the new bytes are fetched.
 - A replaced file is a new `Generation`; the old one reads on as far as it is here.
 - A `RemoteFolder` opens while the other machine is not reached, from the list of files kept in the cache.
 - What was read before still reads then, at the length up to which it was read.
 - Lives in: `ww_tape_remote`.
-- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
+- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `ranges.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
 - Docs: [Tapes on another machine](docs/remote.md).
 
 ### ✅ READ-15 follow-and-map-remote
@@ -1167,12 +1171,14 @@ Everything that names a path, in the crate `ww_tape_fs`.
   holds a BLAKE3 hash and a length per block.
 - A block is here only where its hash says so. After a crash between the two files, a cut or a changed byte it is
   fetched again, never read as zeros.
-- One limit per directory counts the blocks kept. The file used longest ago goes first, a replaced one before it, and an
+- Exact ranges lie in the same sparse file, each with a hash in a third file, `ranges`; 65,536 of a file at most.
+- A range never marks its block as kept, so a version without ranges fetches the block and reads no hole.
+- One limit per directory counts the blocks and ranges kept. The file used longest ago goes first, a replaced one before it, and an
   open one never.
 - Several processes share a directory: one keeps the blocks of a file, the others read what is there.
 - `ww_tape_fs::positional` holds the reads and writes at an offset that the cache shares with `FileSink`.
 - Lives in: `ww_tape_remote::cache`, `ww_tape_fs::positional`.
-- Tested: `ww_tape_tests/tests/it/remote/` (`cache.rs`, `crashes.rs`, `eviction.rs`).
+- Tested: `ww_tape_tests/tests/it/remote/` (`cache.rs`, `ranges.rs`, `crashes.rs`, `eviction.rs`).
 - Docs: [What is on the disk](docs/remote.md#what-is-on-the-disk).
 - Open: on Windows the block file is not marked sparse, so it may take more disk than the limit.
 

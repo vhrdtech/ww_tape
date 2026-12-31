@@ -12,6 +12,7 @@ mod growth;
 mod home;
 mod mapped;
 mod offline;
+mod ranges;
 mod reads;
 
 use std::num::NonZeroUsize;

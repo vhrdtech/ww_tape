@@ -3,6 +3,8 @@
 //! Everything in here is memory work. No call of it touches the disk or the transport, so a caller that takes the lock
 //! never waits for either.
 
+mod ranges;
+
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Weak};
@@ -11,7 +13,12 @@ use std::time::Instant;
 use crate::blocks::{BLOCK, len_in, wide};
 use crate::cache::list::ReadHere;
 use crate::folder::{FileStatus, News, OpenFile, RemoteStats, Standing};
+use crate::pieces::Pieces;
 use crate::transport::{Generation, ListedFile, Listing, TransportError};
+
+pub(crate) use ranges::Came;
+pub use ranges::HELD_RANGES_LEN_MAX;
+use ranges::RangeWant;
 
 /// The most blocks held in memory because the cache doesn't keep them, 32 MiB: those of a file another process keeps,
 /// or of a cache with no room. The blocks a waiting reader is about to take come on top.
@@ -74,6 +81,10 @@ struct FileState {
     home_len: u64,
     home_closed: bool,
     known: BTreeMap<u64, Known>,
+    /// The exact ranges here.
+    pieces: Pieces,
+    /// The records of ranges before this one were taken in.
+    records_read: u64,
     growth: Option<Growth>,
     /// The home will not give this file's bytes: asked again only after its next listing.
     stopped: Option<TransportError>,
@@ -95,8 +106,18 @@ pub(crate) enum Place {
     Missing,
 }
 
+/// What to fetch of one file.
+pub(crate) enum Job {
+    Blocks(BlocksJob),
+    /// Exact ranges, in order, in one request.
+    Ranges {
+        file: Arc<OpenFile>,
+        ranges: Vec<core::ops::Range<u64>>,
+    },
+}
+
 /// Blocks of one file to fetch.
-pub(crate) struct Job {
+pub(crate) struct BlocksJob {
     pub(crate) file: Arc<OpenFile>,
     pub(crate) blocks: core::ops::Range<u64>,
     /// The final length at the home when the job was taken.
@@ -106,11 +127,16 @@ pub(crate) struct Job {
 pub(crate) struct State {
     files: BTreeMap<FileNo, FileState>,
     wants: BTreeMap<Key, Want>,
+    /// The exact ranges asked for, by their start.
+    range_wants: BTreeMap<(FileNo, u64), RangeWant>,
     /// The waiting readers of each block.
     waiting: BTreeMap<Key, usize>,
     memory: BTreeMap<Key, InMemory>,
     /// The blocks in memory that nobody waits for and the cache lacks, the oldest first.
     spare: VecDeque<Key>,
+    /// The exact ranges in memory alone, the oldest first, and their bytes together.
+    spare_ranges: VecDeque<(FileNo, core::ops::Range<u64>)>,
+    spare_ranges_len: u64,
     pub(crate) listing: Arc<Listing>,
     /// The home has not listed its files yet, for this reason: `listing` is the one kept in the cache.
     unlisted: Option<TransportError>,
@@ -135,9 +161,12 @@ impl State {
         Self {
             files: BTreeMap::new(),
             wants: BTreeMap::new(),
+            range_wants: BTreeMap::new(),
             waiting: BTreeMap::new(),
             memory: BTreeMap::new(),
             spare: VecDeque::new(),
+            spare_ranges: VecDeque::new(),
+            spare_ranges_len: 0,
             listing: Arc::new(listing),
             unlisted: None,
             read_here: ReadHere::new(),
@@ -249,6 +278,8 @@ impl State {
                 home_len: len,
                 home_closed: closed,
                 known: BTreeMap::new(),
+                pieces: Pieces::default(),
+                records_read: 0,
                 growth: None,
                 stopped: None,
             },
@@ -265,6 +296,7 @@ impl State {
         self.waiting.retain(|k, _| k.0 != no);
         self.memory.retain(|k, _| k.0 != no);
         self.spare.retain(|k| k.0 != no);
+        self.close_ranges(no);
         self.files
             .remove(&no)
             .is_some_and(|f| f.status.standing != Standing::Current)
@@ -347,6 +379,7 @@ impl State {
     pub(crate) fn forget_all(&mut self, no: FileNo) {
         if let Some(file) = self.files.get_mut(&no) {
             file.known.clear();
+            file.pieces.uncheck();
         }
     }
 
@@ -395,6 +428,7 @@ impl State {
         let waiting = &self.waiting;
         self.wants
             .retain(|k, w| w.taken || w.growth || !w.views.is_empty() || waiting.contains_key(k));
+        self.drop_unwanted_ranges();
     }
 
     /// The view `view` wants nothing it asked for before.
@@ -402,6 +436,7 @@ impl State {
         for want in self.wants.values_mut() {
             want.views.remove(&view);
         }
+        self.drop_ranges_of(view);
         self.drop_unwanted();
     }
 
@@ -458,16 +493,27 @@ impl State {
     }
 
     /// The next blocks to fetch, at most `blocks_max` neighbours: what a view shows now first, the newest ask before
-    /// the older ones; then what readers wait for, in the order they asked; then growth.
-    pub(crate) fn take_job(&mut self, blocks_max: u64) -> Option<Job> {
+    /// the older ones; then what readers wait for, in the order they asked; then growth. Or exact ranges, at most
+    /// `ranges_max`, when a view asked for them last.
+    pub(crate) fn take_job(&mut self, blocks_max: u64, ranges_max: usize) -> Option<Job> {
         loop {
-            let (no, first) = self
+            let block = self
                 .wants
                 .iter()
                 .filter(|(_, w)| !w.taken)
                 .map(|(key, w)| (self.rank(key, w), *key))
-                .min()?
-                .1;
+                .min();
+            let range = self.first_range();
+            if let Some((rank, key)) = range
+                && block.is_none_or(|(before, _)| rank < before)
+            {
+                let len_max = blocks_max.saturating_mul(BLOCK);
+                match self.take_ranges(key, ranges_max, len_max) {
+                    Some(job) => return Some(job),
+                    None => continue,
+                }
+            }
+            let (_, (no, first)) = block?;
             let file = self.files.get(&no);
             let Some((file, home_len)) = file.and_then(|f| Some((f.open.upgrade()?, f.home_len)))
             else {
@@ -482,11 +528,11 @@ impl State {
                 want.taken = true;
                 end = end.saturating_add(1);
             }
-            return Some(Job {
+            return Some(Job::Blocks(BlocksJob {
                 file,
                 blocks: first..end,
                 home_len,
-            });
+            }));
         }
     }
 
@@ -542,7 +588,7 @@ impl State {
     }
 
     /// A request for `blocks` brought nothing.
-    pub(crate) fn failed(
+    pub(crate) fn blocks_failed(
         &mut self,
         no: FileNo,
         blocks: core::ops::Range<u64>,
@@ -554,10 +600,28 @@ impl State {
                 want.taken = false;
             }
         }
+        self.failed(no, error, until);
+    }
+
+    /// A request for the exact `ranges` brought nothing.
+    pub(crate) fn job_ranges_failed(
+        &mut self,
+        no: FileNo,
+        ranges: &[core::ops::Range<u64>],
+        error: TransportError,
+        until: Instant,
+    ) {
+        self.ranges_failed(no, ranges);
+        self.failed(no, error, until);
+    }
+
+    /// A request for bytes of file `no` failed with `error`.
+    fn failed(&mut self, no: FileNo, error: TransportError, until: Instant) {
         if error.passes() {
             self.link_down(error, until);
         } else {
             self.wants.retain(|k, _| k.0 != no);
+            self.drop_ranges_of_file(no);
             if let Some(file) = self.files.get_mut(&no) {
                 file.stopped = Some(error);
                 file.growth = None;
@@ -566,6 +630,15 @@ impl State {
             self.arrived_something();
         }
         self.drop_unwanted();
+    }
+
+    /// The transport brought `len` bytes in one request, of `ranges` exact ranges or of blocks.
+    pub(crate) fn answered(&mut self, len: u64, ranges: u64) {
+        self.link_up();
+        let stats = &mut self.stats;
+        stats.requests = stats.requests.saturating_add(1);
+        stats.ranges = stats.ranges.saturating_add(ranges);
+        stats.fetched = exact_units::Bytes::new(stats.fetched.get().saturating_add(len));
     }
 
     // the home

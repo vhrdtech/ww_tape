@@ -49,6 +49,14 @@ pub(crate) struct Part {
     pub(crate) at: Range<usize>,
 }
 
+impl Part {
+    /// The bytes wanted, from the file's start.
+    pub(crate) fn bytes(&self) -> Range<u64> {
+        let origin = start_of(self.block);
+        origin.saturating_add(wide(self.within.start))..origin.saturating_add(wide(self.within.end))
+    }
+}
+
 /// `range` cut at the blocks' borders, in order.
 pub(crate) fn parts(range: Range<u64>) -> impl Iterator<Item = Part> {
     of_range(&range).map(move |block| {

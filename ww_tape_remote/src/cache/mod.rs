@@ -7,6 +7,7 @@
 //! <64 hex digits>/ one generation of one file, named by a hash of who has it, its name and its generation
 //!     blocks       the file's bytes at their own offsets, sparse
 //!     hashes       a header, then a record per block: its BLAKE3 hash and its length
+//!     ranges       a header, then a record per exact range: where it lies and its hash ([ranges])
 //!     open.lock    shared by whoever has the file open; an eviction takes it alone, or passes the file over
 //!     write.lock   held by the one that keeps new blocks
 //! ```
@@ -16,12 +17,13 @@
 //! is fetched again. The hash covers the file's id, the block's number and its length too, so a record never vouches
 //! for another place.
 //!
-//! **The limit** counts the bytes of the blocks kept, not the length of a sparse file. A block that would pass it
+//! **The limit** counts the bytes of the blocks and ranges kept, not the length of a sparse file. A block that would pass it
 //! first evicts whole files, the one used longest ago first, and never one that is open in any process. When only
 //! open files are left, the block isn't kept. Uses are numbered, so no clock decides the order.
 
 pub(crate) mod entry;
 pub(crate) mod list;
+pub(crate) mod ranges;
 
 use core::fmt;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -343,6 +345,7 @@ fn count(dir: PathBuf) -> Found {
         kept: 0,
         last_use: 0,
     };
+    found.kept = ranges::count(&found.dir.join(ranges::RANGES));
     let Ok(file) = File::open(found.dir.join(entry::HASHES)) else {
         return found;
     };

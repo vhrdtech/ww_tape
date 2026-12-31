@@ -31,7 +31,7 @@ impl Files {
 
 /// What a crash between `before` and `after` may leave of a file: either one, `after` up to the middle of what
 /// changed, and `after`'s length with zeros for what changed.
-fn torn(before: &[u8], after: &[u8]) -> [Vec<u8>; 4] {
+pub(super) fn torn(before: &[u8], after: &[u8]) -> [Vec<u8>; 4] {
     let old = |k: usize| before.get(k).copied();
     let changed: Vec<usize> = (0..after.len())
         .filter(|&k| old(k) != Some(after[k]))

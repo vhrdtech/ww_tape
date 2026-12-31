@@ -12,11 +12,14 @@ use exact_units::Bytes;
 use crate::blocks::{BLOCK, Part, len_in, narrow, start_of, wide};
 use crate::cache::BlockCache;
 use crate::cache::entry::{Entry, Loaded, Stored};
+use crate::cache::ranges::Kept;
 use crate::error::RemoteError;
 use crate::file::{Reading, RemoteFile};
-use crate::state::{FileNo, Job, Place, State};
+use crate::pieces::Held;
+use crate::state::{BlocksJob, Came, FileNo, Job, Place, State};
 use crate::transport::{
-    ChangeMark, Generation, Listing, Transport, TransportError, fetch, guarded,
+    ChangeMark, Generation, Listing, Transport, TransportError, fetch, fetch_ranges, guarded,
+    ranges_max,
 };
 
 /// What is told as it happens ([RemoteOptions::on_news]).
@@ -99,9 +102,11 @@ pub struct RemoteStats {
     pub fetched: Bytes<u64>,
     /// Requests the transport answered with bytes.
     pub requests: u64,
+    /// Exact ranges in those requests ([RemoteFile::ask_ranges]).
+    pub ranges: u64,
     /// Blocks of the cache that did not match their hash and were taken as not there.
     pub damaged: u64,
-    /// Blocks fetched that the cache didn't keep: no room, a disk that refused, or a file another process keeps.
+    /// Blocks and exact ranges fetched that the cache didn't keep: no room, a disk that refused, or a file another process keeps.
     pub not_kept: u64,
 }
 
@@ -242,7 +247,9 @@ impl RemoteFolder {
                 entry: shared.cache.entry(scope, name, &listed.generation)?,
                 shared: shared.clone(),
             });
-            shared.with(|s| s.add(&fresh, listed.len, listed.closed))
+            let open = shared.with(|s| s.add(&fresh, listed.len, listed.closed));
+            shared.read_records(&open);
+            open
         };
         Ok(RemoteFile::new(open, self.threads.clone(), reading))
     }
@@ -345,6 +352,23 @@ enum Work {
     KeepList,
 }
 
+/// Bytes of an exact range that are here.
+enum Stretch<'a> {
+    /// Read already; `on_disk` says that they lie in the cache's file too.
+    Bytes { bytes: &'a [u8], on_disk: bool },
+    /// In the cache's file at these places, checked before.
+    Disk(Range<u64>),
+}
+
+impl Stretch<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bytes { bytes, .. } => bytes.len(),
+            Self::Disk(range) => narrow(range.end.saturating_sub(range.start)),
+        }
+    }
+}
+
 /// Neighbouring blocks fetched in one request.
 struct Request {
     blocks: Range<u64>,
@@ -424,11 +448,131 @@ impl Shared {
         .arrivals
     }
 
+    /// The most bytes of one request for blocks or ranges.
+    pub(crate) fn request_len_max(&self) -> u64 {
+        self.options.request_len_max.get().max(BLOCK)
+    }
+
     // reading what is here
+
+    /// Take in the exact ranges the cache keeps of `file` that were not taken in before.
+    fn read_records(&self, file: &OpenFile) {
+        let from = self.lock().records_read(file.no);
+        let (kept, next) = file.entry.kept_ranges(from);
+        if next > from {
+            self.lock().add_kept(file.no, kept, next);
+        }
+    }
+
+    /// Give each stretch of the bytes `range` that lies in one exact range to `take`, with where it starts in `range` and
+    /// whether it lies in the cache's file; false when any byte is in none, or its range is found damaged. `take` says
+    /// whether it could be read.
+    fn in_ranges(
+        &self,
+        file: &OpenFile,
+        range: Range<u64>,
+        mut take: impl FnMut(usize, &Stretch<'_>) -> bool,
+    ) -> bool {
+        // before the look, as in copy
+        let cuts = file.entry.cuts();
+        let mut at = range.start;
+        let mut read_anew = !file.entry.is_writer();
+        while at < range.end {
+            let Some(piece) = self.lock().piece_at(file.no, at) else {
+                // the process that keeps the file may have kept more since
+                if core::mem::take(&mut read_anew) {
+                    self.read_records(file);
+                    continue;
+                }
+                return false;
+            };
+            let end = piece.range.end.min(range.end);
+            let to = narrow(at.saturating_sub(range.start));
+            let within = narrow(at.saturating_sub(piece.range.start))
+                ..narrow(end.saturating_sub(piece.range.start));
+            let taken = match piece.held {
+                Held::Memory(bytes) => bytes.get(within).is_some_and(|bytes| {
+                    take(
+                        to,
+                        &Stretch::Bytes {
+                            bytes,
+                            on_disk: false,
+                        },
+                    )
+                }),
+                Held::Disk { checked: true, .. } => take(to, &Stretch::Disk(at..end)),
+                Held::Disk { record, .. } => {
+                    let kept = Kept {
+                        record,
+                        range: piece.range,
+                    };
+                    self.load_range(file, &kept, cuts).is_some_and(|bytes| {
+                        let bytes = bytes.get(within);
+                        bytes.is_some_and(|bytes| {
+                            take(
+                                to,
+                                &Stretch::Bytes {
+                                    bytes,
+                                    on_disk: true,
+                                },
+                            )
+                        })
+                    })
+                }
+            };
+            if !taken {
+                return false;
+            }
+            at = end;
+        }
+        file.entry.cuts() == cuts
+    }
+
+    /// The bytes the cache has of `kept`, checked, and that noted as [Self::load] notes it. Damaged ones are forgotten.
+    fn load_range(&self, file: &OpenFile, kept: &Kept, cuts: u64) -> Option<Vec<u8>> {
+        let loaded = file.entry.load_range(kept);
+        let mut state = self.lock();
+        match loaded {
+            Loaded::Here(bytes) => {
+                if file.entry.is_writer() && file.entry.cuts() == cuts {
+                    state.set_piece_checked(file.no, &kept.range);
+                }
+                return Some(bytes);
+            }
+            Loaded::Damaged => state.stats.damaged = state.stats.damaged.saturating_add(1),
+            Loaded::Absent => {}
+        }
+        state.forget_piece(file.no, kept);
+        drop(state);
+        file.entry.drop_range(kept);
+        None
+    }
 
     /// Copy `part` of `file` into `buf`, whose range it names; false when its bytes are not here. It reads the
     /// memory and the disk, never the transport.
     pub(crate) fn copy(&self, file: &OpenFile, part: &Part, buf: &mut [u8]) -> bool {
+        self.copy_of_block(file, part, buf) || self.copy_of_ranges(file, part, buf)
+    }
+
+    /// [Self::copy] from the exact ranges here.
+    fn copy_of_ranges(&self, file: &OpenFile, part: &Part, buf: &mut [u8]) -> bool {
+        let Some(to) = buf.get_mut(part.at.clone()) else {
+            return false;
+        };
+        self.in_ranges(file, part.bytes(), |at, stretch| {
+            let Some(to) = to.get_mut(at..at.saturating_add(stretch.len())) else {
+                return false;
+            };
+            match stretch {
+                Stretch::Bytes { bytes, .. } => to.copy_from_slice(bytes),
+                Stretch::Disk(range) => return file.entry.read(range.start, to),
+            }
+            true
+        })
+    }
+
+    /// [Self::copy] from the block here.
+    fn copy_of_block(&self, file: &OpenFile, part: &Part, buf: &mut [u8]) -> bool {
         let Some(to) = buf.get_mut(part.at.clone()) else {
             return false;
         };
@@ -487,7 +631,15 @@ impl Shared {
         if on_disk && file.entry.cuts() == cuts {
             return Some(true);
         }
-        in_memory.then_some(false)
+        if in_memory {
+            return Some(false);
+        }
+        let mut on_disk = true;
+        let here = self.in_ranges(file, part.bytes(), |_, stretch| {
+            on_disk &= !matches!(stretch, Stretch::Bytes { on_disk: false, .. });
+            true
+        });
+        here.then_some(on_disk)
     }
 
     /// Make the cache's file of `file` at least `len` long, for a mapping of that length.
@@ -513,13 +665,14 @@ impl Shared {
         let place = self
             .lock()
             .place(file.no, part.block, need, file.entry.is_writer());
-        match place {
+        let in_block = match place {
             Place::Memory(_) | Place::Disk => true,
             Place::Unknown => self
                 .load(file, part.block)
                 .is_some_and(|bytes| wide(bytes.len()) >= need),
             Place::Missing => false,
-        }
+        };
+        in_block || self.in_ranges(file, part.bytes(), |_, _| true)
     }
 
     /// The bytes the cache has of a block, checked, and that noted.
@@ -561,7 +714,8 @@ impl Shared {
     fn work(&self) {
         while let Some(work) = self.next_work() {
             match work {
-                Work::Fetch(job) => self.fetch_job(&job),
+                Work::Fetch(Job::Blocks(job)) => self.fetch_job(&job),
+                Work::Fetch(Job::Ranges { file, ranges }) => self.fetch_ranges(&file, &ranges),
                 Work::KeepList => self.keep_list(),
             }
         }
@@ -576,9 +730,11 @@ impl Shared {
 
     /// What to do next, waited for; None at the end.
     fn next_work(&self) -> Option<Work> {
-        let blocks_max = (self.options.request_len_max.get() / BLOCK).max(1);
-        let mut state = self.lock();
+        let blocks_max = self.request_len_max() / BLOCK;
         loop {
+            // the application's own code, asked with no lock held. The link may be another one each time round.
+            let ranges_max = ranges_max(&*self.transport);
+            let mut state = self.lock();
             if state.stop {
                 return None;
             }
@@ -587,7 +743,7 @@ impl Shared {
             }
             let pause = state.pause(Instant::now());
             if pause.is_none()
-                && let Some(job) = state.take_job(blocks_max)
+                && let Some(job) = state.take_job(blocks_max, ranges_max)
             {
                 return Some(Work::Fetch(job));
             }
@@ -603,12 +759,12 @@ impl Shared {
                     .wait(state)
                     .expect("a remote folder's lock poisoned by a panic"),
             };
-            state = woken;
+            drop(woken);
         }
     }
 
     /// Fetch the blocks of `job` that are not here, keep them, and hand them to whoever waits.
-    fn fetch_job(&self, job: &Job) {
+    fn fetch_job(&self, job: &BlocksJob) {
         for request in self.requests(job) {
             let first = start_of(request.blocks.start);
             let last = request.blocks.end.saturating_sub(1);
@@ -617,25 +773,62 @@ impl Shared {
             let file = &job.file;
             match fetch(&*self.transport, &file.name, &file.generation, range) {
                 Ok(bytes) => {
-                    self.with(|s| {
-                        s.link_up();
-                        s.stats.requests = s.stats.requests.saturating_add(1);
-                        let fetched = s.stats.fetched.get().saturating_add(wide(bytes.len()));
-                        s.stats.fetched = Bytes::new(fetched);
-                    });
+                    self.with(|s| s.answered(wide(bytes.len()), 0));
                     self.keep(file, request, &bytes);
                 }
                 Err(error) => {
                     let until = next_try(self.options.retry_after);
-                    self.with(|s| s.failed(file.no, request.blocks, error, until));
+                    self.with(|s| s.blocks_failed(file.no, request.blocks, error, until));
                 }
             }
         }
     }
 
+    /// Fetch exact ranges in one request, keep them, and hand them to whoever waits.
+    fn fetch_ranges(&self, file: &OpenFile, ranges: &[Range<u64>]) {
+        let answer = fetch_ranges(&*self.transport, &file.name, &file.generation, ranges);
+        let answer = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                let until = next_try(self.options.retry_after);
+                self.with(|s| s.job_ranges_failed(file.no, ranges, error, until));
+                return;
+            }
+        };
+        let len = answer
+            .iter()
+            .fold(0_u64, |n, bytes| n.saturating_add(wide(bytes.len())));
+        self.with(|s| s.answered(len, wide(ranges.len())));
+        let cuts = file.entry.cuts();
+        let starts = ranges.iter().map(|r| r.start);
+        let pairs: Vec<(u64, &[u8])> = starts
+            .clone()
+            .zip(answer.iter().map(Vec::as_slice))
+            .collect();
+        let (stored, records) = file.entry.store_ranges(&pairs);
+        if let Stored::Cut(reached) = stored {
+            self.start_over(file, reached);
+        }
+        self.with(|s| {
+            let kept = stored == Stored::Kept && file.entry.cuts() == cuts;
+            if !kept {
+                s.stats.not_kept = s.stats.not_kept.saturating_add(wide(ranges.len()));
+            }
+            let records = records.into_iter().map(Some).filter(|_| kept);
+            let records = records.chain(core::iter::repeat(None));
+            let came = starts.zip(answer).zip(records);
+            let came = came.map(|((start, bytes), record)| Came {
+                start,
+                bytes,
+                record,
+            });
+            s.ranges_came(file.no, came.collect());
+        });
+    }
+
     /// The requests that bring what lacks of `job`'s blocks. A block that is whole here already is handed on, and one
     /// of which the first bytes are here starts a request of its own, for the rest.
-    fn requests(&self, job: &Job) -> Vec<Request> {
+    fn requests(&self, job: &BlocksJob) -> Vec<Request> {
         let mut requests: Vec<Request> = Vec::new();
         for block in job.blocks.clone() {
             let (head, on_disk) = self.head(&job.file, block);

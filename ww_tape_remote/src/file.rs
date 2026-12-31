@@ -125,6 +125,45 @@ impl RemoteFile {
         Ok(missing.is_empty())
     }
 
+    /// Ask for exactly the bytes `ranges` in the background, for `view`, and say whether all are here. It never waits for the
+    /// transport.
+    ///
+    /// For places that lie apart and that the caller knows, such as from an index: the bytes between them are not fetched,
+    /// and many ranges go in one request where the transport takes them ([crate::Transport::ranges_max]). A read of them that
+    /// follows waits for them, or says that they are not here, and asks for no block. A file read in order is asked for with
+    /// [Self::ask].
+    ///
+    /// # Panics
+    ///
+    /// When `view` is one of another folder.
+    pub fn ask_ranges(&self, view: &View, ranges: &[Range<u64>]) -> Result<bool, RemoteError> {
+        assert!(
+            view.is_of(&self.open.shared),
+            "a view asks for files of the folder that made it"
+        );
+        for range in ranges {
+            self.check_end(range.end)?;
+        }
+        let mut missing: Vec<Range<u64>> = Vec::new();
+        for part in ranges.iter().cloned().flat_map(parts) {
+            if self.shared().is_here(&self.open, &part) {
+                continue;
+            }
+            let bytes = part.bytes();
+            match missing.last_mut() {
+                Some(last) if last.end == bytes.start => last.end = bytes.end,
+                _ => missing.push(bytes),
+            }
+        }
+        if missing.is_empty() {
+            return Ok(true);
+        }
+        let (no, len_max) = (self.open.no, self.shared().request_len_max());
+        self.shared()
+            .with(|s| s.ask_ranges(no, &missing, view.no(), len_max))?;
+        Ok(false)
+    }
+
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.open.shared
     }
@@ -147,13 +186,16 @@ impl RemoteFile {
         if missing.is_empty() {
             return Ok(());
         }
-        let blocks: Vec<(u64, u64)> = missing
-            .iter()
-            .map(|p| (p.block, wide(p.within.end)))
-            .collect();
-        let no = self.open.no;
-        self.shared()
-            .with(|s| s.ask(no, &blocks, view.map(View::no)))?;
+        let (no, view) = (self.open.no, view.map(View::no));
+        self.shared().with(|s| {
+            // what comes as an exact range needs no block
+            let blocks: Vec<(u64, u64)> = missing
+                .iter()
+                .filter(|p| !s.is_coming(no, p.bytes(), view))
+                .map(|p| (p.block, wide(p.within.end)))
+                .collect();
+            s.ask(no, &blocks, view)
+        })?;
         Ok(())
     }
 

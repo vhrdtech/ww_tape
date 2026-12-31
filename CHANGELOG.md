@@ -6,6 +6,12 @@ benchmarks, golden files and book pages.
 
 ## [Unreleased]
 
+### Features
+
+- `RemoteFile::ask_ranges` fetches exact ranges, many in one request with `Transport::fetch_ranges` and `ranges_max` (READ-14).
+- `check_ranges` checks a request for ranges at the home: count, bytes, order and end (READ-14).
+- `BlockCache` keeps exact ranges beside its blocks; older versions share the directory and ignore them (FS-6).
+
 ## [0.36.0] - 2026-12-31
 
 ### Breaking

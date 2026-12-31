@@ -14,11 +14,12 @@ The machine that holds the files is called the home on this page.
 ## What the application brings
 
 The crate knows no network. An application implements the trait [`ww_tape_remote::Transport`] over the connection it
-already has. Three calls are enough:
+already has. Three calls are enough, and a fourth one saves round trips:
 
 - `list` gives the files at the home, each with its name, its final length, and whether it is closed.
 - `changed` waits until that list differs from the one seen last.
 - `fetch` brings a range of bytes of one file.
+- `fetch_ranges` brings many ranges of one file in one request ([below](#places-known-from-an-index)).
 
 This transport reads one closed tape through a connection:
 
@@ -57,10 +58,35 @@ The callback `RemoteOptions::on_news` tells when bytes arrive, so that the windo
 Each request belongs to a [`View`], such as one lane of a window. The newest request of a view goes first. When the
 lane scrolls on, [`View::renew`] drops its older requests, and the crate no longer fetches what nobody looks at.
 
+## Places known from an index
+
+The crate fetches parts of 256 KiB, which suits a reader that goes through a file in order. An [[index]] often names a
+few short blocks far apart instead, and a whole part for each of them is mostly bytes that nobody reads.
+[`RemoteFile::ask_ranges`] takes those places before the reads. It fetches exactly these bytes, and the reads that
+follow wait for them or give `NotHere`, without asking for a whole part.
+
+A transport that can put many ranges in one request says how many with `ranges_max` and brings them with
+`fetch_ranges`. The number is asked before each request, so an application can wait until the home says which version
+it is. Without these two methods every request holds one range. The crate then joins ranges that lie in the same part
+or in neighbouring parts, so it makes no more requests than for whole parts.
+
+The home must check a request before it reads. [`ww_tape_remote::check_ranges`] refuses:
+
+- more than 1024 ranges, or more than 4 MiB in one answer
+- an empty range, ranges out of order and ranges that overlap
+- a range past the final length of the file
+
+The crate checks the answer too: the number of ranges and the length of each. A wrong answer counts as an error of the
+link, and none of its bytes is kept.
+
 ## What is on the disk
 
 The crate fetches and keeps a file in parts of 256 KiB. Beside the bytes it keeps a [[BLAKE3]] hash of each part. A
 part counts as local only when its bytes match that hash.
+
+Exact ranges lie in the same file at their own places, each with a hash of its own in a second side file. They never
+make a part count as local. A program with an older version of the crate, which knows no ranges, fetches the whole
+part there.
 
 This rule covers a crash. The bytes go to the disk before their hash, and a crash may lose either one. The hash then
 does not match, and the crate fetches the part again. A gap in the file never reads as zeros.

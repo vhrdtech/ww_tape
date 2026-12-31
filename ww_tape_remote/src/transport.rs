@@ -166,6 +166,8 @@ pub enum TransportError {
     Listing(ListingRefused),
     /// The transport said a range was read and brought another number of bytes. It is made again as after [Self::Link].
     Length { wanted: u64, got: u64 },
+    /// The transport said ranges were read and brought another number of them. It is made again as after [Self::Link].
+    Ranges { wanted: usize, got: usize },
     /// The transport's code panicked. The request is made again as after [Self::Link].
     Panicked,
 }
@@ -186,7 +188,11 @@ impl TransportError {
     /// Whether the same request may work later.
     pub fn passes(&self) -> bool {
         match self {
-            Self::Link(_) | Self::Listing(_) | Self::Length { .. } | Self::Panicked => true,
+            Self::Link(_)
+            | Self::Listing(_)
+            | Self::Length { .. }
+            | Self::Ranges { .. }
+            | Self::Panicked => true,
             Self::Gone | Self::Refused(_) => false,
         }
     }
@@ -207,6 +213,9 @@ impl fmt::Display for TransportError {
                     Bytes::new(*got)
                 )
             }
+            Self::Ranges { wanted, got } => {
+                write!(f, "asked for {wanted} ranges, the transport brought {got}")
+            }
             Self::Panicked => write!(f, "the transport panicked"),
         }
     }
@@ -220,7 +229,7 @@ impl Error for TransportError {
                 Some(e)
             }
             Self::Listing(e) => Some(e),
-            Self::Gone | Self::Length { .. } | Self::Panicked => None,
+            Self::Gone | Self::Length { .. } | Self::Ranges { .. } | Self::Panicked => None,
         }
     }
 }
@@ -253,6 +262,35 @@ pub trait Transport: Send + Sync + 'static {
         range: Range<u64>,
         out: &mut Vec<u8>,
     ) -> Result<(), TransportError>;
+
+    /// The most ranges that one [Self::fetch_ranges] takes to the home in one round trip, at most [crate::RANGES_MAX].
+    ///
+    /// The default is 1, and [Self::fetch] then brings every range: near ones are joined, so that no more requests are
+    /// made than for whole blocks. An application says more once the home it talks to understands such a request. It is
+    /// asked before each request, so the answer may change with the link.
+    fn ranges_max(&self) -> usize {
+        1
+    }
+
+    /// Push the bytes of each of `ranges` of the file `name` at `generation` to `out`, which is empty, in their order: all
+    /// of them, or an error.
+    ///
+    /// The ranges are such that [crate::check_ranges] takes them, which the home should call before it reads, and at most
+    /// [Self::ranges_max]. Their number and the length of each are checked here before a byte is kept.
+    fn fetch_ranges(
+        &self,
+        name: &str,
+        generation: &Generation,
+        ranges: &[Range<u64>],
+        out: &mut Vec<Vec<u8>>,
+    ) -> Result<(), TransportError> {
+        for range in ranges {
+            let mut bytes = Vec::new();
+            self.fetch(name, generation, range.clone(), &mut bytes)?;
+            out.push(bytes);
+        }
+        Ok(())
+    }
 }
 
 /// The bytes `range` of a file, checked to be as many as asked for: a short answer is never taken for the rest.
@@ -270,6 +308,40 @@ pub(crate) fn fetch(
         return Err(TransportError::Length { wanted, got });
     }
     Ok(out)
+}
+
+/// The bytes of each of `ranges` of a file, checked to be as many ranges as asked for, each as long.
+pub(crate) fn fetch_ranges(
+    transport: &dyn Transport,
+    name: &str,
+    generation: &Generation,
+    ranges: &[Range<u64>],
+) -> Result<Vec<Vec<u8>>, TransportError> {
+    if let [range] = ranges {
+        return fetch(transport, name, generation, range.clone()).map(|bytes| vec![bytes]);
+    }
+    let mut out = Vec::with_capacity(ranges.len());
+    guarded(|| transport.fetch_ranges(name, generation, ranges, &mut out))?;
+    if out.len() != ranges.len() {
+        return Err(TransportError::Ranges {
+            wanted: ranges.len(),
+            got: out.len(),
+        });
+    }
+    for (range, bytes) in ranges.iter().zip(&out) {
+        let (wanted, got) = (range.end.saturating_sub(range.start), wide(bytes.len()));
+        if got != wanted {
+            return Err(TransportError::Length { wanted, got });
+        }
+    }
+    Ok(out)
+}
+
+/// The ranges `transport` takes in one request now, within the limits.
+pub(crate) fn ranges_max(transport: &dyn Transport) -> usize {
+    guarded(|| Ok(transport.ranges_max()))
+        .unwrap_or(1)
+        .clamp(1, crate::serve::RANGES_MAX)
 }
 
 /// What the transport's code `call` gives; a panic in it is an error of the transport, so its waiters are told.

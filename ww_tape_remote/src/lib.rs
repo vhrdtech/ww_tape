@@ -27,6 +27,13 @@
 //! - **What was read before reads without the home**, also in a folder opened while it is not reached
 //!   ([RemoteFolder::open]): the cache keeps the list of files too.
 //!
+//! # Blocks and ranges
+//!
+//! A read fetches whole blocks of [BLOCK_LEN], which suits a reader that goes on in order. A reader that knows which places it
+//! will read, from an index, names them first with [RemoteFile::ask_ranges]: only those bytes are fetched, many ranges in one
+//! request where the transport takes them ([Transport::ranges_max]). A read of bytes that are on their way so asks for no
+//! block.
+//!
 //! # Order
 //!
 //! What a [View] shows goes first, its newest ask before the older ones, then what a waiting read needs, then growth.
@@ -38,6 +45,8 @@
 //! |---|---|
 //! | [FILES_LISTED_MAX], [NAME_LEN_MAX], [GENERATION_LEN_MAX], [FILE_LEN_MAX] | a listing |
 //! | [RemoteOptions::in_flight_max], [RemoteOptions::request_len_max] | the requests under way and their buffers |
+//! | [RANGES_MAX], [ANSWER_LEN_MAX] | the ranges of one request and the bytes of its answer |
+//! | [HELD_RANGES_LEN_MAX] | the ranges in memory because the cache doesn't keep them |
 //! | [HELD_BLOCKS_MAX] | the blocks in memory because the cache doesn't keep them |
 //! | the limit of [BlockCache::open] | the blocks on disk |
 
@@ -60,6 +69,8 @@ mod file;
 mod folder;
 #[cfg(any(unix, windows))]
 mod mapped;
+mod pieces;
+mod serve;
 mod state;
 mod transport;
 
@@ -71,7 +82,8 @@ pub use file::{Reading, RemoteFile};
 pub use folder::{
     FileStatus, News, OnNews, RemoteFolder, RemoteOptions, RemoteStats, Standing, View,
 };
-pub use state::HELD_BLOCKS_MAX;
+pub use serve::{ANSWER_LEN_MAX, RANGES_MAX, RangesRefused, check_ranges};
+pub use state::{HELD_BLOCKS_MAX, HELD_RANGES_LEN_MAX};
 pub use transport::{
     ChangeMark, FILE_LEN_MAX, FILES_LISTED_MAX, GENERATION_LEN_MAX, Generation, ListedFile,
     Listing, ListingRefused, NAME_LEN_MAX, Transport, TransportError,

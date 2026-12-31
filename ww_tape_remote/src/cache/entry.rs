@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 use ww_tape_fs::positional::{read_file_at, write_file_at};
 
-use super::{BlockCache, CacheError, Held, failed, open_or_create, try_alone};
+use super::{BlockCache, CacheError, Held, failed, open_or_create, ranges, try_alone};
 use crate::blocks::{BLOCK, start_of, wide};
 use crate::transport::Generation;
 
@@ -28,7 +28,7 @@ const LAST_USE_AT: u64 = 40;
 pub(super) const RECORD_LEN: usize = 36;
 
 /// The id of an entry: a hash of what its bytes are.
-type EntryId = [u8; blake3::OUT_LEN];
+pub(super) type EntryId = [u8; blake3::OUT_LEN];
 
 /// The id of the file `name` at `generation` of the home and folder `scope`. Each part is hashed with its length, so
 /// no two triples run into the same bytes.
@@ -98,6 +98,8 @@ pub(crate) struct Entry {
     dir: PathBuf,
     blocks: File,
     hashes: File,
+    /// The exact ranges kept ([super::ranges]).
+    ranges: File,
     /// Holds [OPEN_LOCK] shared, so no eviction takes the file.
     open: Option<File>,
     /// Holds [WRITE_LOCK]: set once this entry is the one that keeps blocks.
@@ -137,7 +139,7 @@ impl BlockCache {
         if writer.is_some() && !header_is(&hashes, &id) {
             // new or not readable: both files start anew under their names, so a reader that has the old ones open
             // never sees them change
-            for name in [BLOCKS, HASHES] {
+            for name in [BLOCKS, HASHES, ranges::RANGES] {
                 let path = dir.join(name);
                 match std::fs::remove_file(&path) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => {
@@ -152,6 +154,7 @@ impl BlockCache {
             write_file_at(&hashes, 0, &header.concat())
                 .map_err(failed("writing the file", &path))?;
         }
+        let ranges = ranges::open(&dir, &id, writer.is_some())?;
         let number = held.next_use()?;
         write_file_at(&hashes, LAST_USE_AT, &number.to_le_bytes())
             .map_err(failed("writing the file", &dir.join(HASHES)))?;
@@ -163,6 +166,7 @@ impl BlockCache {
             dir,
             blocks,
             hashes,
+            ranges,
             open: Some(open),
             writer: writer.map_or_else(OnceLock::new, OnceLock::from),
             reached: AtomicU64::new(0),
@@ -232,7 +236,7 @@ impl Entry {
         Loaded::Here(bytes)
     }
 
-    /// Fill `buf` from `offset` of the file, bytes of blocks that were loaded or stored before; whether it could.
+    /// Fill `buf` from `offset` of the file, bytes of blocks or ranges that were loaded or stored before; whether it could.
     pub(crate) fn read(&self, offset: u64, buf: &mut [u8]) -> bool {
         match read_file_at(&self.blocks, offset, buf) {
             Ok(()) => true,
@@ -246,7 +250,7 @@ impl Entry {
     /// Keep `bytes` as the first bytes of `block`. The first `on_disk` of them are in the file already, loaded or
     /// stored before, and are not written again.
     pub(crate) fn store(&self, block: u64, on_disk: usize, bytes: &[u8]) -> Stored {
-        if self.broken.load(Ordering::Relaxed) {
+        if self.is_broken() {
             return Stored::NotKept;
         }
         // a disk that refuses costs only the keeping: the bytes are in memory for whoever asked
@@ -259,17 +263,10 @@ impl Entry {
         if !self.keeps()? {
             return Ok(Stored::NotKept);
         }
-        let path = self.dir.join(BLOCKS);
-        let len = self
-            .blocks
-            .metadata()
-            .map_err(failed("reading the file's length", &path))?
-            .len();
-        // a write past the new end would leave a hole where checked blocks were
-        let reached = self.reached.load(Ordering::SeqCst);
-        if len < reached {
+        if let Some(reached) = self.cut_before()? {
             return Ok(Stored::Cut(reached));
         }
+        let path = self.dir.join(BLOCKS);
         let old = record_len(&self.record(block)).unwrap_or(0);
         if !held.take_room(old, wide(bytes.len()))? {
             return Ok(Stored::NotKept);
@@ -282,6 +279,51 @@ impl Entry {
             .fetch_max(start.saturating_add(wide(bytes.len())), Ordering::SeqCst);
         self.write_record(block, bytes)?;
         Ok(Stored::Kept)
+    }
+
+    /// Up to where bytes were known to be in the file, when it ends before that: a write past the new end would leave a
+    /// hole where checked bytes were.
+    pub(super) fn cut_before(&self) -> Result<Option<u64>, CacheError> {
+        let path = self.dir.join(BLOCKS);
+        let len = self
+            .blocks
+            .metadata()
+            .map_err(failed("reading the file's length", &path))?
+            .len();
+        let reached = self.reached.load(Ordering::SeqCst);
+        Ok((len < reached).then_some(reached))
+    }
+
+    /// Bytes up to `end` are known to be in the file.
+    pub(super) fn reach(&self, end: u64) {
+        self.reached.fetch_max(end, Ordering::SeqCst);
+    }
+
+    pub(super) fn id(&self) -> &EntryId {
+        &self.id
+    }
+
+    pub(super) fn cache(&self) -> &BlockCache {
+        &self.cache
+    }
+
+    pub(super) fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
+    /// The file with the bytes of the blocks and the ranges.
+    pub(super) fn block_file(&self) -> &File {
+        &self.blocks
+    }
+
+    /// The file with the records of the ranges.
+    pub(super) fn ranges(&self) -> &File {
+        &self.ranges
+    }
+
+    /// Whether the disk failed, so that nothing more is kept.
+    pub(super) fn is_broken(&self) -> bool {
+        self.broken.load(Ordering::Relaxed)
     }
 
     /// The file of the blocks, to be mapped.
@@ -322,7 +364,8 @@ impl Entry {
         Ok(Stored::Kept)
     }
 
-    /// The end of the furthest block a record was ever written of: `hashes` ends with that record.
+    /// The end of the furthest block a record was ever written of, `hashes` ends with that record, or of the furthest range
+    /// kept.
     #[cfg(any(unix, windows))]
     fn recorded_end(&self) -> Result<u64, CacheError> {
         let path = self.dir.join(HASHES);
@@ -335,11 +378,13 @@ impl Entry {
             .saturating_sub(wide(HEADER_LEN))
             .checked_div(wide(RECORD_LEN))
             .unwrap_or(0);
+        let (ranges, _) = self.kept_ranges(0);
+        let ranges_end = ranges.iter().map(|kept| kept.range.end).max().unwrap_or(0);
         let Some(last) = records.checked_sub(1) else {
-            return Ok(0);
+            return Ok(ranges_end);
         };
         let bytes = record_len(&self.record(last)).unwrap_or(0);
-        Ok(start_of(last).saturating_add(bytes))
+        Ok(start_of(last).saturating_add(bytes).max(ranges_end))
     }
 
     /// Nothing checked before the cut told as `Stored::Cut(reached)` is known any more: blocks may be kept again, also
@@ -370,7 +415,7 @@ impl Entry {
     }
 
     /// Whether this entry keeps blocks: it does once no other process that has the file open does.
-    fn keeps(&self) -> Result<bool, CacheError> {
+    pub(super) fn keeps(&self) -> Result<bool, CacheError> {
         if self.writer.get().is_some() {
             return Ok(true);
         }
@@ -392,7 +437,7 @@ impl Entry {
     }
 
     /// Stop keeping blocks when `error` is the disk's. A file that ends early is only cut.
-    fn disk_failed(&self, error: &io::Error) {
+    pub(super) fn disk_failed(&self, error: &io::Error) {
         if error.kind() != io::ErrorKind::UnexpectedEof {
             self.broken.store(true, Ordering::Relaxed);
         }
