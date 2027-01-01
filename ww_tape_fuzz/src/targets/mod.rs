@@ -4,6 +4,7 @@
 mod bytes;
 mod chunk;
 mod flags;
+mod follow_faults;
 mod grid;
 mod hostile;
 mod index;
@@ -25,6 +26,7 @@ mod times;
 pub use bytes::{bytes, bytes_hostile};
 pub use chunk::chunk;
 pub use flags::flags;
+pub use follow_faults::follow_faults;
 pub use grid::{GridReach, grid, grid_reach};
 pub use hostile::{
     chunk_hostile, flags_hostile, grid_hostile, index_hostile, payloads_hostile, reader_hostile,
@@ -59,7 +61,7 @@ pub use times::times;
 pub type Target = fn(&[u8]);
 
 /// Every ww_tape fuzz target by its name in `fuzz/Cargo.toml`.
-pub const ALL: [(&str, Target); 35] = [
+pub const ALL: [(&str, Target); 36] = [
     ("tape-chunk", chunk),
     ("tape-index", index),
     ("tape-payloads", payloads),
@@ -95,6 +97,7 @@ pub const ALL: [(&str, Target); 35] = [
     ("tape-levels", levels),
     ("tape-levels-hostile", levels_hostile),
     ("tape-lost-end", lost_end),
+    ("tape-follow-faults", follow_faults),
 ];
 
 /// The target named `name`.

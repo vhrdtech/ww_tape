@@ -1056,8 +1056,8 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
   is written and synced.
 - Lives in: `ww_tape_fs::follow`, `ww_tape_mux::progress`.
 - Tested: `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`,
-  `ww_tape_fs/tests/heap/follow.rs`; `follow_faults.rs` fails each read and swaps the file at each operation.
-  Measured by `just bench-follow`.
+  `ww_tape_fs/tests/heap/follow.rs`; `follow_faults.rs` fails each read and swaps the file at each operation. Fuzz target
+  `tape-follow-faults`. Measured by `just bench-follow`.
 - Docs: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written).
 
 ### ✅ READ-7 mapped-reads-in-place

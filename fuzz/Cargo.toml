@@ -25,6 +25,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tape-follow-faults"
+path = "src/tape_follow_faults.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tape-lost-end"
 path = "src/tape_lost_end.rs"
 test = false
