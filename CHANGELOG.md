@@ -27,6 +27,7 @@ benchmarks, golden files and book pages.
 - A resume goes on past an older end lost in the middle where the blocks behind prove the piece (WRITE-2).
 - A piece whose head is lost closes with the rows of every track, not a short close (WRITE-2).
 - A piece without its head opens again after a resume wrote on behind a torn end's index (WRITE-2).
+- `TrackItems` tells skipped items as lost once, also when the chunk after them doesn't decode (READ-6).
 
 ## [0.37.0] - 2026-12-31
 
