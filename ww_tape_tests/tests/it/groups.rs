@@ -292,6 +292,55 @@ fn a_chain_cuts_before_a_group_never_inside() {
     }
 }
 
+/// A closed chain in one file of several pieces, each of chunks and groups of puts, one group in several blocks: what a
+/// reader holds back until a later block checks. `seed` makes the items. The blocks of two seeds lie at the same offsets,
+/// with the same numbers and sessions.
+pub(crate) fn closes_and_groups(seed: u8, integrity: ww_tape::Integrity) -> Vec<u8> {
+    let o = ChainOptions {
+        cut: CutPolicy::default(),
+        writer: ww_tape::WriterOptions {
+            integrity,
+            ..options(u64::MAX)
+        },
+        tapes: PieceTapes::One,
+    };
+    let mem = ww_tape::MemPieces::new();
+    let mut chain =
+        PieceChain::create_on(mem.clone(), ww_tape::OwnerId([0x3e; 32]), 0, &[], o).unwrap();
+    let mut batch = crate::definitions::base(ww_tape::Layout::UNALIGNED)[2..].to_vec();
+    batch.extend(TRACKS.map(state));
+    let defs = held(&batch);
+    for round in 0..8u8 {
+        let group = items(
+            seed.wrapping_add(round),
+            if round == 5 { LARGE } else { 40 },
+        );
+        let puts: Vec<GroupPut<'_>> = TRACKS
+            .iter()
+            .zip(&group)
+            .map(|(t, item)| GroupPut {
+                track: TrackNum::new(*t),
+                ticks: i64::from(round),
+                item: ww_tape::GroupItem::State(item),
+            })
+            .collect();
+        chain.put_group(&defs, &puts).unwrap();
+        let (head, mut bytes) = crate::pieces::chunk(0, round.into());
+        for b in &mut bytes {
+            *b = b.wrapping_add(seed);
+        }
+        let columns = crate::pieces::column(&bytes);
+        chain.write_chunk(&defs, &head, &columns).unwrap();
+        if round % 2 == 1 {
+            chain.cut_now(&defs).unwrap();
+        }
+    }
+    chain.close().unwrap();
+    let keys = mem.keys().unwrap();
+    assert_eq!(keys.len(), 1, "one file");
+    mem.get(&keys[0]).unwrap().unwrap().to_vec().unwrap()
+}
+
 /// Write `bytes` to the end of the file at `path`.
 fn append(path: &Path, bytes: &[u8]) {
     let mut f = FileOptions::new()

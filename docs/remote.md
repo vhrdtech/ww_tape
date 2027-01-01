@@ -134,8 +134,10 @@ With `Reading::Present` the follower hands out the first blocks while later ones
 `Reading::Present`, since a read that waits holds its thread.
 
 A home may list a file as new bytes after a crash and a [[resume]], or after a seal. The follower then looks for
-the last block it handed out. When the new file holds that block at the same place, the follower goes on after it.
-Otherwise it gives `FollowError::Replaced`, and a new follower reads the new file from its start.
+three blocks it read: the last one, the newest one with data, and the piece's head. When the new file holds them at the
+same places, the follower goes on after the last one. A seal writes the blocks with hashes again, so the follower
+accepts those with new checks. Otherwise it gives `FollowError::Replaced` once, and a new follower reads the new file
+from its start.
 
 ## Items in place
 

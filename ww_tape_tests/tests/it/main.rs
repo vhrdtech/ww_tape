@@ -43,6 +43,7 @@ mod end_copies;
 mod files;
 mod first_copy;
 mod follow;
+mod follow_faults;
 mod follow_files;
 mod gap_resume;
 mod grid_starts;

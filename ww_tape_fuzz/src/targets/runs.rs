@@ -8,7 +8,7 @@ use ww_tape::{
     FLAG_GROUP, FLAG_GROUP_START, FLAG_WITH_NEXT, FileBlocks, GroupPut, Medium, MemSink,
     OpenOptions, PieceTapes, Recovery, Slot, TapeReader, TapeSink, TapeWriter,
 };
-use ww_tape_fs::follow::{ChainFollower, FollowError, FollowOptions};
+use ww_tape_fs::follow::{ChainFollower, Ended, FollowError, FollowOptions};
 
 use crate::hostile::{self, runs_item as item, runs_large as LARGE};
 
@@ -54,6 +54,14 @@ fn followed(bytes: &[u8]) -> (Vec<u64>, bool) {
                 Err(FollowError::Definitions { .. }) => {}
                 Err(FollowError::RunTooLong { .. }) => {
                     too_long = true;
+                    assert!(
+                        f.try_next().is_ok_and(|b| b.is_none()),
+                        "a run too long is told once"
+                    );
+                    assert!(
+                        matches!(f.ended(), Some(Ended::RunTooLong { .. })),
+                        "and why the chain ended stays"
+                    );
                     break;
                 }
                 Ok(None) | Err(_) => break,
