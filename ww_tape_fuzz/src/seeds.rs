@@ -59,6 +59,11 @@ pub const FIXED_INPUTS: &[(&str, &str, &str)] = &[
         "final-index-overlapping-blocks",
         "ff050100000000000007050500000000000000000a02020202002e00000000000000000000020200000000070505000007050500000000000000000a020202020000000000000000000000020000000000b7000000022f02020202",
     ),
+    (
+        "tape-follow-faults",
+        "replaced-right-after-a-piece-head",
+        "c333575754500201000041000000010000000e000000000000007a6586f7000000000101010e18070707070707070707070707070707070707070707070707ac0a61f6f6f6f64a00f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f660f6f6f6f6f6f6f6f6f657575450f6f6030000f6f6f6f6f6f6f6f6f6f6f6f6f6ecf6f6f6f6f6f6f6f6f6f6f6f6422ef6",
+    ),
     ("tape-resume", "closed-last-piece-damaged", "070030c80101"),
     (
         "tape-runs",
@@ -894,6 +899,30 @@ fn lost_end_seeds() -> Vec<Seed> {
     out
 }
 
+/// Inputs of `tape-follow-faults`: each kind of chain and files, without a fault and with each kind of fault, at a few
+/// operations; then a stream.
+fn follow_faults_seeds() -> Vec<Seed> {
+    let mut out = vec![];
+    // 16: chains without hashes
+    for mode in [0u8, 1, 3, 6, 16 + 3, 16 + 6] {
+        let mut add = |name: &str, ops: &[u8]| {
+            out.push(seed(
+                "tape-follow-faults",
+                format!("mode{mode:02}-{name}"),
+                [&[mode], ops].concat(),
+            ));
+        };
+        add("quiet", &[]);
+        add("fails", &[0, 0, 1, 0, 0, 0, 1]);
+        add("other", &[0, 0, 0, 0, 0x83]);
+        add("other-first", &[0x83]);
+        add("copy", &[0, 0, 0, 0, 4]);
+        add("removed", &[0, 0, 0, 5, 5]);
+    }
+    out.extend(stream("tape-follow-faults", 0x5eed_0000_f0f0_0001));
+    out
+}
+
 /// Inputs of `tape-reclose`: each mode with appends of a few blocks whole; a few modes with the last append cut
 /// halfway, with a flipped byte in its last close record, and with one in its first stretch; then a stream. The pieces closed more than
 /// once, whole and torn in their last append, are inputs of `tape-reader` too.
@@ -1194,6 +1223,7 @@ pub fn all() -> Vec<Seed> {
     out.extend(resume_seeds());
     out.extend(reclose_seeds());
     out.extend(lost_end_seeds());
+    out.extend(follow_faults_seeds());
     out.extend(stores_seeds());
     out.extend(seal_seeds());
     out.extend(byte_string_seeds());

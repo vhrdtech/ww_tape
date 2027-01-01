@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use ww_tape::{Integrity, PieceTapes};
 use ww_tape_fs::follow::{
-    ChainFiles, ChainFollower, FollowError, FollowOptions, FollowStart, FollowWake, FollowedFile,
-    LocalChain,
+    ChainFiles, ChainFollower, Ended, FollowError, FollowOptions, FollowStart, FollowWake,
+    FollowedFile, LocalChain,
 };
 use ww_tape_fs::piece_name;
 use ww_tape_mux::MuxOptions;
@@ -132,8 +132,8 @@ fn bytes_that_come_late_lose_no_block() {
 }
 
 /// What a follower holds back is read again once the block after it checks. A seal before that writes the same blocks
-/// with other checks, and each is still handed out. In a file cut before that, the follower says each time that what
-/// it read is gone.
+/// with other checks, and each is still handed out. In a file cut before that, the follower says once that what it read
+/// is gone.
 #[test]
 fn a_block_held_back_is_known_again_by_what_it_is() {
     let (_, pieces) = crate::range_hash::write_at(PieceTapes::Each, 0x3a9, Integrity::None);
@@ -170,6 +170,7 @@ fn a_block_held_back_is_known_again_by_what_it_is() {
         }
     };
     assert!(matches!(error, FollowError::Replaced { .. }), "{error}");
-    assert!(matches!(f.try_next(), Err(FollowError::Replaced { .. })));
+    assert!(f.try_next().unwrap().is_none(), "told once");
+    assert!(matches!(f.ended(), Some(Ended::Replaced { .. })));
     std::fs::remove_dir_all(&dir).unwrap();
 }

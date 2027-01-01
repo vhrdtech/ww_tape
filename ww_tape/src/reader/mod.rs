@@ -428,6 +428,8 @@ pub struct PieceInfo {
     cut_walk: Option<SessionState>,
     /// Where a walk goes on right after the newest checkpoint, for a piece found by its checkpoints
     after_checkpoint: Option<(u64, SessionState)>,
+    /// Where the newest checkpoint starts in the byte source, for a piece found by its checkpoints
+    checkpoint_start: Option<u64>,
     /// The last close a scan read with its tail, while a later close it met has none yet: in force unless that one's
     /// tail follows
     in_force: Option<InForce>,
@@ -553,6 +555,13 @@ impl PieceInfo {
             .map(|(offset, walk)| crate::WalkPoint::new(offset, walk))
     }
 
+    /// The bytes of the byte source the piece's newest checkpoint block takes; they end where [Self::after_checkpoint]
+    /// goes on. None for a piece not found by a checkpoint.
+    pub fn newest_checkpoint(&self) -> Option<core::ops::Range<u64>> {
+        let (end, _) = self.after_checkpoint?;
+        Some(self.checkpoint_start?..end)
+    }
+
     /// The gaps of the stretch a scan read last: not those among the blocks its checkpoints list.
     pub(crate) fn gaps_scanned(&self) -> impl Iterator<Item = (u64, u64)> {
         let from = self.after_checkpoint.map_or(0, |(offset, _)| offset);
@@ -584,6 +593,7 @@ impl PieceInfo {
             entries: _,
             cut_walk,
             after_checkpoint,
+            checkpoint_start,
             in_force,
             close_end,
             final_heads: _,
@@ -612,6 +622,7 @@ impl PieceInfo {
             entries: None,
             cut_walk: *cut_walk,
             after_checkpoint: *after_checkpoint,
+            checkpoint_start: *checkpoint_start,
             in_force: in_force.clone(),
             close_end: *close_end,
             final_heads: Kept::default(),
@@ -671,6 +682,7 @@ impl PieceInfo {
             entries: Some(Vec::new()),
             cut_walk: None,
             after_checkpoint: None,
+            checkpoint_start: None,
             in_force: None,
             close_end: None,
             final_heads: Kept::default(),
@@ -1542,6 +1554,7 @@ impl<S: ByteSource> TapeReader<S> {
         }
         piece.entries = Some(entries);
         piece.after_checkpoint = Some((end, walk));
+        piece.checkpoint_start = Some(at);
         self.scan_with(end, hi, piece, walk, after)
     }
 

@@ -57,6 +57,7 @@ replays! {
     replay_tape_payloads: "tape-payloads";
     replay_tape_reader: "tape-reader";
     replay_tape_reclose: "tape-reclose";
+    replay_tape_follow_faults: "tape-follow-faults";
     replay_tape_lost_end: "tape-lost-end";
     replay_tape_resume: "tape-resume";
     replay_tape_samples: "tape-samples";

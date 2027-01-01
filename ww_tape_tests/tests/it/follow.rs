@@ -1028,6 +1028,41 @@ fn a_track_follower_gives_series_samples() {
     assert_eq!(got, want);
 }
 
+/// Items skipped before a chunk that doesn't decode are told as lost once: the next chunk tells of that chunk's only.
+#[test]
+fn a_gap_before_a_chunk_that_does_not_decode_is_told_once() {
+    let dir = scratch("follow-gap-undecoded");
+    let path = dir.join("series.wwt");
+    crate::series::write(&path);
+    let one = FollowOptions {
+        tapes: PieceTapes::One,
+        ..FollowOptions::default()
+    };
+    let mut chain = ChainFollower::new(&path, one).unwrap();
+    let id = crate::series::series_id();
+    let mut chunks = Vec::new();
+    while let Some(f) = chain.try_next().unwrap() {
+        let head = f.block.block().chunk().map(|c| c.head());
+        if let Some(h) = head.filter(|h| h.track_id == id && h.level == 0) {
+            chunks.push((h.first_item, f.block));
+        }
+    }
+    let defs = chain.definitions();
+    let (mut items, mut out) = (TrackItems::new(id), std::collections::VecDeque::new());
+    items.take(&chunks[0].1, defs, &mut out).unwrap();
+    out.clear();
+    // the samples of a track whose definition isn't held have no shape
+    let none = ww_tape::Definitions::new();
+    items.take(&chunks[2].1, &none, &mut out).unwrap_err();
+    items.take(&chunks[3].1, defs, &mut out).unwrap();
+    let lost = |k: usize| TrackItem::Lost {
+        first: chunks[k].0,
+        count: chunks[k].0.offset_to(chunks[k + 1].0).unwrap(),
+    };
+    assert_eq!(out.len(), 3);
+    assert_eq!((&out[0], &out[1]), (&lost(1), &lost(2)));
+}
+
 /// Two chains, one per writer, merged by time: every item once, in time order, and none before both chains show
 /// they hold nothing older (the bound: the slower chain's newest time).
 #[test]

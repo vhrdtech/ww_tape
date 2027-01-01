@@ -81,6 +81,23 @@ thread that shares the follower with others, behind a lock, must not hold it whi
 from [`ChainFollower::wake`] instead, a watch of its own, and takes the lock only to read on. A write made after the
 handle was made ends its next wait at once. So no write is missed between a look that found nothing and the wait.
 
+### When a read fails
+
+No error makes the follower skip a block in silence. After a read that failed, the next call makes the same read
+again. A caller that goes on gets every block once and in order.
+
+An error about one block, such as definitions that don't hold together, is told once. The next call hands out what
+follows. A piece can also be removed while the follower is in it. The follower says so once
+(`FollowError::Removed`), and goes on at the oldest piece still there.
+
+Two errors end the chain for this follower. `FollowError::Replaced` says that the file no longer holds what was read
+of it. `FollowError::RunTooLong` says that damage left a run of blocks longer than any writer makes. The follower
+tells such an error once, after the blocks before it. Each later call returns nothing, and `ChainFollower::ended`
+keeps the reason.
+
+A file renamed over the one that is followed doesn't show in the open file, so the follower reads on in the old one.
+An application that expects such a rename compares the file at the path itself.
+
 A chain on another machine is followed the same way
 ([Following it](remote.md#following-it)).
 
@@ -92,6 +109,9 @@ place right after that checkpoint from such a reader, with the definitions in fo
 [`ChainFollower::from_checkpoint`] starts the follower there. It reads only the blocks after the checkpoint, so its
 start costs what the piece's last stretch costs. A piece found without a checkpoint gives no such place, and the
 follower starts at the first block.
+
+The place also names the blocks the reader saw there. The follower's first call checks that the file still holds them,
+and gives `FollowError::Replaced` if another recording has taken the path.
 
 Three pieces build on the follower:
 

@@ -10,9 +10,17 @@ benchmarks, golden files and book pages.
 
 - `ResumeError::GoodBlockAfterCut` has a new field `missing`: match it with `..` or read which proof was missing (WRITE-2).
 - After a lost end that may have held items, a track's next chunk is refused until `TapeWriter::accept_next_item` (WRITE-2).
+- `FollowError::Replaced` and `RunTooLong` are told once; then a follower gives None, and `ChainFollower::ended` says why (READ-6).
+- `FollowError::Removed`: a piece removed while it is read is told once; the next call reads on (READ-6).
+- A follower from a `FollowFrom` says `Replaced` at its first call where the file is another recording (READ-6).
+- A follower says `Replaced` for a new file with the same numbers and sessions but other data (READ-15).
 
 ### Features
 
+- `ChainFollower::ended` says why a follower gives nothing more, whatever is written (READ-6).
+- A follower reads about 1 MiB ahead, not a whole file: catching up takes less memory and time (READ-6).
+- `TapeReader::last_data_entries` gives a piece's last listed data blocks without reading its whole index (READ-6).
+- `PieceInfo::newest_checkpoint` gives the bytes of the checkpoint a reader started from (READ-6).
 - `Resumed::lost_ends` names each older end lost in the middle; `Resumed::items_unproven` lists tracks without a known number (WRITE-2).
 - `TapeMux::accept_next_item` states a track's next item number after a lost end; `next_item_proven` tells whether it is needed (MUX-1).
 - `TapeWriter::accept_next_item` states a track's next item number; `next_item_proven` tells whether it is needed (WRITE-2).
@@ -27,6 +35,10 @@ benchmarks, golden files and book pages.
 - A resume goes on past an older end lost in the middle where the blocks behind prove the piece (WRITE-2).
 - A piece whose head is lost closes with the rows of every track, not a short close (WRITE-2).
 - A piece without its head opens again after a resume wrote on behind a torn end's index (WRITE-2).
+- A read error of any kind costs a follower no block: the next call reads the block again (READ-6).
+- A follower reads the blocks it held back through the file it has open, not through the path again (READ-6).
+- A wait on a follower whose chain ended returns at once (READ-6).
+- `TrackItems` tells skipped items as lost once, also when the chunk after them doesn't decode (READ-6).
 
 ## [0.37.0] - 2026-12-31
 

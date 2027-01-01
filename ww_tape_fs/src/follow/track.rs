@@ -224,6 +224,8 @@ impl TrackItems {
                     first: next,
                     count: skipped,
                 });
+                // told now: when the chunk doesn't decode, the next one tells of its items only
+                self.next_item = Some(head.first_item);
             }
         }
         let skip = self

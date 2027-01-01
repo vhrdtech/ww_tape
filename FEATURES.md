@@ -1048,11 +1048,17 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - `ChainFollower::from_checkpoint` starts right after a piece's newest checkpoint (`FollowFrom`), holding the
   definitions in force there.
 - `FollowFrom::after_close` starts a follower of a one-file chain right after a closed piece.
+- Started from a `FollowFrom`, it first checks that the file holds the recording the reader read.
+- A read error of any kind costs no block. An error about one block is told once, and so is a piece removed while it is
+  read (`FollowError::Removed`).
+- An error that ends the chain is told once; `ChainFollower::ended` keeps the reason.
+- A look reads about 1 MiB of blocks ahead, so the memory of a follower doesn't grow with the file.
 - `TimeMerge` merges chains by time, and `TapeMux::watch` (`ProgressWatch`) shows readers in the writer's process what
   is written and synced.
 - Lives in: `ww_tape_fs::follow`, `ww_tape_mux::progress`.
 - Tested: `follow.rs` (a writer process killed and resumed, a follower from a checkpoint), `progress.rs`,
-  `ww_tape_fs/tests/heap/follow.rs`.
+  `ww_tape_fs/tests/heap/follow.rs`; `follow_faults.rs` fails each read and swaps the file at each operation. Fuzz target
+  `tape-follow-faults`. Measured by `just bench-follow`.
 - Docs: [Following a chain while it is written](docs/growing_pieces.md#following-a-chain-while-it-is-written).
 
 ### ✅ READ-7 mapped-reads-in-place
@@ -1152,8 +1158,11 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
 - `ChainFollower` reads a chain through the trait `ChainFiles`; `LocalChain`, the file system, is the default.
 - `ww_tape_remote::RemoteChain` is a chain of another machine: a directory of pieces or one file, woken by what comes.
-- A file replaced while it is followed (a resume, a seal) is read on when it holds the last block handed out.
-- Else the follower says `FollowError::Replaced`.
+- A file replaced while it is followed (a resume, a seal) is read on when it still holds what was read.
+- Three blocks prove that: the last one, one of the newest of data and the piece's head. After a seal, those with
+  hashes may differ.
+- A start from a reader's point takes the block of data by the hash in its index entry, where it has one.
+- Else the follower says `FollowError::Replaced`, once.
 - Bytes on their way are waited for and lose no block, those held back for a later one included.
 - `MappedTape` maps any `MapSource` and asks it for a range before it touches the pages; a `RemoteFile` maps its file
   in the cache.

@@ -8,7 +8,7 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 use ww_tape::{Integrity, PieceTapes};
-use ww_tape_fs::follow::{ChainFollower, FollowError, FollowOptions, FollowStart};
+use ww_tape_fs::follow::{ChainFollower, Ended, FollowError, FollowOptions, FollowStart};
 use ww_tape_fs::piece_name;
 use ww_tape_mux::MuxOptions;
 use ww_tape_remote::{Reading, RemoteChain, RemoteError, RemoteFolder, View};
@@ -189,7 +189,8 @@ fn a_trimmed_piece_is_passed_over() {
     remove(&dir);
 }
 
-/// A piece removed at the home while it is read, with most of its bytes not here: the follower goes on at the next.
+/// A piece removed at the home while it is read, with most of its bytes not here: the follower says so once and goes on at
+/// the next.
 #[test]
 fn a_piece_removed_while_it_is_read_is_left() {
     let bytes = tape();
@@ -208,14 +209,16 @@ fn a_piece_removed_while_it_is_read_is_left() {
     home.put(&name_of(1), 1, bytes);
     home.remove(&name_of(0));
     home.open_gate();
-    let mut of_first = 1;
+    let (mut of_first, mut told) = (1, 0);
     let next = loop {
-        let b = f.wait_next_for(LONG).unwrap().unwrap();
-        if b.piece == 1 {
-            break b;
+        match f.wait_next_for(LONG) {
+            Ok(Some(b)) if b.piece == 1 => break b,
+            Ok(Some(_)) => of_first += 1,
+            Err(FollowError::Removed { piece: 0 }) => told += 1,
+            other => panic!("{other:?}"),
         }
-        of_first += 1;
     };
+    assert_eq!(told, 1, "the piece's end is lost");
     assert_eq!(next.offset, 0);
     assert!(of_first < whole, "all {whole} blocks of piece 0");
     drop(f);
@@ -293,8 +296,7 @@ fn a_resumed_file_listed_as_new_bytes_is_followed_on() {
     std::fs::remove_dir_all(&crashed).unwrap();
 }
 
-/// Another recording under the name: the follower says so, each time it is asked, and hands out none of it. A new
-/// follower reads it from its start.
+/// Another recording under the name: the follower says so once and hands out none of it. A new follower reads it from its start.
 #[test]
 fn a_file_replaced_by_another_is_told() {
     let sources = ["a", "b"].map(|n| scratch(&format!("remote_follow_replaced_{n}")));
@@ -311,13 +313,13 @@ fn a_file_replaced_by_another_is_told() {
     let mark = folder.listing().mark;
     home.put(&name_of(0), 2, &new);
     folder.wait_listing(mark, LONG);
-    for _ in 0..2 {
-        let r = f.wait_next_for(LONG).map(|b| b.map(|b| b.offset));
-        assert!(
-            matches!(r, Err(FollowError::Replaced { piece: 0 })),
-            "{r:?}"
-        );
-    }
+    let r = f.wait_next_for(LONG).map(|b| b.map(|b| b.offset));
+    assert!(
+        matches!(r, Err(FollowError::Replaced { piece: 0 })),
+        "{r:?}"
+    );
+    assert!(f.wait_next_for(LONG).unwrap().is_none(), "told once");
+    assert_eq!(f.ended(), Some(Ended::Replaced { piece: 0 }));
     let mut f = follow(&folder, "chain", PieceTapes::Each, WAIT);
     let want = here(&sources[1], PieceTapes::Each);
     read_to(&mut f, &mut Vec::new(), &want, "the second recording");

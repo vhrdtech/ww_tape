@@ -15,7 +15,7 @@ rf_gib := "100"
 # The WireWeaver command line that checks the API snapshot: `ww` from PATH, or the binary `WW` names
 ww := env_var_or_default('WW', 'ww')
 
-fuzz_targets := "reader resume reclose stores seal chunk summary index times samples series grid grid-hostile payloads records-hostile chunk-hostile times-hostile payloads-hostile samples-hostile series-hostile summary-hostile index-hostile reader-hostile state-hostile flags flags-hostile runs runs-hostile keyed keyed-hostile levels levels-hostile"
+fuzz_targets := "reader resume reclose lost-end follow-faults stores seal chunk summary index times samples series grid grid-hostile payloads records-hostile chunk-hostile times-hostile payloads-hostile samples-hostile series-hostile summary-hostile index-hostile reader-hostile state-hostile flags flags-hostile runs runs-hostile keyed keyed-hostile levels levels-hostile bytes bytes-hostile"
 # cargo-fuzz defaults its fuzz target to the triple its own binary was built for; a
 # prebuilt cargo-fuzz release (taiki-e/install-action's cargo-binstall fallback uses
 # one) is a static musl build, so that default becomes a musl target this host never
@@ -182,6 +182,10 @@ bench-handles *args:
 # ns per block of TapeReader::read_block with payload CRCs checked and not, chunks and records blocks in memory (REPO-1); `just bench-read-check --help`
 bench-read-check *args:
     cargo run -q --release -p ww_tape_benchmarks --bin read_check -- {{ args }}
+
+# ww_tape's follower over a tape that is there, and a look that finds nothing new (READ-6); `just bench-follow --help`
+bench-follow *args:
+    cargo run -q --release -p ww_tape_benchmarks --bin follow -- {{ args }}
 
 # ns per entry and per row of a final index's entries, page rows, directory lists and stretch rows, and per entry
 # written (FMT-25); `just bench-index-rows --help`
@@ -374,6 +378,11 @@ fuzz-tape-reclose:
 [working-directory('fuzz')]
 fuzz-tape-lost-end:
     cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-lost-end -- -max_len=512 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
+
+# Fuzz a follower whose reads fail and whose files are replaced and removed while the writer writes on (READ-6)
+[working-directory('fuzz')]
+fuzz-tape-follow-faults:
+    cargo +{{ nightly }} fuzz run --target {{ fuzz_host_triple }} tape-follow-faults -- -max_len=512 -rss_limit_mb=1024 -malloc_limit_mb=128 -timeout=10
 
 # Fuzz a chain on memory tapes through writes, cuts, crashes, closes, removals and dropped fronts (REPO-1)
 [working-directory('fuzz')]
