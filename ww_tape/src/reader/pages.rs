@@ -8,7 +8,7 @@ use super::{ByteSource, PieceInfo, R, ReadError, TapeReader, in_order, in_piece,
 use crate::chunk::u32_len;
 use crate::index::{
     DEFAULT_PAGE_ENTRIES, IndexBlock, IndexEntry, IndexError, ListKey, PageRow, PutKey,
-    STATE_TRACK_ID, TrackList,
+    STATE_TRACK_ID, TrackList, is_structural,
 };
 use crate::{BlockError, MAX_BLOCK_LEN, TrackId, TrackNum};
 
@@ -218,6 +218,69 @@ impl<S: ByteSource> TapeReader<S> {
         self.pages_of(i, Lists::State(track.get()))
     }
 
+    /// Up to `max` entries of data blocks at the end of piece `i`'s index, newest first, each block once; structural
+    /// blocks ([is_structural]) are left out. They are a closed piece's newest blocks only of the tracks whose lists
+    /// end its newest final index block.
+    ///
+    /// The cost doesn't grow with the piece: besides the heads of the final index blocks, which the reader keeps, it is
+    /// one read of `max` entries, and one more for each newer index block that lists no data. The entries of a final
+    /// index are not checked against their list's CRC, which is over the whole list: the block itself says whether it
+    /// is good.
+    pub fn last_data_entries(&self, i: usize, max: usize) -> R<Vec<IndexEntry>, S> {
+        let p = self.piece(i)?;
+        self.held_or_read(
+            p,
+            |held| Ok(newest_data(held.iter().rev().copied(), max)),
+            || {
+                for (off, head) in self.final_chain(p)?.iter() {
+                    let ix = IndexBlock::read_head(head).map_err(ReadError::Index)?;
+                    let mut found = self.end_of_lists(p, *off, &ix, max)?;
+                    found.sort_by_key(|e| core::cmp::Reverse(e.offset));
+                    let found = newest_data(found.into_iter(), max);
+                    if !found.is_empty() {
+                        return Ok(found);
+                    }
+                }
+                Ok(Vec::new())
+            },
+        )
+    }
+
+    /// The last `max` entries up to the end of the last list of data of the final index block at `off` in piece `p`
+    /// whose head is `ix`, read at once: a list of a track's own, or one of state records where there is no other.
+    fn end_of_lists(
+        &self,
+        p: &PieceInfo,
+        off: u64,
+        ix: &IndexBlock<'_>,
+        max: usize,
+    ) -> R<Vec<IndexEntry>, S> {
+        let of_data = |t: &TrackList| !is_structural(t.key.kind);
+        let own = ix.lists().filter(|t| t.track_id != STATE_TRACK_ID);
+        let last = own.filter(of_data).last();
+        let Some(list) = last.or_else(|| ix.lists().filter(of_data).last()) else {
+            return Ok(Vec::new());
+        };
+        let bad = || ReadError::Index(IndexError::BadEntries);
+        let end = u32_len(list.first).saturating_add(u32_len(list.count));
+        let from = ix.entry_offset(end.saturating_sub(max)).ok_or_else(bad)?;
+        let to = ix.entry_offset(end).ok_or_else(bad)?;
+        // the entries lie in the index block
+        let n = to
+            .checked_sub(from)
+            .filter(|n| *n <= MAX_BLOCK_LEN)
+            .ok_or_else(bad)?;
+        let bytes = self.read(in_piece(p, off.saturating_add(wide(from)), n)?, n)?;
+        let entries = bytes.chunks_exact(ix.entry_len());
+        let entries = entries.filter_map(|b| b.first_chunk().map(IndexEntry::decode));
+        // an entry is unchecked: only a block that lies before the index is read
+        let lies = |e: &IndexEntry| {
+            let end = e.offset.checked_add(u64::from(e.len));
+            end.is_some_and(|end| end <= off)
+        };
+        Ok(entries.filter(lies).collect())
+    }
+
     /// The pages of `lists` in piece `i`.
     fn pages_of(&self, i: usize, which: Lists) -> R<Vec<IndexPage>, S> {
         let p = self.piece(i)?;
@@ -303,6 +366,23 @@ impl<S: ByteSource> TapeReader<S> {
     pub fn page_entries(&self, i: usize, page: &IndexPage) -> R<Vec<IndexEntry>, S> {
         page.read_entries(&self.src, self.piece(i)?)
     }
+}
+
+/// The first `max` of `entries`, newest first, that name a block of data, each block once.
+fn newest_data(entries: impl Iterator<Item = IndexEntry>, max: usize) -> Vec<IndexEntry> {
+    let mut out: Vec<IndexEntry> = Vec::new();
+    // a longer block is damage
+    let of_data = |e: &IndexEntry| !is_structural(e.kind) && u32_len(e.len) <= MAX_BLOCK_LEN;
+    for e in entries.filter(of_data) {
+        if out.len() >= max {
+            break;
+        }
+        // a block of state records has an entry for each
+        if out.last().is_none_or(|l| l.offset != e.offset) {
+            out.push(e);
+        }
+    }
+    out
 }
 
 /// The pages of `entries` a piece holds, [DEFAULT_PAGE_ENTRIES] each, of the lists `which` names, by ascending

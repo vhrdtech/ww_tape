@@ -33,7 +33,7 @@
 //! A follower reads the files of this machine ([LocalChain]) unless it is given others ([ChainFollower::over] a
 //! [ChainFiles]). Such files may be replaced while they are followed, for one by a home that lists a resumed piece as
 //! new bytes. The follower opens the piece again and goes on in the new file when three blocks lie there as it read them:
-//! the last one, the newest one of data and the piece's head. A seal writes the head again, and with it the blocks that
+//! the last one, one of the newest of data and the piece's head. A seal writes the head again, and with it the blocks that
 //! hold hashes: then those need the same number and session, and the block of data still proves the recording. Else what
 //! the follower handed out is of no use there, and it says so ([FollowError::Replaced]). A file of this machine that
 //! another is renamed over stays open, and the follower reads on in it: it doesn't look at the path again, so an
@@ -63,13 +63,14 @@ use std::time::{Duration, Instant};
 
 use ww_tape::group_marks::{Link, Marks, link};
 use ww_tape::index::{IndexBlock, IndexEntry, IndexKind};
-use ww_tape::piece::{PieceHeadBlock, Tail};
+use ww_tape::piece::{PieceHeadBlock, Tail, TrackHash, UnitHash, payload_hash};
 use ww_tape::{
     BlockBuf, BlockKind, ByteSource, Cut, Definitions, DescribeError, FLAG_GROUP, FLAG_GROUP_START,
-    FLAG_PAYLOAD_UNCHECKED, FLAG_WITH_NEXT, FileBlocks, FileError, Integrity, Medium, OwnerId,
-    PieceTapes, RUN_BLOCKS_MAX, ReadError, RecordTrack, SessionTag, TAIL_LEN, TapeReader,
-    WalkPoint,
+    FLAG_PAYLOAD_UNCHECKED, FLAG_WITH_NEXT, FileBlocks, FileError, HEADER_LEN, Integrity,
+    MAX_BLOCK_LEN, Medium, OwnerId, PieceTapes, RUN_BLOCKS_MAX, ReadError, RecordTrack, SessionTag,
+    TAIL_LEN, TapeReader, WalkPoint, block_len,
 };
+use ww_tape_codecs::crc32c::Crc32c;
 
 pub use files::{ChainFiles, ChainWake, FollowedFile, LocalChain, TaskWake};
 pub use merge::{Merged, TimeMerge};
@@ -83,7 +84,7 @@ use wake::Wake;
 /// Default of [FollowOptions::poll].
 pub const POLL_DEFAULT: Duration = Duration::from_millis(100);
 
-/// Most blocks read for the newest one of data ([last_at]): blocks of definitions are passed over.
+/// Most blocks read for one of data ([last_at]): blocks of definitions are passed over.
 const KEPT_LOOK_MAX: usize = 16;
 
 /// Bytes of blocks a look reads ahead, give or take a block: the next look reads on. A whole piece in memory would cost
@@ -111,9 +112,11 @@ pub enum FollowStart {
 /// A reader that read the piece's index already hands its follower what lies before the checkpoint itself; the
 /// follower reads only the blocks after it: the end of a long piece costs what its last stretch costs.
 ///
-/// It knows the last block before its place, the newest one of data and the piece's head by their numbers, sessions and
-/// CRCs. A follower checks that the file it opens holds them, sealed since or not; its first call says [FollowError::Replaced] where it doesn't, as when another file
-/// took the path since the reader opened it.
+/// It knows the last block before its place and the piece's head by their numbers, sessions and CRCs, and one of the
+/// newest blocks of data by the hash its index entry holds, or by its CRC where that has none. A follower checks that the file it opens holds them, sealed since or not; its first call says
+/// [FollowError::Replaced] where it doesn't, as when another file took the path since the reader opened it. Making one
+/// costs the same however long the piece is: of its index it takes the definitions and the end of one list
+/// ([TapeReader::last_data_entries]).
 #[derive(Clone, Debug)]
 pub struct FollowFrom {
     piece: u64,
@@ -154,40 +157,89 @@ fn last_at<S: ByteSource>(
     i: usize,
     at: &Range<u64>,
 ) -> Result<Option<Last>, ReadError<S::Error>> {
-    let Some(block) = block_at(reader, at)? else {
+    let Some(block) = read_block(reader, at)? else {
         return Ok(None);
     };
     let Some(info) = reader.pieces().get(i) else {
         return Ok(None);
     };
-    let entries = reader.entries(i)?;
-    let place = |e: &IndexEntry| {
-        let start = info.start.saturating_add(e.offset);
-        start..start.saturating_add(u64::from(e.len))
-    };
-    let head = match entries.first() {
-        Some(e) if e.kind == BlockKind::PieceHead => block_at(reader, &place(e))?,
-        _ => None,
-    };
-    let data = entries.iter().rev();
-    let data = data.filter(|e| !is_hashing(e.kind) && place(e).start < at.start);
-    let mut kept = None;
-    for e in data.take(KEPT_LOOK_MAX) {
-        let read = block_at(reader, &place(e))?;
-        kept = kept.or(read.filter(|b| b.is_data));
-        if let Some(checked) = read.filter(|b| b.is_data && !b.may_be_sealed) {
-            kept = Some(checked);
+    let head = head_at(reader, info.start)?;
+    let mut entries = reader.last_data_entries(i, KEPT_LOOK_MAX)?;
+    entries.retain(|e| info.start.saturating_add(e.offset) < at.start);
+    // an entry with its chunk's hash says what the chunk is: nothing more is read
+    let listed = entries.iter().find(|e| !e.unit.is_none());
+    let mut kept = listed.map(|e| Data {
+        offset: info.start.saturating_add(e.offset),
+        len: usize::try_from(e.len).unwrap_or(usize::MAX),
+        known: Known::Unit(e.unit),
+        is_named: names(&block, e),
+    });
+    for e in &entries {
+        if kept.is_some() {
             break;
         }
+        let start = info.start.saturating_add(e.offset);
+        let end = start.saturating_add(u64::from(e.len));
+        let read = read_block(reader, &(start..end))?;
+        kept = read.as_ref().and_then(|b| Data::of(start, b));
     }
-    Ok(Some(Last { block, head, kept }))
+    Ok(Some(Last {
+        block: Held::of(at.start, &block),
+        head,
+        kept,
+    }))
 }
 
-/// The block that takes the bytes `at` of `reader`; None where no block reads there.
+/// Whether the checkpoint or tail `last` holds the hash of the chunk of `e`, or one made of it: the same `last` then
+/// ends the same data.
+fn names(last: &BlockBuf, e: &IndexEntry) -> bool {
+    let b = last.block();
+    match IndexBlock::read(&b) {
+        Ok(ix) => ix
+            .entries()
+            .any(|x| (x.offset, x.unit) == (e.offset, e.unit)),
+        // a tail holds the hash of all the piece's content
+        Err(_) => b.kind == BlockKind::Tail,
+    }
+}
+
+/// The piece head at `start` of `reader`, its length from its header; None where none reads there.
+fn head_at<S: ByteSource>(
+    reader: &TapeReader<S>,
+    start: u64,
+) -> Result<Option<Held>, ReadError<S::Error>> {
+    let size = reader.source().size().map_err(ReadError::Source)?;
+    let left = size.saturating_sub(start);
+    if left < wide(HEADER_LEN) {
+        return Ok(None);
+    }
+    let mut header = [0u8; HEADER_LEN];
+    reader
+        .source()
+        .read_at(start, &mut header)
+        .map_err(ReadError::Source)?;
+    let len = block_len(&header).ok().filter(|n| *n <= MAX_BLOCK_LEN);
+    let Some(len) = len.map(wide).filter(|n| *n <= left) else {
+        return Ok(None);
+    };
+    let head = block_at(reader, &(start..start.saturating_add(len)))?;
+    Ok(head.filter(|b| b.kind == BlockKind::PieceHead))
+}
+
+/// The block that takes the bytes `at` of `reader`, as a follower knows it again; None where no block reads there.
 fn block_at<S: ByteSource>(
     reader: &TapeReader<S>,
     at: &Range<u64>,
 ) -> Result<Option<Held>, ReadError<S::Error>> {
+    let block = read_block(reader, at)?;
+    Ok(block.map(|b| Held::of(at.start, &b)))
+}
+
+/// The block that takes the bytes `at` of `reader`; None where no block reads there.
+fn read_block<S: ByteSource>(
+    reader: &TapeReader<S>,
+    at: &Range<u64>,
+) -> Result<Option<BlockBuf>, ReadError<S::Error>> {
     let len = at.end.checked_sub(at.start).map(usize::try_from);
     let Some(Ok(len)) = len else {
         return Ok(None);
@@ -197,7 +249,7 @@ fn block_at<S: ByteSource>(
         .source()
         .read_at(at.start, &mut bytes)
         .map_err(ReadError::Source)?;
-    Ok(BlockBuf::new(bytes).ok().map(|b| Held::of(at.start, &b)))
+    Ok(BlockBuf::new(bytes).ok())
 }
 
 impl FollowFrom {
@@ -863,13 +915,10 @@ impl<F: ChainFiles> ChainFollower<F> {
             }
             self.point = point;
             let handed = Held::of(offset, &block);
-            let mut kept = self.last.and_then(|last| last.kept);
-            for h in held.iter().chain([&handed]).filter(|h| h.is_data) {
-                // a chunk whose payload is not checked proves less
-                if !h.may_be_sealed || kept.is_none_or(|k| k.may_be_sealed) {
-                    kept = Some(*h);
-                }
-            }
+            let mut whole = held.iter().rev().filter(|h| !h.may_be_sealed);
+            let kept = Data::of(offset, &block)
+                .or_else(|| whole.find(|h| h.is_data).map(|h| Data::read(*h, None)))
+                .or_else(|| self.last.and_then(|last| last.kept));
             self.last = Some(Last {
                 block: handed,
                 head: match handed.kind {
@@ -1022,8 +1071,6 @@ struct Held {
     may_be_sealed: bool,
     /// Whether it holds data: no hashes, and no definitions, of which each recording of a setup writes the same
     is_data: bool,
-    /// The first tick of a chunk a seal writes again, 0 for other blocks
-    first_tick: i64,
 }
 
 impl Held {
@@ -1031,7 +1078,6 @@ impl Held {
         let b = block.block();
         // a seal gives such a chunk its CRCs
         let is_unchecked = b.flags & FLAG_PAYLOAD_UNCHECKED != 0;
-        let chunk = is_unchecked.then(|| b.chunk()).flatten();
         Self {
             offset,
             len: block.bytes().len(),
@@ -1042,8 +1088,13 @@ impl Held {
             crc: b.crc(),
             may_be_sealed: is_unchecked || is_hashing(b.kind),
             is_data: !is_hashing(b.kind) && b.first_track() != Some(RecordTrack::Definitions),
-            first_tick: chunk.map_or(0, |c| c.head().first_tick),
         }
+    }
+
+    /// Whether `found`, a block of its number and session where it lay, has its CRC, or may differ: one a seal writes again,
+    /// where the file `is_sealed` since.
+    fn holds(&self, found: &BlockBuf, is_sealed: bool) -> bool {
+        found.block().crc() == self.crc || (is_sealed && self.may_be_sealed)
     }
 
     /// Whether `found`, which lies where this block lay, is this block, sealed since or not.
@@ -1074,8 +1125,79 @@ struct Last {
     block: Held,
     /// The head of the piece it is in; None where that is not read
     head: Option<Held>,
-    /// The newest block of data whose CRC is over all of it, else the newest one; None before the first
-    kept: Option<Held>,
+    /// The newest block of data, or one near it where an index gave it; None before the first
+    kept: Option<Data>,
+}
+
+/// A block of data, known again by all it holds.
+#[derive(Copy, Clone, Debug)]
+struct Data {
+    offset: u64,
+    len: usize,
+    known: Known,
+    /// The last block holds its hash ([names]): where that one is as it was, so is this one
+    is_named: bool,
+}
+
+/// What a block of data is known by.
+#[derive(Copy, Clone, Debug)]
+enum Known {
+    /// The block read, and the CRC-32C of the payload of a chunk whose own CRC leaves it out: a seal keeps the payload
+    Block(Held, Option<u32>),
+    /// The unit hash of a chunk, as its index entry holds it
+    Unit(UnitHash),
+}
+
+impl Data {
+    /// The block read at `offset`; None for one that holds no data.
+    fn of(offset: u64, block: &BlockBuf) -> Option<Self> {
+        let held = Held::of(offset, block);
+        let payload = || held.may_be_sealed.then(|| payload_crc(block)).flatten();
+        held.is_data.then(|| Self::read(held, payload()))
+    }
+
+    /// `block`, a block of data, with the CRC of its payload where its own leaves that out.
+    fn read(block: Held, payload: Option<u32>) -> Self {
+        Self {
+            offset: block.offset,
+            len: block.len,
+            known: Known::Block(block, payload),
+            is_named: false,
+        }
+    }
+
+    /// See that `file`, the file of piece `piece`, holds it, as it was or, where `is_sealed`, sealed since.
+    fn check<F: FollowedFile>(
+        &self,
+        file: &F,
+        piece: u64,
+        is_sealed: bool,
+    ) -> Result<(), FollowError> {
+        let is_same = match self.known {
+            Known::Block(held, payload) => {
+                let found = read_same(file, piece, held)?;
+                held.holds(&found, is_sealed)
+                    && (payload.is_none() || payload_crc(&found) == payload)
+            }
+            Known::Unit(unit) => {
+                let found = read_there(file, piece, self.offset, self.len)?;
+                found
+                    .block()
+                    .chunk()
+                    .is_some_and(|c| TrackHash::chunk_unit(&c, &payload_hash(c.payload())) == unit)
+            }
+        };
+        if is_same {
+            Ok(())
+        } else {
+            Err(FollowError::Replaced { piece })
+        }
+    }
+}
+
+/// The CRC-32C of the payload of chunk `block`; None for a block that is no chunk.
+fn payload_crc(block: &BlockBuf) -> Option<u32> {
+    block.block().chunk().map(|c| Crc32c.checksum(c.payload()))
 }
 
 impl Last {
@@ -1100,18 +1222,14 @@ impl Last {
         if is_sealed && self.kept.is_none() {
             return replaced;
         }
-        for held in [Some(self.block), self.kept].into_iter().flatten() {
-            let found = read_same(file, piece, held)?;
-            let may_differ = is_sealed && held.may_be_sealed;
-            if found.block().crc() != held.crc && !may_differ {
-                return replaced;
-            }
-            let chunk = found.block().chunk().filter(|_| held.may_be_sealed);
-            if chunk.is_some_and(|c| c.head().first_tick != held.first_tick) {
-                return replaced;
-            }
+        let found = read_same(file, piece, self.block)?;
+        if !self.block.holds(&found, is_sealed) {
+            return replaced;
         }
-        Ok(())
+        match self.kept {
+            Some(data) if is_sealed || !data.is_named => data.check(file, piece, is_sealed),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -1120,8 +1238,23 @@ impl Last {
 ///
 /// Its session, seq and CRC say which block it is; the CRC only of a block no seal writes again with other checks.
 fn read_same<F: FollowedFile>(file: &F, piece: u64, held: Held) -> Result<BlockBuf, FollowError> {
-    let mut bytes = vec![0u8; held.len];
-    let mut rd = ReadFrom::new(file, held.offset);
+    let found = read_there(file, piece, held.offset, held.len)?;
+    if held.is(&Held::of(held.offset, &found)) {
+        Ok(found)
+    } else {
+        Err(FollowError::Replaced { piece })
+    }
+}
+
+/// The block of `len` bytes at `offset` of `file`, the file of piece `piece`: [FollowError::Replaced] when none lies there.
+fn read_there<F: FollowedFile>(
+    file: &F,
+    piece: u64,
+    offset: u64,
+    len: usize,
+) -> Result<BlockBuf, FollowError> {
+    let mut bytes = vec![0u8; len];
+    let mut rd = ReadFrom::new(file, offset);
     let mut have = 0usize;
     // not read_exact: an error of the read is no end of the file, whatever its kind
     while let Some(rest) = bytes.get_mut(have..).filter(|rest| !rest.is_empty()) {
@@ -1132,7 +1265,6 @@ fn read_same<F: FollowedFile>(file: &F, piece: u64, held: Held) -> Result<BlockB
     }
     BlockBuf::new(bytes)
         .ok()
-        .filter(|b| held.is(&Held::of(held.offset, b)))
         .ok_or(FollowError::Replaced { piece })
 }
 

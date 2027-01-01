@@ -1159,8 +1159,9 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - `ChainFollower` reads a chain through the trait `ChainFiles`; `LocalChain`, the file system, is the default.
 - `ww_tape_remote::RemoteChain` is a chain of another machine: a directory of pieces or one file, woken by what comes.
 - A file replaced while it is followed (a resume, a seal) is read on when it still holds what was read.
-- Three blocks prove that: the last one, the newest one of data and the piece's head. After a seal, those with hashes
-  may differ.
+- Three blocks prove that: the last one, one of the newest of data and the piece's head. After a seal, those with
+  hashes may differ.
+- A start from a reader's point takes the block of data by the hash in its index entry, where it has one.
 - Else the follower says `FollowError::Replaced`, once.
 - Bytes on their way are waited for and lose no block, those held back for a later one included.
 - `MappedTape` maps any `MapSource` and asks it for a range before it touches the pages; a `RemoteFile` maps its file

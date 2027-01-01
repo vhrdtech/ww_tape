@@ -19,6 +19,7 @@ benchmarks, golden files and book pages.
 
 - `ChainFollower::ended` says why a follower gives nothing more, whatever is written (READ-6).
 - A follower reads about 1 MiB ahead, not a whole file: catching up takes less memory and time (READ-6).
+- `TapeReader::last_data_entries` gives a piece's last listed data blocks without reading its whole index (READ-6).
 - `PieceInfo::newest_checkpoint` gives the bytes of the checkpoint a reader started from (READ-6).
 - `Resumed::lost_ends` names each older end lost in the middle; `Resumed::items_unproven` lists tracks without a known number (WRITE-2).
 - `TapeMux::accept_next_item` states a track's next item number after a lost end; `next_item_proven` tells whether it is needed (MUX-1).
