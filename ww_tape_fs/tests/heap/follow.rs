@@ -18,7 +18,7 @@ use ww_tape::{
     RUN_BLOCKS_MAX, Recovery, Segment, StatePolicy, SyncPolicy, TapeWriter, TrackKind, TrackNum,
     TrackRepeat, TrackSpec, Version, clock_key, track_key,
 };
-use ww_tape_fs::follow::{ChainFollower, FollowOptions};
+use ww_tape_fs::follow::{ChainFollower, FollowOptions, FollowStart};
 use ww_tape_testalloc::thread_heap_of;
 
 /// Bytes of an item: one more than half a block of puts, so each item takes a block of its own.
@@ -163,6 +163,47 @@ fn a_follower_holds_a_runs_places_not_its_bytes() {
         peak < 1 << 20,
         "a follower's peak heap of {peak} bytes over a run of {run} bytes of items alone"
     );
+    _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A follower over a long file reads a stretch ahead, not the file; one that starts at the file's end passes over all
+/// of it.
+#[test]
+fn a_followers_heap_does_not_grow_with_the_file() {
+    let dir = std::env::temp_dir().join(format!("ww_tape_follow_long_{}", std::process::id()));
+    _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("long.wwt");
+    let (defs, tracks) = defined(16);
+    let mut w = ww_tape_fs::writer::create(&path, SyncPolicy::None).unwrap();
+    for round in 0..32u8 {
+        let item = vec![round; ITEM];
+        let puts: Vec<GroupPut<'_>> = tracks
+            .iter()
+            .map(|track| GroupPut {
+                track: *track,
+                ticks: i64::from(round),
+                item: ww_tape::GroupItem::State(&item),
+            })
+            .collect();
+        w.put_group(&defs, &puts).unwrap();
+    }
+    w.sync().unwrap();
+    let len = std::fs::metadata(&path).unwrap().len() as usize;
+    assert!(len > 16 << 20, "a file of {len} bytes");
+    let (_, bytes, peak) = follow_peak(&path, 0);
+    assert_eq!(bytes, len, "every block handed out");
+    assert!(
+        peak < 4 << 20,
+        "a follower's peak heap of {peak} bytes over a file of {len} bytes"
+    );
+    let at_end = FollowOptions {
+        start: FollowStart::End,
+        tapes: PieceTapes::One,
+        ..FollowOptions::default()
+    };
+    let mut f = ChainFollower::new(&path, at_end).unwrap();
+    assert!(f.try_next().unwrap().is_none(), "nothing was written since");
     _ = std::fs::remove_dir_all(&dir);
 }
 

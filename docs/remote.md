@@ -130,7 +130,7 @@ A [`ChainFollower`] hands out each [[block]] of a growing [[chain]] once. It rea
 ```
 
 With `Reading::Present` the follower hands out the first blocks while later ones are still on their way. With
-`Reading::Wait` a look reads to the end of the file before it hands out a block. An async task should follow with
+`Reading::Wait` a look waits for about 1 MiB, or for the end of the file, before it hands out a block. An async task should follow with
 `Reading::Present`, since a read that waits holds its thread.
 
 A home may list a file as new bytes after a crash and a [[resume]], or after a seal. The follower then looks for

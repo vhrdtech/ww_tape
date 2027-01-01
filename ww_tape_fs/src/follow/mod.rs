@@ -86,6 +86,10 @@ pub const POLL_DEFAULT: Duration = Duration::from_millis(100);
 /// Most blocks read for the newest one of data ([last_at]): blocks of definitions are passed over.
 const KEPT_LOOK_MAX: usize = 16;
 
+/// Bytes of blocks a look reads ahead, give or take a block: the next look reads on. A whole piece in memory would cost
+/// more, in pages asked of the system, than reading it.
+const QUEUE_BYTES_MAX: usize = 1 << 20;
+
 /// Where a [ChainFollower] starts.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
 pub enum FollowStart {
@@ -500,14 +504,15 @@ impl<F: ChainFiles> ChainFollower<F> {
                         read => read?,
                     }
                     // the definitions of the blocks there now are taken; definitions that don't hold are passed over
+                    let mut is_at_end = true;
                     loop {
                         match f.pop_ready() {
-                            Ok(Some(_)) | Err(FollowError::Definitions { .. }) => {}
+                            Ok(Some(_)) | Err(FollowError::Definitions { .. }) => is_at_end = false,
                             Ok(None) => break,
                             Err(e) => return Err(e),
                         }
                     }
-                    if f.next.is_none() {
+                    if is_at_end && f.next.is_none() {
                         break;
                     }
                 }
@@ -660,7 +665,7 @@ impl<F: ChainFiles> ChainFollower<F> {
 
     /// Why the last read stopped short of the end of the file: [Cut::Truncated] while a writer writes a block, or
     /// at a torn end a resume will cut back; another cut at damage a writer won't write past. None when it read to
-    /// the end.
+    /// the end, or as many blocks as a look reads at once.
     pub fn stopped(&self) -> Option<Cut> {
         self.stopped
     }
@@ -794,6 +799,8 @@ impl<F: ChainFiles> ChainFollower<F> {
         let mut walk = FileBlocks::resume(ReadFrom::new(file, self.point.offset()), self.point);
         self.stopped = None;
         let mut held: Vec<Held> = Vec::new();
+        // the bytes of the blocks queued
+        let mut queued = 0usize;
         // after damage: the blocks of a group without a start up to the first unmarked one are dropped, as a scan
         // drops them
         let mut after_damage = false;
@@ -874,8 +881,12 @@ impl<F: ChainFiles> ChainFollower<F> {
             for h in held.drain(..) {
                 self.ready.push_back(Ready::Again(h));
             }
+            queued = queued.saturating_add(block.bytes().len());
             if let Some(next_piece) = self.queue(piece, offset, block) {
                 return Ok(Some(next_piece));
+            }
+            if queued >= QUEUE_BYTES_MAX {
+                break;
             }
         }
         Ok(None)
@@ -1020,7 +1031,7 @@ impl Held {
         let b = block.block();
         // a seal gives such a chunk its CRCs
         let is_unchecked = b.flags & FLAG_PAYLOAD_UNCHECKED != 0;
-        let chunk = b.chunk().filter(|_| is_unchecked);
+        let chunk = is_unchecked.then(|| b.chunk()).flatten();
         Self {
             offset,
             len: block.bytes().len(),

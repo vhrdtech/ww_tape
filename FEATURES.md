@@ -1052,6 +1052,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - A read error of any kind costs no block. An error about one block is told once, and so is a piece removed while it is
   read (`FollowError::Removed`).
 - An error that ends the chain is told once; `ChainFollower::ended` keeps the reason.
+- A look reads about 1 MiB of blocks ahead, so the memory of a follower doesn't grow with the file.
 - `TimeMerge` merges chains by time, and `TapeMux::watch` (`ProgressWatch`) shows readers in the writer's process what
   is written and synced.
 - Lives in: `ww_tape_fs::follow`, `ww_tape_mux::progress`.

@@ -18,8 +18,8 @@ use crate::folder::{RemoteFolder, Shared, Standing, Threads};
 ///
 /// With [Reading::Present] the follower never waits for the transport while it reads: bytes on their way are an
 /// [io::ErrorKind::WouldBlock], which its waits wait out, and the blocks before them are handed out at once. With
-/// [Reading::Wait] each read waits for its bytes, and since a look reads to the end of the file, the first block comes
-/// once the whole file is here. A task follows with the first, since a read that waits holds its thread.
+/// [Reading::Wait] each read waits for its bytes, and since a look reads about 1 MiB ahead, the first block comes once
+/// so much of the file is here, or all of a shorter one. A task follows with the first, since a read that waits holds its thread.
 ///
 /// A [RemoteError] reaches the caller inside the [io::Error] of a
 /// [FollowError](ww_tape_fs::follow::FollowError).
