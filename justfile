@@ -183,6 +183,10 @@ bench-handles *args:
 bench-read-check *args:
     cargo run -q --release -p ww_tape_benchmarks --bin read_check -- {{ args }}
 
+# ww_tape's follower over a tape that is there, and a look that finds nothing new (READ-6); `just bench-follow --help`
+bench-follow *args:
+    cargo run -q --release -p ww_tape_benchmarks --bin follow -- {{ args }}
+
 # ns per entry and per row of a final index's entries, page rows, directory lists and stretch rows, and per entry
 # written (FMT-25); `just bench-index-rows --help`
 bench-index-rows *args:
