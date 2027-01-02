@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
-use crate::blocks::{BLOCK, len_in, wide};
+use crate::blocks::{BLOCK, Part, len_in, wide};
 use crate::cache::list::ReadHere;
 use crate::folder::{FileStatus, News, OpenFile, RemoteStats, Standing};
 use crate::pieces::Pieces;
@@ -153,6 +153,8 @@ pub(crate) struct State {
     pub(crate) news: Vec<News>,
     /// The last handle is gone: the threads end.
     pub(crate) stop: bool,
+    #[cfg(feature = "test-support")]
+    pub(crate) before_ask: Option<crate::folder::BeforeAsk>,
 }
 
 impl State {
@@ -177,6 +179,8 @@ impl State {
             stats: RemoteStats::default(),
             news: Vec::new(),
             stop: false,
+            #[cfg(feature = "test-support")]
+            before_ask: None,
         }
     }
 
@@ -385,8 +389,43 @@ impl State {
 
     // asking
 
+    /// Those of `parts` whose bytes are not listed as here, neither their block nor exact ranges.
+    fn lacking<'a>(&self, no: FileNo, parts: &'a [Part]) -> Vec<&'a Part> {
+        let pieces = self.files.get(&no).map(|f| &f.pieces);
+        let is_listed = |p: &Part| {
+            self.has((no, p.block), wide(p.within.end))
+                || pieces.is_some_and(|pieces| pieces.gaps(p.bytes()).is_empty())
+        };
+        parts.iter().filter(|p| !is_listed(p)).collect()
+    }
+
+    /// Ask for the blocks of `missing`, which the caller just looked for, and of `ahead`, but for what is listed as
+    /// here or comes as exact ranges. True when any of `missing` is listed: it came since the look, and nothing is
+    /// asked for it. When all are, `ahead` is not asked for either.
+    pub(crate) fn ask_parts(
+        &mut self,
+        no: FileNo,
+        missing: &[Part],
+        ahead: &[Part],
+        view: Option<u64>,
+    ) -> Result<bool, TransportError> {
+        let mut lacking = self.lacking(no, missing);
+        let some_came = lacking.len() < missing.len();
+        if lacking.is_empty() {
+            return Ok(some_came);
+        }
+        lacking.extend(self.lacking(no, ahead));
+        let blocks: Vec<(u64, u64)> = lacking
+            .into_iter()
+            .filter(|p| !self.is_coming(no, p.bytes(), view))
+            .map(|p| (p.block, wide(p.within.end)))
+            .collect();
+        self.ask(no, &blocks, view)?;
+        Ok(some_came)
+    }
+
     /// Ask for blocks, each with the bytes needed from its start; the error is the home's when it gives none.
-    pub(crate) fn ask(
+    fn ask(
         &mut self,
         no: FileNo,
         blocks: &[(u64, u64)],

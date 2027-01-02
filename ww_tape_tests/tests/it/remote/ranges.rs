@@ -32,7 +32,7 @@ enum Wrong {
 
 /// A [Home] whose link takes `max` ranges in a request.
 #[derive(Clone)]
-struct Many {
+pub(super) struct Many {
     home: Home,
     max: usize,
     /// The ranges of each request.
@@ -42,7 +42,7 @@ struct Many {
 }
 
 impl Many {
-    fn new(home: &Home, max: usize) -> Self {
+    pub(super) fn new(home: &Home, max: usize) -> Self {
         Self {
             home: home.clone(),
             max,
@@ -51,7 +51,7 @@ impl Many {
         }
     }
 
-    fn requests(&self) -> Vec<Vec<Range<u64>>> {
+    pub(super) fn requests(&self) -> Vec<Vec<Range<u64>>> {
         self.requests.lock().unwrap().clone()
     }
 
@@ -119,13 +119,13 @@ impl Transport for Many {
     }
 }
 
-fn read(file: &RemoteFile, range: &Range<u64>) -> Result<Vec<u8>, RemoteError> {
+pub(super) fn read(file: &RemoteFile, range: &Range<u64>) -> Result<Vec<u8>, RemoteError> {
     let mut out = vec![0; (range.end - range.start) as usize];
     file.read_at(range.start, &mut out)?;
     Ok(out)
 }
 
-fn part(bytes: &[u8], range: &Range<u64>) -> Vec<u8> {
+pub(super) fn part(bytes: &[u8], range: &Range<u64>) -> Vec<u8> {
     bytes[range.start as usize..range.end as usize].to_vec()
 }
 
@@ -535,7 +535,7 @@ fn a_view_that_moved_on_wants_no_range() {
 }
 
 /// [ww_tape_remote::RemoteStats::awaited] of a folder.
-fn awaited(folder: &RemoteFolder) -> u64 {
+pub(super) fn awaited(folder: &RemoteFolder) -> u64 {
     folder.stats().awaited.get()
 }
 

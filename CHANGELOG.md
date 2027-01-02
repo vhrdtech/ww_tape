@@ -38,6 +38,7 @@ benchmarks, golden files and book pages.
 - A read error of any kind costs a follower no block: the next call reads the block again (READ-6).
 - A follower reads the blocks it held back through the file it has open, not through the path again (READ-6).
 - A wait on a follower whose chain ended returns at once (READ-6).
+- Bytes that come while a read or an ask looks for them are read at once, not fetched again (READ-14).
 - `TrackItems` tells skipped items as lost once, also when the chunk after them doesn't decode (READ-6).
 
 ## [0.37.0] - 2026-12-31

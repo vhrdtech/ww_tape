@@ -10,7 +10,7 @@ use ww_tape::ByteSource;
 use crate::blocks::{BLOCK, Part, narrow, parts, start_of, wide};
 use crate::error::RemoteError;
 use crate::folder::{FileStatus, OpenFile, Shared, Threads, View};
-use crate::transport::Generation;
+use crate::transport::{Generation, TransportError};
 
 /// Blocks a waiting read asks for and holds in memory at once, 8 MiB: a longer read goes on in steps, and a follower
 /// asks for no more ahead.
@@ -118,10 +118,11 @@ impl RemoteFile {
             "a view asks for files of the folder that made it"
         );
         self.check_end(range.end)?;
-        let missing: Vec<Part> = parts(range)
-            .filter(|p| !self.shared().is_here(&self.open, p))
-            .collect();
-        self.ask_for(&missing, Some(view))?;
+        let missing = self.ask_missing(
+            parts(range),
+            |p| self.shared().is_here(&self.open, p),
+            |missing| self.ask_for(missing, &[], Some(view)),
+        )?;
         Ok(missing.is_empty())
     }
 
@@ -144,24 +145,18 @@ impl RemoteFile {
         for range in ranges {
             self.check_end(range.end)?;
         }
-        let mut missing: Vec<Range<u64>> = Vec::new();
-        for part in ranges.iter().cloned().flat_map(parts) {
-            if self.shared().is_here(&self.open, &part) {
-                continue;
-            }
-            let bytes = part.bytes();
-            match missing.last_mut() {
-                Some(last) if last.end == bytes.start => last.end = bytes.end,
-                _ => missing.push(bytes),
-            }
-        }
-        if missing.is_empty() {
-            return Ok(true);
-        }
         let (no, len_max) = (self.open.no, self.shared().request_len_max());
-        self.shared()
-            .with(|s| s.ask_ranges(no, &missing, view.no(), len_max))?;
-        Ok(false)
+        let missing = self.ask_missing(
+            ranges.iter().cloned().flat_map(parts),
+            |p| self.shared().is_here(&self.open, p),
+            |missing| {
+                #[cfg(feature = "test-support")]
+                self.shared().before_ask();
+                self.shared()
+                    .with(|s| s.ask_ranges(no, missing, view.no(), len_max))
+            },
+        )?;
+        Ok(missing.is_empty())
     }
 
     /// Whether the bytes `range` are here, in memory or in this machine's cache. It asks for nothing and never waits for the
@@ -189,21 +184,37 @@ impl RemoteFile {
         Ok(())
     }
 
-    fn ask_for(&self, missing: &[Part], view: Option<&View>) -> Result<(), RemoteError> {
-        if missing.is_empty() {
-            return Ok(());
+    /// Look with `is_here` for each of `parts`, `ask` for those that are not here, and give them.
+    ///
+    /// `ask` says whether any of them came since the look. Those are looked for again at once: nothing was asked for
+    /// them, so no news of them would come. This ends, because a look that can't read what is listed as here takes it
+    /// off the list: only bytes that came after that look are looked for once more.
+    fn ask_missing(
+        &self,
+        parts: impl Iterator<Item = Part>,
+        mut is_here: impl FnMut(&Part) -> bool,
+        ask: impl Fn(&[Part]) -> Result<bool, TransportError>,
+    ) -> Result<Vec<Part>, RemoteError> {
+        let mut missing: Vec<Part> = parts.filter(|p| !is_here(p)).collect();
+        while !missing.is_empty() && ask(&missing)? {
+            missing.retain(|p| !is_here(p));
         }
+        Ok(missing)
+    }
+
+    /// Ask for the blocks of `missing`, which a look did not find, and for those of `ahead`, and say whether any of
+    /// `missing` came since that look.
+    fn ask_for(
+        &self,
+        missing: &[Part],
+        ahead: &[Part],
+        view: Option<&View>,
+    ) -> Result<bool, TransportError> {
+        #[cfg(feature = "test-support")]
+        self.shared().before_ask();
         let (no, view) = (self.open.no, view.map(View::no));
-        self.shared().with(|s| {
-            // what comes as an exact range needs no block
-            let blocks: Vec<(u64, u64)> = missing
-                .iter()
-                .filter(|p| !s.is_coming(no, p.bytes(), view))
-                .map(|p| (p.block, wide(p.within.end)))
-                .collect();
-            s.ask(no, &blocks, view)
-        })?;
-        Ok(())
+        self.shared()
+            .with(|s| s.ask_parts(no, missing, ahead, view))
     }
 
     /// Read from `offset` into `buf`, at most to the end of its block and of the file, and say how many bytes. When
@@ -248,11 +259,12 @@ impl RemoteFile {
     ) -> Result<(), RemoteError> {
         match &self.reading {
             Reading::Present(view) => {
-                let missing: Vec<Part> = parts(range).filter(|p| !take(p)).collect();
+                let missing = self.ask_missing(parts(range), take, |missing| {
+                    self.ask_for(missing, ahead, Some(view))
+                })?;
                 if missing.is_empty() {
                     return Ok(());
                 }
-                self.ask_for(&[missing.as_slice(), ahead].concat(), Some(view))?;
                 Err(RemoteError::NotHere {
                     range: span(&missing),
                 })
@@ -290,7 +302,10 @@ impl RemoteFile {
             if left.is_empty() {
                 return Ok(());
             }
-            self.ask_for(&[left.as_slice(), ahead].concat(), None)?;
+            if self.ask_for(&left, ahead, None)? {
+                // came since the look: taken at once, as in ask_missing
+                continue;
+            }
             let at_most =
                 deadline.map_or(LONG_WAIT, |d| d.saturating_duration_since(Instant::now()));
             if !shared.wait_arrival(seen, at_most) && deadline.is_some() {
