@@ -42,6 +42,7 @@ benchmarks, golden files and book pages.
 - `TrackItems` tells skipped items as lost once, also when the chunk after them doesn't decode (READ-6).
 - Definitions and keys of a piece with thousands of head rows read its carried blocks once, not per row (READ-16).
 - A chain with thousands of state tracks resumes faster: a block holding many tracks' items is read once (READ-16).
+- A resume of pieces with many tracks and many chunks no longer searches every close row for each chunk (READ-16).
 
 ## [0.37.0] - 2026-12-31
 

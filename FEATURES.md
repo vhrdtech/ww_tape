@@ -1180,7 +1180,8 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - So a piece that is still written is walked again by the next question, and no end goes stale.
 - A chain's resume walks the carry once for all its keyed tracks.
 - It reads a block that holds the newest items of many state tracks once, not once per track.
-- Lives in: `ww_tape::reader` (`carry`, `state`).
+- It finds the owner of each listed chunk's track by its number, not by a search of the close's rows.
+- Lives in: `ww_tape::reader` (`carry`, `state`), `ww_tape::piece::writer`.
 - Tested: `reader::carry::tests` against a walk per row, on whole, torn, damaged and headless pieces, and the reads
   for 5,000 rows; `states_looked_up_together_keep_a_budget_each`.
 - Open: a resume reads the head of the final index again for each keyed track, so its time grows with their square.
