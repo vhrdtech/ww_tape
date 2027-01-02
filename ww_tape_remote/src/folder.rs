@@ -153,6 +153,10 @@ pub(crate) struct Shared {
     arrived: Condvar,
 }
 
+/// What a test does between a look and the ask after it.
+#[cfg(feature = "test-support")]
+pub(crate) type BeforeAsk = Arc<dyn Fn() + Send + Sync>;
+
 /// Ends the threads with the last handle. They are not waited for: a transport that hangs would hold the drop.
 pub(crate) struct Threads(Arc<Shared>);
 
@@ -278,6 +282,19 @@ impl RemoteFolder {
     /// Why the home is not reached; None while it is.
     pub fn link_error(&self) -> Option<TransportError> {
         self.shared.lock().link_error()
+    }
+
+    /// Run `hook` whenever a read or an ask has looked for bytes, before it asks for those it did not find; None: no
+    /// hook.
+    ///
+    /// It runs on the reader's thread with no lock held, so a test lets bytes come at that very moment.
+    ///
+    /// # Panics
+    ///
+    /// When another thread panicked while it changed the folder's state.
+    #[cfg(feature = "test-support")]
+    pub fn set_before_ask(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
+        self.shared.lock().before_ask = hook;
     }
 
     pub(crate) fn shared(&self) -> &Arc<Shared> {
@@ -462,6 +479,15 @@ impl Shared {
         self.options.request_len_max.get().max(BLOCK)
     }
 
+    /// The moment between a look for bytes and the ask for those not found.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn before_ask(&self) {
+        let hook = self.lock().before_ask.clone();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
     // reading what is here
 
     /// Take in the exact ranges the cache keeps of `file` that were not taken in before.
@@ -475,7 +501,8 @@ impl Shared {
 
     /// Give each stretch of the bytes `range` that lies in one exact range to `take`, with where it starts in `range` and
     /// whether it lies in the cache's file; false when any byte is in none, or its range is found damaged. `take` says
-    /// whether it could be read.
+    /// whether it could be read: a range that could not is forgotten, so what is listed as here after a look that failed
+    /// came later.
     fn in_ranges(
         &self,
         file: &OpenFile,
@@ -509,7 +536,17 @@ impl Shared {
                         },
                     )
                 }),
-                Held::Disk { checked: true, .. } => take(to, &Stretch::Disk(at..end)),
+                Held::Disk {
+                    checked: true,
+                    record,
+                } => {
+                    let read = take(to, &Stretch::Disk(at..end));
+                    if !read {
+                        let range = piece.range;
+                        self.lock().forget_piece(file.no, &Kept { record, range });
+                    }
+                    read
+                }
                 Held::Disk { record, .. } => {
                     let kept = Kept {
                         record,

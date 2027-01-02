@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::{FileNo, Job, State};
-use crate::blocks::{BLOCK, of_range, start_of, wide};
+use crate::blocks::{BLOCK, Part, of_range, start_of, wide};
 use crate::cache::ranges::Kept;
 use crate::pieces::{Held, Piece};
 use crate::serve::ANSWER;
@@ -49,22 +49,36 @@ fn are_joined(a: &Range<u64>, b: &Range<u64>, max: usize) -> bool {
 }
 
 impl State {
-    /// Ask for `ranges` of a file for `view`. What is on its way already is not asked for twice, and comes for this view too.
+    /// Ask for exactly the bytes of `missing`, which the caller just looked for, for `view`. What is on its way already is
+    /// not asked for twice, and comes for this view too. True when any is listed as here: it came since the look, and
+    /// nothing is asked for it.
     pub(crate) fn ask_ranges(
         &mut self,
         no: FileNo,
-        ranges: &[Range<u64>],
+        missing: &[Part],
         view: u64,
         piece_max: u64,
-    ) -> Result<(), TransportError> {
+    ) -> Result<bool, TransportError> {
+        let lacking = self.lacking(no, missing);
+        let some_came = lacking.len() < missing.len();
+        if lacking.is_empty() {
+            return Ok(some_came);
+        }
         if let Some(error) = self.files.get(&no).and_then(|f| f.stopped.as_ref()) {
             return Err(error.clone());
+        }
+        let mut ranges: Vec<Range<u64>> = Vec::new();
+        for bytes in lacking.into_iter().map(Part::bytes) {
+            match ranges.last_mut() {
+                Some(last) if last.end == bytes.start => last.end = bytes.end,
+                _ => ranges.push(bytes),
+            }
         }
         let asked = self.number();
         for range in ranges {
             let lacks = match self.files.get(&no) {
-                Some(file) => file.pieces.gaps(range.clone()),
-                None => return Ok(()),
+                Some(file) => file.pieces.gaps(range),
+                None => return Ok(some_came),
             };
             for gap in lacks {
                 for gap in self.not_in_blocks(no, gap, view, asked) {
@@ -72,7 +86,7 @@ impl State {
                 }
             }
         }
-        Ok(())
+        Ok(some_came)
     }
 
     /// The parts of `range` in no block that is asked for; those blocks are now wanted by `view` too.

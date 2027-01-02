@@ -1139,6 +1139,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
   implements: list, wait for a change, fetch a range. The crate names no network and no async runtime.
 - `Reading::Wait` fetches what is not here and waits up to a deadline; it goes on trying while the link is down.
 - `Reading::Present` never waits for the transport: it gives `NotHere` with the range and asks in the background.
+- Bytes that come between a look and its ask are read at once: none is fetched twice, and no `NotHere` is left without news.
 - What a `View` shows now goes first, neighbours go in one request, and what nobody wants any more is not fetched.
 - `RemoteFile::ask_ranges` fetches exactly the places named, many in one request where `Transport::ranges_max` says so.
 - The default is one range a request: near ones are joined, so there are no more requests than for whole blocks.
@@ -1151,7 +1152,7 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - A `RemoteFolder` opens while the other machine is not reached, from the list of files kept in the cache.
 - What was read before still reads then, at the length up to which it was read.
 - Lives in: `ww_tape_remote`.
-- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `ranges.rs`, `growth.rs`, `offline.rs`, `book.rs`), over a home in memory.
+- Tested: `ww_tape_tests/tests/it/remote/` (`reads.rs`, `ranges.rs`, `growth.rs`, `offline.rs`, `between.rs`, `book.rs`), over a home in memory.
 - Docs: [Tapes on another machine](docs/remote.md).
 
 ### ✅ READ-15 follow-and-map-remote
