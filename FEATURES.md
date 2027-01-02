@@ -1173,6 +1173,20 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - Tested: `follow_files.rs`, `ww_tape_tests/tests/it/remote/` (`follow.rs`, `mapped.rs`, `book.rs`).
 - Docs: [Following it](docs/remote.md#following-it), [Items in place](docs/remote.md#items-in-place).
 
+### ✅ READ-16 long-heads-open-fast
+
+- A question about a piece's head rows walks the piece's carry once, whatever the number of rows.
+- The walk goes on from where it stopped, reads no block past the place asked about, and is dropped with the answer.
+- So a piece that is still written is walked again by the next question, and no end goes stale.
+- A chain's resume walks the carry once for all its keyed tracks.
+- It reads a block that holds the newest items of many state tracks once, not once per track.
+- It finds the owner of each listed chunk's track by its number, not by a search of the close's rows.
+- Lives in: `ww_tape::reader` (`carry`, `state`), `ww_tape::piece::writer`.
+- Tested: `reader::carry::tests` against a walk per row, on whole, torn, damaged and headless pieces, and the reads
+  for 5,000 rows; `states_looked_up_together_keep_a_budget_each`.
+- Open: a resume reads the head of the final index again for each keyed track, so its time grows with their square.
+- Refs: TRACK-5, TRACK-8, WRITE-2.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.

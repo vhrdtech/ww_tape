@@ -2360,15 +2360,21 @@ fn last_chunks_in(
 ) -> (Newest, LastChunks) {
     let mut ranges = Newest::default();
     let mut last: BTreeMap<TrackIdent, IndexEntry> = BTreeMap::new();
+    let mut owners: BTreeMap<(crate::TrackId, TrackNum), OwnerId> = BTreeMap::new();
+    for r in rows {
+        owners
+            .entry((r.track_id, r.track_number))
+            .or_insert(r.owner);
+    }
     for &e in entries {
         if e.kind != crate::BlockKind::Events || e.repeat {
             continue;
         }
         // the owner by the close's row of the track; a track it doesn't list is of the piece's owner
-        let owner = rows
-            .iter()
-            .find(|r| r.track_id == e.track_id && Some(r.track_number) == e.track())
-            .map_or(OwnerId::NONE, |r| r.owner);
+        let owner = e
+            .track()
+            .and_then(|n| owners.get(&(e.track_id, n)))
+            .map_or(OwnerId::NONE, |o| *o);
         let key = (e.track_id, owner);
         // a track's entries come by offset: a break forgets the ranges before it
         if e.relation_break {

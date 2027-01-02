@@ -609,7 +609,8 @@ impl<S: ByteSource> Track<'_, '_, S> {
             return Ok(false);
         }
         if let Some(number) = self.numbers.get(n).copied().flatten() {
-            return Ok(!p.reader.keys_not_carried(p.i, number)?);
+            let mut carry = p.reader.carry(p.i)?;
+            return Ok(!p.reader.keys_not_carried(&mut carry, number)?);
         }
         // no row and no definition: the track has no records before, unless the head doubts it
         let head = p.reader.head(p.i)?.head.as_ref();
@@ -692,7 +693,7 @@ impl<S: ByteSource> Track<'_, '_, S> {
     }
 
     /// Whether the block at `at` in piece `n` looks like one of a carry: it belongs with the next and is of no group
-    /// (`TapeReader::carry_end`). One that doesn't read counts as one.
+    /// (`TapeReader::carry`). One that doesn't read counts as one.
     fn is_carried(&self, n: usize, at: Option<u64>) -> R<bool, S> {
         let (Some(p), Some(at)) = (self.chain.pieces.get(n), at) else {
             return Ok(false);
