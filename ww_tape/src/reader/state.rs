@@ -605,6 +605,13 @@ impl<'w> Reads<'w> {
         }
     }
 
+    /// Start another lookup with `left` to spend: the blocks read stay, and cost it nothing. One the budget had no room
+    /// for is asked for again.
+    fn renew(&mut self, left: u64) {
+        self.left = left;
+        self.blocks.retain(|_, read| *read != Read::Spent);
+    }
+
     /// Spend `n` bytes; false when they don't fit what is left.
     fn spend(&mut self, n: u64) -> bool {
         match self.left.checked_sub(n) {
@@ -871,24 +878,43 @@ impl<S: ByteSource> TapeReader<S> {
     ) -> R<Vec<(TrackNum, Option<StateItem>)>, S> {
         let ix = self.state_index(i, Scope::All)?;
         let piece = self.piece(i)?;
-        let mut out = Vec::new();
-        for slot in ix.slots(before, |s| matches!(s, Slot::State { .. })) {
-            let Slot::State { track } = slot else {
-                continue;
-            };
-            let candidates: Vec<&(IndexEntry, StateEntry)> =
-                ix.of_slot(slot, before).rev().collect();
-            let found = self.first_good(i, &candidates)?;
-            // a newer record may lie in a stretch no index covers
-            let known = match &found.item {
-                Some(s) if found.lost.is_empty() => {
-                    self.uncovered(piece, s.offset..before)?.is_empty()
-                }
-                _ => false,
-            };
-            out.push((track, found.item.filter(|_| known)));
+        let slots = ix.slots(before, |s| matches!(s, Slot::State { .. }));
+        // a carried block holds the records of many tracks: those whose newest lies in one block are looked up together
+        let mut by_block: BTreeMap<u64, Vec<(TrackNum, Slot)>> = BTreeMap::new();
+        for slot in slots {
+            if let (Slot::State { track }, Some((e, _))) =
+                (slot, ix.of_slot(slot, before).next_back())
+            {
+                by_block.entry(e.offset).or_default().push((track, slot));
+            }
         }
-        Ok(out)
+        let mut out = BTreeMap::new();
+        for slots in by_block.into_values() {
+            let wanted: BTreeSet<(Slot, ItemHash)> = slots
+                .iter()
+                .flat_map(|(_, slot)| ix.of_slot(*slot, before).map(|(_, s)| (s.slot, s.hash)))
+                .collect();
+            let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
+            for (track, slot) in slots {
+                reads.renew(self.state_read_max);
+                let candidates = ix.of_slot(slot, before).rev();
+                let mut found = self.first_read(i, candidates, &mut reads)?;
+                if found.spent {
+                    // the other tracks' records took of the budget: the track's alone may fit it
+                    let alone: Vec<_> = ix.of_slot(slot, before).rev().collect();
+                    found = self.first_good(i, &alone)?;
+                }
+                // a newer record may lie in a stretch no index covers
+                let known = match &found.item {
+                    Some(s) if found.lost.is_empty() => {
+                        self.uncovered(piece, s.offset..before)?.is_empty()
+                    }
+                    _ => false,
+                };
+                out.insert(track, found.item.filter(|_| known));
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// The keyed state tracks with records in piece `i`, from the index alone.
@@ -1219,9 +1245,19 @@ impl<S: ByteSource> TapeReader<S> {
         let wanted: BTreeSet<(Slot, ItemHash)> =
             candidates.iter().map(|(_, s)| (s.slot, s.hash)).collect();
         let mut reads = Reads::new(Wanted::Items(&wanted), self.state_read_max);
+        self.first_read(i, candidates.iter().copied(), &mut reads)
+    }
+
+    /// [Self::first_good] of `candidates` with the blocks `reads` holds, which wants the records of each.
+    fn first_read<'e>(
+        &self,
+        i: usize,
+        candidates: impl Iterator<Item = &'e (IndexEntry, StateEntry)>,
+        reads: &mut Reads<'_>,
+    ) -> R<Lookup, S> {
         let mut found = Lookup::default();
         for (e, s) in candidates {
-            match self.take(i, e, s, &mut reads)? {
+            match self.take(i, e, s, reads)? {
                 Taken::Item(item) => {
                     found.item = Some(item);
                     break;
@@ -1465,6 +1501,86 @@ pub(super) mod tests {
         );
         let mut r = reads(&wanted, 2 * decoded);
         assert!(matches!(kept(&b, &e, &mut r), Read::Kept { records: k, .. } if k.len() == 8));
+    }
+
+    /// [TapeReader::states_in] with a lookup of its own per track, which reads a block again for each track in it.
+    pub(in crate::reader) fn states_one_by_one<S: ByteSource>(
+        r: &TapeReader<S>,
+        i: usize,
+        before: u64,
+    ) -> Vec<(TrackNum, Option<StateItem>)> {
+        let ix = r.state_index(i, Scope::All).unwrap();
+        ix.slots(before, |s| matches!(s, Slot::State { .. }))
+            .into_iter()
+            .map(|slot| {
+                let Slot::State { track } = slot else {
+                    unreachable!("a state slot")
+                };
+                let candidates: Vec<_> = ix.of_slot(slot, before).rev().collect();
+                let found = r.first_good(i, &candidates).unwrap();
+                let whole = found.lost.is_empty();
+                let item = found.item.filter(|s| {
+                    let piece = r.piece(i).unwrap();
+                    whole && r.uncovered(piece, s.offset..before).unwrap().is_empty()
+                });
+                (track, item)
+            })
+            .collect()
+    }
+
+    /// States looked up together by block answer under any budget as each looked up alone: the records of the others
+    /// in a block never use up a track's own.
+    #[test]
+    fn states_looked_up_together_keep_a_budget_each() {
+        use crate::{
+            Definitions, Describe, GroupItem, GroupPut, OpenOptions, Segment, SyncPolicy,
+            TapeWriter, TrackRepeat, track_key,
+        };
+        let mut defs = Definitions::new();
+        crate::tests::hold(
+            &mut defs,
+            &crate::tests::test_definitions(ClockNum::new(1), &[])[..],
+        )
+        .unwrap();
+        let tracks: Vec<TrackNum> = (1..=8)
+            .map(|k| {
+                let batch = crate::tests::test_definitions(ClockNum::new(1), &[k]);
+                let Describe::Track(t) = &batch[1] else {
+                    unreachable!("the second is the track")
+                };
+                let mut t = t.clone();
+                t.key = track_key(0xbd, &[Segment::Index(k)]);
+                t.repeat = TrackRepeat::State(crate::StatePolicy::DEFAULT);
+                crate::tests::hold(&mut defs, &[Describe::Track(t)]).unwrap();
+                TrackNum::new(k)
+            })
+            .collect();
+        let items: Vec<Vec<u8>> = (0..8).map(|k| alloc::vec![k; 300]).collect();
+        let puts: Vec<GroupPut<'_>> = tracks
+            .iter()
+            .zip(&items)
+            .map(|(track, item)| GroupPut {
+                track: *track,
+                ticks: 1,
+                item: GroupItem::State(item),
+            })
+            .collect();
+        let mut w = TapeWriter::create_on(crate::MemSink::new(), SyncPolicy::None);
+        let tape = w.sink().tape();
+        w.put_group(&defs, &puts).unwrap();
+        let bytes = tape.to_vec().unwrap();
+        let mut answers = BTreeSet::new();
+        for budget in (0..20_000).step_by(100) {
+            let options = OpenOptions {
+                state_read_max: exact_units::Bytes::new(budget),
+                ..OpenOptions::default()
+            };
+            let r = TapeReader::open_with(&bytes[..], options).unwrap();
+            let states = r.states_in(0, u64::MAX).unwrap();
+            assert_eq!(states, states_one_by_one(&r, 0, u64::MAX), "{budget} bytes");
+            answers.insert(states.iter().filter(|(_, s)| s.is_some()).count());
+        }
+        assert!(answers.contains(&0) && answers.contains(&8), "{answers:?}");
     }
 
     /// A coded body's decoded length is charged before it is decoded: a damaged body over the budget is the budget's

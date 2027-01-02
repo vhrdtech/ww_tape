@@ -1173,6 +1173,14 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 - Tested: `follow_files.rs`, `ww_tape_tests/tests/it/remote/` (`follow.rs`, `mapped.rs`, `book.rs`).
 - Docs: [Following it](docs/remote.md#following-it), [Items in place](docs/remote.md#items-in-place).
 
+### ✅ READ-16 long-heads-open-fast
+
+- A chain's resume reads a block that holds the newest items of many state tracks once, not once per track.
+- Lives in: `ww_tape::reader` (`state`).
+- Tested: `states_looked_up_together_keep_a_budget_each`.
+- Open: a resume reads the head of the final index again for each keyed track, so its time grows with their square.
+- Refs: TRACK-5, TRACK-8, WRITE-2.
+
 ## Files and locks (`FS`)
 
 Everything that names a path, in the crate `ww_tape_fs`.
