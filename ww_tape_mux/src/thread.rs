@@ -1,6 +1,7 @@
 //! The writer: takes units from the queue in order, places them on the chain, and does the chores. A thread of its own
 //! runs it ([run]), or the threads that wait for it ([crate::caller]).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -307,6 +308,7 @@ fn writes<T: PieceStore>(work: &Work<T>) -> bool {
                 Control::Cut { .. }
                     | Control::Remove { .. }
                     | Control::Removal { .. }
+                    | Control::EndTracks { .. }
                     | Control::Flush { sync: true, .. }
             )
             | Work::Close { .. }
@@ -640,7 +642,7 @@ fn place<T: PieceStore>(
 /// Do a control call on the chain: a cut, another policy, a removal, a call on the store or a flush; refused once the chain failed.
 fn control<T: PieceStore>(
     chain: &mut PieceChain<T>,
-    defs: &Definitions,
+    defs: &mut Definitions,
     st: &mut State<'_, T>,
     work: Control<T>,
 ) {
@@ -684,6 +686,13 @@ fn control<T: PieceStore>(
             shared.watch.publish(chain, None);
             reply.send(r);
         }
+        Control::EndTracks { tracks, reply } => {
+            let r = match failed() {
+                Some(e) => Err(e),
+                None => end_tracks(chain, defs, st, &tracks).map_err(|e| refused(chain, shared, e)),
+            };
+            reply.send(r);
+        }
         Control::Removal { call, reply } => {
             let r = match failed() {
                 Some(e) => Err(e),
@@ -715,6 +724,30 @@ fn control<T: PieceStore>(
             reply.send(r);
         }
     }
+}
+
+/// End `tracks` for good: the blocks left of their summary trees are deferred first, as they are refused after. What
+/// the writer holds of them for later pieces goes, and so do their definitions; one defined again is a new track.
+fn end_tracks<T: PieceStore>(
+    chain: &mut PieceChain<T>,
+    defs: &mut Definitions,
+    st: &mut State<'_, T>,
+    tracks: &[(ww_tape::TrackId, ww_tape::OwnerId)],
+) -> Result<usize, WriteError<T::Error>> {
+    let wanted: BTreeSet<_> = tracks.iter().copied().collect();
+    let numbers: BTreeSet<TrackNum> = (chain.writer()?.chain_tracks().iter())
+        .filter(|t| wanted.contains(&(t.track_id, t.owner)))
+        .map(|t| t.track_number)
+        .collect();
+    let refused = st.kept.trees.end_of(chain, defs, &numbers)?;
+    let n = u64::try_from(refused.len()).unwrap_or(u64::MAX);
+    Counters::add(&st.shared.counters.refused, n);
+    let ended = chain.end_tracks(tracks)?;
+    st.kept.defined.end(&numbers);
+    for n in numbers {
+        defs.end_track(n);
+    }
+    Ok(ended)
 }
 
 /// Put the definitions of `tracks`, without data, and hold them for later pieces.

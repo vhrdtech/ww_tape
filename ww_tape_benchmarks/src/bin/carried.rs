@@ -158,6 +158,7 @@ fn tracks_on(
             incomplete: false,
             not_carried: false,
             keys_carried: false,
+            ended: false,
         });
     }
     Ok((every, one, rows))

@@ -27,7 +27,7 @@ use super::{End, Fits, TapeWriter, WriteError};
 use crate::index::{IndexBlock, IndexError, IndexKind, IndexPolicy};
 use crate::piece::{
     APPEND_HEAD_LEN, CloseBlock, ContentHash, Integrity, PieceHeadBlock, PieceId, PieceIdent,
-    TAIL_LEN, Tail, TrackStart, hash_block, piece_head_len, write_piece_head,
+    TAIL_LEN, Tail, TrackStart, hash_block, write_piece_head_with,
 };
 use crate::reader::{ByteSource, wide};
 use crate::sink::{TapeSink, sink_err};
@@ -263,6 +263,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let h = PieceHeadBlock::read(&b).map_err(WriteError::Index)?;
         let mut head = h.head();
         let mut tracks: Vec<TrackStart> = h.tracks().collect();
+        let ended = h.ended_numbers();
         let was = head.integrity;
         head.integrity = Integrity::Full;
         if let Some(a) = after {
@@ -272,18 +273,24 @@ impl<S: TapeSink> TapeWriter<S> {
             head.prev = Some((a.hash, ident.id));
             head.ident.id = next;
             // the tracks go on from the hashes the piece before ends with; what the piece carries stays as its cut said
-            if a.tracks.len() != tracks.len() {
-                return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
-            }
-            for (t, ends) in tracks.iter_mut().zip(&a.tracks) {
-                if (t.track_id, t.owner) != (ends.track_id, ends.owner) {
+            // a row of the piece before is missing only where its track ended and its number is among the ended ones
+            let mut before = a.tracks.iter().filter(|e| !ended.contains(e.track_number));
+            for t in &mut tracks {
+                let Some(ends) = before
+                    .next()
+                    .filter(|e| (t.track_id, t.owner) == (e.track_id, e.owner))
+                else {
                     return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
-                }
+                };
                 *t = TrackStart {
                     not_carried: t.not_carried,
                     keys_carried: t.keys_carried,
+                    ended: t.ended,
                     ..*ends
                 };
+            }
+            if before.next().is_some() {
+                return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
             }
         }
         self.session = b.session;
@@ -292,9 +299,14 @@ impl<S: TapeSink> TapeWriter<S> {
             Some(_) => b.seq.wrapping_add(1),
             None => 0,
         };
-        let mut buf = alloc::vec![0u8; piece_head_len(tracks.len())];
-        let n = write_piece_head(&mut buf, BlockId::new(b.session, b.seq), &head, &tracks)
-            .map_err(WriteError::Index)?;
+        let mut buf = alloc::vec![0u8; block.len()];
+        let n = write_piece_head_with(
+            &mut buf,
+            BlockId::new(b.session, b.seq),
+            &head,
+            (&tracks, ended.ranges()),
+        )
+        .map_err(WriteError::Index)?;
         buf.truncate(n);
         if n != block.len() {
             return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
@@ -302,7 +314,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.set_level(Integrity::Full);
         self.indexer.start(&tracks);
         self.write_own(&buf)?;
-        self.head = Some((head, tracks));
+        self.take_head(head, tracks, ended);
         Ok(was)
     }
 

@@ -1057,6 +1057,11 @@ fn chain_seeds() -> Vec<Seed> {
             "one-file-chain-a-hole-removed",
             crate::targets::removed_chain(2),
         ));
+        out.push(seed(
+            target,
+            "chain-with-ended-tracks",
+            crate::targets::ended_chain(),
+        ));
     }
     out
 }

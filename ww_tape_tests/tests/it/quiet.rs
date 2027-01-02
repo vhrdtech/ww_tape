@@ -652,6 +652,7 @@ fn maps_added_to_tracks_on_their_own_clocks_keep_the_chain_writing() {
             incomplete: false,
             not_carried: false,
             keys_carried: false,
+            ended: false,
         });
         all.push(d);
     }
@@ -790,6 +791,7 @@ fn a_marked_row_whose_definition_the_piece_holds_is_not_named() {
         incomplete: false,
         not_carried: true,
         keys_carried: false,
+        ended: false,
     };
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     w.set_session(SessionTag::writable(0x7175_6968)).unwrap();
@@ -978,6 +980,7 @@ fn a_marked_row_whose_number_another_track_took_is_named() {
         incomplete: false,
         not_carried: true,
         keys_carried: false,
+        ended: false,
     };
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     w.set_session(SessionTag::writable(0x7175_6969)).unwrap();
@@ -1299,6 +1302,7 @@ fn first_copies_of_a_carry_filling_its_run_come_in_the_next_run() {
             incomplete: false,
             not_carried: false,
             keys_carried: false,
+            ended: false,
         });
         all.push(d);
     }

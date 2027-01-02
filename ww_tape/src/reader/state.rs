@@ -1147,17 +1147,18 @@ impl<S: ByteSource> TapeReader<S> {
 
     /// Whether the piece of `carry` may lack the keys of keyed state track `track` in force at its start: its head
     /// doesn't read, or it follows another piece and its head's row of the track isn't marked
-    /// [TrackStart::keys_carried]. A track without a row has no records before the piece, unless the head says the
-    /// pieces before met bytes their writer couldn't read
+    /// [TrackStart::keys_carried]. A track without a row has no records before the piece, unless its number is among
+    /// those ended ([HeadRead::ended](super::HeadRead::ended)) or the head says the pieces before met bytes their
+    /// writer couldn't read
     /// ([PieceHead::unlisted_keys_unknown](crate::piece::PieceHead::unlisted_keys_unknown)).
     pub(super) fn keys_not_carried(&self, carry: &mut Carry<'_, S>, track: TrackNum) -> R<bool, S> {
         let i = carry.piece();
         let piece = self.piece(i)?;
-        let head = self.head_of(piece)?;
-        if head.error.is_some() {
+        let read = self.head_of(piece)?;
+        if read.error.is_some() {
             return Ok(true);
         }
-        let Some((head, rows)) = &head.head else {
+        let Some((head, rows)) = &read.head else {
             // a chain's first piece, or a tape begun without a head: nothing comes before
             let ident = piece.close.as_ref().and_then(|(c, _)| c.ident);
             let first = ident.is_some_and(|d| d.seq == 0);
@@ -1167,7 +1168,7 @@ impl<S: ByteSource> TapeReader<S> {
             return Ok(false);
         }
         let Some(row) = rows.iter().find(|r| r.track_number == track) else {
-            return Ok(head.unlisted_keys_unknown);
+            return Ok(head.unlisted_keys_unknown || read.ended.contains(track));
         };
         if !row.keys_carried {
             return Ok(true);

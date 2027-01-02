@@ -283,6 +283,61 @@ pub(crate) fn chain_template(
     (bytes, usize::try_from(last).expect("a small file"))
 }
 
+/// A closed chain whose last head leaves out one ended track and marks another, its first piece deleted: a seed of the
+/// readers of a head with ranges.
+pub(crate) fn ended_chain() -> Vec<u8> {
+    let (defs, on) = template_definitions();
+    let mem = MemPieces::new();
+    let options = ChainOptions {
+        writer: options(false),
+        ..ChainOptions::default()
+    };
+    let mut c = PieceChain::create_on(mem.clone(), OwnerId([7; 32]), 0, &[], options)
+        .expect("memory takes a chain");
+    // the track of key index 9 is chunk track 8
+    let tracks = [(0, on.chunks[0]), (1, on.chunks[1]), (8, on.records)];
+    let put = |c: &mut PieceChain<MemPieces>, at: usize, k: u64| {
+        let (t, number) = tracks[at];
+        let (h, b) = chunk(t, number, k);
+        let spec = ColumnSpec {
+            kind: ColumnKind::Starts,
+            codec: Codec::RAW,
+            param: 0,
+            len: b.len(),
+        };
+        c.write_chunk(&defs, &h, &[(spec, &b)])
+            .expect("a chunk writes");
+    };
+    let end = |c: &mut PieceChain<MemPieces>, at: usize| {
+        let (id, owner) = defs
+            .track_identity(tracks[at].1)
+            .expect("the track is defined");
+        let ended = c.end_tracks(&[(id, OwnerId(owner))]).expect("no put waits");
+        assert_eq!(ended, 1, "track {at} had data");
+    };
+    for at in 0..tracks.len() {
+        put(&mut c, at, 0);
+    }
+    end(&mut c, 0);
+    c.cut_now(&defs).expect("a cut");
+    put(&mut c, 2, 1);
+    end(&mut c, 1);
+    c.remove(&[0]).expect("piece 0 is closed");
+    c.cut_now(&defs).expect("a cut");
+    put(&mut c, 2, 2);
+    c.close().expect("the chain closes");
+    let keys = mem.keys().expect("memory");
+    let out: Vec<u8> = keys
+        .iter()
+        .filter_map(|k| mem.get(k).expect("memory"))
+        .flat_map(|p| p.to_vec().expect("memory"))
+        .collect();
+    let r = TapeReader::open(&out[..]).expect("the chain opens");
+    let last = r.head(r.pieces().len() - 1).expect("the head reads");
+    assert!(!last.ended.ranges().is_empty(), "the last head has a range");
+    out
+}
+
 /// The closed chain of [chain_template] with `gone` pieces after its first removed and named in one row by a record
 /// appended to its last piece: a seed of the readers and of `check_chain` linking over removed pieces.
 pub(crate) fn removed_chain(gone: usize) -> Vec<u8> {

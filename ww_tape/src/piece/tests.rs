@@ -30,6 +30,7 @@ fn piece_head_round_trip() {
             incomplete: true,
             not_carried: true,
             keys_carried: true,
+            ended: false,
         },
         TrackStart {
             track_id: TrackId::new(12),
@@ -41,6 +42,7 @@ fn piece_head_round_trip() {
             incomplete: false,
             not_carried: false,
             keys_carried: false,
+            ended: false,
         },
     ];
     let mut buf = vec![0u8; piece_head_len(2)];

@@ -677,6 +677,20 @@ Clocks, track identity, definitions on track 0, state, what items are and how tr
 - Open: the mux has no levels handle. A `ChunkSender` takes levels chunks, but writes no summaries of them.
 - Refs: TRACK-13 (the definition is saved data on wire `w2.2`), FMT-4.
 
+### 🚧 TRACK-21 ended-tracks
+
+- `PieceChain::end_tracks` and `TapeMux::end_tracks` say that tracks get no more data. The next head marks their rows.
+- A later cut leaves a marked row out once every kept piece proves that it is not needed. Any doubt keeps it.
+- The head keeps the numbers of rows left out as ranges, at most 4,096, so no number is given twice.
+- A reader tells a track left out from one that never had records (`HeadRead::ended`).
+- The same identity defined again is a new track. Until its old row is gone its data is refused.
+- A chain that ends no track writes the same bytes as before. A chain that deletes no piece keeps its rows.
+- ww_tape 0.37.0 and older read the data of such a chain and refuse to resume it.
+- Lives in: `ww_tape::piece::{ended, marks}`, `ww_tape::writer`, `ww_tape_mux`.
+- Tested: `ended_tracks.rs`.
+- Docs: [Tracks that ended](docs/old_pieces.md#ended-tracks), [the format](docs/format.md#ended-tracks).
+- Refs: READ-16, FMT-4.
+
 ## Writer (`WRITE`)
 
 Writing pieces and chains, resuming them, and sinks in memory, in the crate `ww_tape`.

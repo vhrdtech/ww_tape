@@ -82,6 +82,13 @@
 //!           32 [32] owner (TrackDef::owner; zeros: the piece's owner)
 //!           64 [32] track hash before this piece ([TrackHash])
 //!
+//! piece head with ended tracks (kind 10, version byte 3): one with a row marked ended, or with ranges
+//!  32 ...  as a piece head, but for these:
+//! 147 u8   reserved    148 u16 ranges of ended numbers, at most ENDED_RANGES_MAX    150 [2] reserved
+//!     ...  a row's flags: bit 3 ended, the track has no data and no state from this piece on
+//!     ...  ranges × 8, after the tracks: 0 u32 first number    4 u32 last number, ascending, no two that touch, none
+//!          with the number of a row (EndedNumbers)
+//!
 //! close (kind 8)
 //!  32 u8   reason (1 closed, 2 aborted; a piece that goes on in the next one, next id below, is closed)
 //!  33 u8   kind of the last final index (80), as its byte 56: 1; another is a kind this reader doesn't read; 0 with none
@@ -189,8 +196,15 @@ use crate::chunk::{len_u64, to_boundary, u32_len};
 use crate::index::{IndexError, IndexKind, NONE, Rows, seal};
 use crate::{Block, BlockId, BlockKind, CRC_LEN, HEADER_LEN, SessionTag, put_header};
 
+mod ended;
+#[cfg(feature = "alloc")]
+pub use ended::EndedNumbers;
+use ended::{ENDED_RANGE_LEN, RangeRows};
+pub use ended::{ENDED_RANGES_MAX, EndedRange};
 #[cfg(feature = "alloc")]
 mod holes;
+#[cfg(feature = "alloc")]
+mod marks;
 #[cfg(feature = "alloc")]
 pub(crate) mod named;
 #[cfg(feature = "alloc")]
@@ -236,6 +250,12 @@ pub const SHORT_CLOSE_VERSION: u8 = 3;
 /// A reader that knows no such row takes the close as a block of a later format and refuses the piece, rather than
 /// reading a hole as pieces lost.
 pub const HOLE_CLOSE_VERSION: u8 = 4;
+/// The version byte of a piece head with a track marked ended ([TrackStart::ended]) or with ranges of ended numbers
+/// ([EndedRange]): 3.
+///
+/// A reader that knows neither takes the head as a block of a later format, rather than reading a track left out as
+/// one that never had records.
+pub const ENDED_HEAD_VERSION: u8 = 3;
 /// Bytes a short close holds between a close's fixed part and its rows.
 const SHORT_LEN: usize = 16;
 /// Bytes of a close's track row this crate writes; a reader takes longer ones.
@@ -290,6 +310,9 @@ const ROW_NOT_CARRIED: u32 = 2;
 /// A piece head's track row flag on a keyed state track: the piece carries every key live at its start
 /// ([TrackStart::keys_carried]). A close's row never holds it.
 const ROW_KEYS_CARRIED: u32 = 4;
+/// A piece head's track row flag, in a head of [ENDED_HEAD_VERSION]: the track ended ([TrackStart::ended]). A close's
+/// row never holds it.
+const ROW_ENDED: u32 = 8;
 /// Where a close record's tracks start.
 const CLOSE_TRACKS_AT: usize = HEADER_LEN + CLOSE_FIXED_LEN;
 
@@ -754,6 +777,10 @@ pub struct TrackStart {
     /// the mark only when the piece's carry holds the track's definition: a crash may tear the carry, or come before
     /// it, after the head is written.
     pub keys_carried: bool,
+    /// The track ended for good before this piece ([TapeWriter::end_tracks](crate::TapeWriter::end_tracks)): neither
+    /// this piece nor a later one holds data or a state of it. The row says where its items ended. Its definition and
+    /// its keys are not carried.
+    pub ended: bool,
 }
 
 /// The items and ticks of one track's chunk blocks in a piece, its counted records and its hash, from its close.
@@ -908,24 +935,72 @@ fn block_buf(buf: &mut [u8], len: usize, tracks: usize) -> Result<(&mut [u8], u3
     Ok((b, count))
 }
 
-/// Write a piece head block into `buf`; returns its length.
+/// Bytes of a piece head block with `tracks` rows and `ranges` ranges of ended numbers.
+pub const fn piece_head_len_with(tracks: usize, ranges: usize) -> usize {
+    piece_head_len(tracks).saturating_add(ranges.saturating_mul(ENDED_RANGE_LEN))
+}
+
+/// How many track rows fewer a head has room for when it holds `ranges` ranges of ended numbers.
+#[cfg(feature = "alloc")]
+pub(crate) const fn rows_for_ranges(ranges: usize) -> usize {
+    ranges
+        .saturating_mul(ENDED_RANGE_LEN)
+        .div_ceil(HEAD_TRACK_LEN)
+}
+
+/// Write a piece head block without ranges of ended numbers into `buf`; returns its length.
 pub fn write_piece_head(
     buf: &mut [u8],
     id: BlockId,
     head: &PieceHead,
     tracks: &[TrackStart],
 ) -> Result<usize, IndexError> {
-    let len = piece_head_len(tracks.len());
+    write_piece_head_with(buf, id, head, (tracks, &[]))
+}
+
+/// Write a piece head block with the rows `tracks` and the ranges of ended numbers `ended` into `buf`; returns its
+/// length. The block is of [ENDED_HEAD_VERSION] when a row is marked ended or there is a range.
+///
+/// Refused: more than [ENDED_RANGES_MAX] ranges, ranges out of order or touching, and a row whose number lies in one.
+pub fn write_piece_head_with(
+    buf: &mut [u8],
+    id: BlockId,
+    head: &PieceHead,
+    (tracks, ended): (&[TrackStart], &[EndedRange]),
+) -> Result<usize, IndexError> {
+    if ended.len() > ENDED_RANGES_MAX {
+        return Err(IndexError::Invalid(TOO_MANY_ENDED));
+    }
+    let len = piece_head_len_with(tracks.len(), ended.len());
     let (b, count) = block_buf(buf, len, tracks.len())?;
     put_header(b, BlockKind::PieceHead, len, count, id)
         .ok_or(IndexError::Invalid("longer than a block"))?;
-    fill_piece_head(b, head, tracks).ok_or(IndexError::Invalid("piece head layout"))?;
+    if (!ended.is_empty() || tracks.iter().any(|t| t.ended))
+        && let Some(version) = b.get_mut(4)
+    {
+        *version = ENDED_HEAD_VERSION;
+    }
+    fill_piece_head(b, head, (tracks, ended)).ok_or(IndexError::Invalid("piece head layout"))?;
+    let ranges = b
+        .get(piece_head_len(tracks.len()).saturating_sub(CRC_LEN)..len.saturating_sub(CRC_LEN))
+        .ok_or(IndexError::Invalid("piece head layout"))?;
+    let ranges = RangeRows::read(ranges)?;
+    if tracks.iter().any(|t| ranges.contains(t.track_number.get())) {
+        return Err(IndexError::Invalid(ROW_IN_RANGE));
+    }
     seal(b);
     Ok(len)
 }
 
-/// The body of the piece head block `b`, sized for `tracks`.
-fn fill_piece_head(b: &mut [u8], head: &PieceHead, tracks: &[TrackStart]) -> Option<()> {
+const TOO_MANY_ENDED: &str = "more ranges of ended tracks than a head holds";
+const ROW_IN_RANGE: &str = "a track row whose number is among the ended ones";
+
+/// The body of the piece head block `b`, sized for `tracks` and `ended`.
+fn fill_piece_head(
+    b: &mut [u8],
+    head: &PieceHead,
+    (tracks, ended): (&[TrackStart], &[EndedRange]),
+) -> Option<()> {
     b.get_mut(HEADER_LEN..)?.fill(0);
     let unlisted = if head.unlisted_keys_unknown {
         FLAG_UNLISTED_KEYS_UNKNOWN
@@ -946,7 +1021,9 @@ fn fill_piece_head(b: &mut [u8], head: &PieceHead, tracks: &[TrackStart]) -> Opt
         prev_id,
         row_len: U16::new(u16::try_from(HEAD_TRACK_LEN).ok()?),
         integrity: u8::from(head.integrity),
-        reserved: [0; 5],
+        reserved: 0,
+        ended: U16::new(u16::try_from(ended.len()).ok()?),
+        reserved_end: [0; 2],
     };
     let rows = b
         .get_mut(HEAD_TRACKS_AT..)?
@@ -956,7 +1033,8 @@ fn fill_piece_head(b: &mut [u8], head: &PieceHead, tracks: &[TrackStart]) -> Opt
     for (row, t) in rows.zip(tracks) {
         let flags = row_flags(t.incomplete)
             | if t.not_carried { ROW_NOT_CARRIED } else { 0 }
-            | if t.keys_carried { ROW_KEYS_CARRIED } else { 0 };
+            | if t.keys_carried { ROW_KEYS_CARRIED } else { 0 }
+            | if t.ended { ROW_ENDED } else { 0 };
         *row = zerocopy::transmute!(HeadRow {
             track_id: U64::new(t.track_id.get()),
             number: U32::new(t.track_number.get()),
@@ -966,6 +1044,14 @@ fn fill_piece_head(b: &mut [u8], head: &PieceHead, tracks: &[TrackStart]) -> Opt
             owner: t.owner.0,
             hash: t.hash.0,
         });
+    }
+    let ranges = b
+        .get_mut(piece_head_len(tracks.len()).checked_sub(CRC_LEN)?..)?
+        .as_chunks_mut::<4>()
+        .0;
+    let numbers = ended.iter().flat_map(|r| [r.first, r.last]);
+    for (at, n) in ranges.iter_mut().zip(numbers) {
+        *at = n.get().to_le_bytes();
     }
     Some(())
 }
@@ -979,7 +1065,7 @@ fn of_kind(block: &Block<'_>, kind: BlockKind) -> Result<(), IndexError> {
 }
 
 /// Check a good block is of `kind` and holds `fixed` bytes of body, then rows for each of its count, each as long as
-/// `row_len` says (None: the body is too short to say) and at least `row_min`, then `padding` bytes; returns the rows
+/// `row_len` says (None: the body is too short to say) and at least `row_min`, then `padding` bytes more; returns the rows
 /// and their length.
 fn body<'b>(
     block: &Block<'b>,
@@ -1038,25 +1124,23 @@ pub struct PieceHeadBlock<'b> {
     head: PieceHead,
     /// The tracks, each at least [HEAD_TRACK_LEN] bytes
     rows: Rows<'b, HeadRow>,
+    /// The numbers of the tracks left out
+    ended: RangeRows<'b>,
 }
 
 impl<'b> PieceHeadBlock<'b> {
     /// The piece head of a good block.
     pub fn read(block: &Block<'b>) -> Result<Self, IndexError> {
-        let (rows, row) = body(
-            block,
-            BlockKind::PieceHead,
-            HEAD_FIXED_LEN,
-            (head_row_len(block), HEAD_TRACK_LEN),
-            0,
-        )?;
-        let rows = Rows::new(rows, row);
+        let (rows, ranges) = head_body(block)?;
         let integrity = level_of(block)?;
-        known_row_flags(
-            rows,
-            |r: &HeadRow| r.flags.get(),
-            ROW_INCOMPLETE | ROW_NOT_CARRIED | ROW_KEYS_CARRIED,
-        )?;
+        let with_ended = block.version == ENDED_HEAD_VERSION;
+        let known = ROW_INCOMPLETE | ROW_NOT_CARRIED | ROW_KEYS_CARRIED;
+        let known = if with_ended { known | ROW_ENDED } else { known };
+        known_row_flags(rows, |r: &HeadRow| r.flags.get(), known)?;
+        let ended = RangeRows::read(ranges)?;
+        if with_ended && rows.iter().any(|r| ended.contains(r.number.get())) {
+            return Err(IndexError::Invalid(ROW_IN_RANGE));
+        }
         let h = fixed::<HeadLayout>(block.bytes()).ok_or(IndexError::BadHead)?;
         let link = read_link(h);
         let head = PieceHead {
@@ -1066,7 +1150,7 @@ impl<'b> PieceHeadBlock<'b> {
             integrity,
             unlisted_keys_unknown: h.flags.get() & FLAG_UNLISTED_KEYS_UNKNOWN != 0,
         };
-        Ok(PieceHeadBlock { head, rows })
+        Ok(PieceHeadBlock { head, rows, ended })
     }
 
     #[cfg(feature = "alloc")]
@@ -1074,14 +1158,7 @@ impl<'b> PieceHeadBlock<'b> {
     /// [IndexError::UnknownIntegrity]), with that error: what a chain check and a
     /// raw medium's walk need of a piece they refuse to read. None for a block that is no such head.
     pub(crate) fn refused(block: &Block<'_>) -> Option<(HeadLink, IndexError)> {
-        body(
-            block,
-            BlockKind::PieceHead,
-            HEAD_FIXED_LEN,
-            (head_row_len(block), HEAD_TRACK_LEN),
-            0,
-        )
-        .ok()?;
+        head_body(block).ok()?;
         let error = level_of(block).err()?;
         Some((read_link(fixed(block.bytes())?), error))
     }
@@ -1111,9 +1188,49 @@ impl<'b> PieceHeadBlock<'b> {
                 incomplete: flags & ROW_INCOMPLETE != 0,
                 not_carried: flags & ROW_NOT_CARRIED != 0,
                 keys_carried: flags & ROW_KEYS_CARRIED != 0,
+                ended: flags & ROW_ENDED != 0,
             })
         })
     }
+
+    /// The ranges of numbers whose tracks ended and have no row any more, ascending.
+    pub fn ended_ranges(&self) -> impl Iterator<Item = EndedRange> + 'b {
+        self.ended.iter()
+    }
+
+    /// The numbers of [Self::ended_ranges].
+    #[cfg(feature = "alloc")]
+    pub fn ended_numbers(&self) -> EndedNumbers {
+        EndedNumbers::of(self.ended)
+    }
+}
+
+/// The track rows of the piece head block `block`, and the bytes of its ranges of ended numbers.
+fn head_body<'b>(block: &Block<'b>) -> Result<(Rows<'b, HeadRow>, &'b [u8]), IndexError> {
+    of_kind(block, BlockKind::PieceHead)?;
+    let ranges = if block.version == ENDED_HEAD_VERSION {
+        let h = fixed::<HeadLayout>(block.bytes()).ok_or(IndexError::BadHead)?;
+        usize::from(h.ended.get())
+    } else {
+        0
+    };
+    if ranges > ENDED_RANGES_MAX {
+        return Err(IndexError::Invalid(TOO_MANY_ENDED));
+    }
+    let ranges = ranges.saturating_mul(ENDED_RANGE_LEN);
+    let (rows, row) = body(
+        block,
+        BlockKind::PieceHead,
+        HEAD_FIXED_LEN,
+        (head_row_len(block), HEAD_TRACK_LEN),
+        ranges,
+    )?;
+    let to = block.len().saturating_sub(CRC_LEN);
+    let ranges = block
+        .bytes()
+        .get(to.saturating_sub(ranges)..to)
+        .ok_or(IndexError::BadHead)?;
+    Ok((Rows::new(rows, row), ranges))
 }
 
 /// The integrity level of the piece head block `block`, its body read already.

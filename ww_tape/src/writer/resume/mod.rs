@@ -1373,6 +1373,8 @@ impl<S: TapeSink> TapeWriter<S> {
         // a piece of its head alone took the layout and the producer again: all it holds is its carry
         w.carried = named.carry.end_of(named.past_head, w.closed_bytes());
         w.head_run = named.carry.open;
+        let mut numbers = named.numbers;
+        numbers.end_all(&w.ended);
         let resumed = Resumed {
             kept_bytes,
             dropped_bytes: size.saturating_sub(kept_bytes),
@@ -1386,7 +1388,7 @@ impl<S: TapeSink> TapeWriter<S> {
             lost_close: lost.map(|l| l.from..l.tail_at),
             items_unproven: w.items_unproven(),
             lost_ends: named.lost_ends,
-            numbers: named.numbers,
+            numbers,
             numbers_unread: 0,
         };
         Ok((w, resumed))
@@ -1615,7 +1617,7 @@ impl<S: TapeSink> TapeWriter<S> {
         self.indexer.seed_close(&b.rows);
         self.closed_rows = Some(b.known.clone());
         self.indexer.puts_before(b.puts.clone());
-        self.head = Some((*head, tracks.clone()));
+        self.take_head(*head, tracks.clone(), b.ended.clone());
         // the close says whether its writer met bytes it couldn't read, which the writer here doesn't read again
         self.unlisted_from_head(head.unlisted_keys_unknown);
         if b.close.unlisted_keys_unknown {
@@ -1653,7 +1655,7 @@ impl<S: TapeSink> TapeWriter<S> {
                     let tracks: Vec<_> = h.tracks().collect();
                     self.set_level(head.integrity);
                     self.indexer.start(&tracks);
-                    self.head = Some((head, tracks));
+                    self.take_head(head, tracks, h.ended_numbers());
                     self.unlisted_from_head(head.unlisted_keys_unknown);
                 }
                 self.account(block, header, *crc).map(drop)
@@ -1836,6 +1838,8 @@ pub(crate) struct Base {
     /// Those rows with the closes they go back to, for the next close
     known: CloseRows,
     head: (crate::piece::PieceHead, Vec<TrackStart>),
+    /// The ended numbers the head keeps without a row
+    ended: crate::piece::EndedNumbers,
     /// The close record's id: the session, and the seq of the last counted block before it.
     id: crate::BlockId,
     /// Whether the index lists a counted block before the close (taken as so when the index doesn't read).
@@ -1884,6 +1888,7 @@ fn read_layout<S: TapeSink>(
     }
     let end = p.end;
     let head = reader.head(0).map_err(WriteError::Read)?;
+    let ended = head.ended.clone();
     let mut closed = match (p.closed_end(), &p.close, p.close_offset, &head.head) {
         // a close whose rows go back to one that doesn't read is no base: the piece is read from its start
         (Some(closed_end), Some((close, rows)), Some(close_at), Some(head))
@@ -1967,6 +1972,7 @@ fn read_layout<S: TapeSink>(
                     .unwrap_or_else(|| CloseRows::full(close_at, rows.iter().copied())),
                 rows,
                 head,
+                ended,
                 id,
                 newest,
                 grids,

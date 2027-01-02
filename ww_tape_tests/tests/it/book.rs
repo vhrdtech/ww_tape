@@ -747,6 +747,7 @@ fn walk_caps() -> Vec<(&'static str, u64)> {
             ww_tape::reader::VERIFY_STRETCHES_MAX as u64,
         ),
         ("TRACKS_PER_PIECE_MAX", ww_tape::TRACKS_PER_PIECE_MAX as u64),
+        ("ENDED_RANGES_MAX", ww_tape::ENDED_RANGES_MAX as u64),
         ("HEAD_TRACKS_MAX", ww_tape::HEAD_TRACKS_MAX as u64),
         (
             "CLOSE_SUMMARY_MAX",

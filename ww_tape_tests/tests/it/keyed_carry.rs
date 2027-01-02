@@ -758,6 +758,7 @@ fn a_piece_without_its_keys_reads_as_not_whole() {
         incomplete: false,
         not_carried: false,
         keys_carried: false,
+        ended: false,
     };
     let mut w = TapeWriter::create_on(MemSink::new(), SyncPolicy::None);
     w.set_session(ww_tape::SessionTag::writable(0x6b65_7973))

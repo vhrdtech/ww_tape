@@ -8,9 +8,10 @@ use core::time::Duration;
 use exact_units::units::Chunk;
 use exact_units::{Bytes, Count};
 
+use super::marks::Marks;
 use super::{
-    AtHand, ChainHoles, CloseReason, ContentHash, Holes, OwnerId, PieceHead, PieceId, PieceIdent,
-    Place, REMOVED_HOLES_MAX, RemovedHole, TAIL_LEN, TrackStart, UnitHash,
+    AtHand, ChainHoles, CloseReason, ContentHash, EndedNumbers, Holes, OwnerId, PieceHead, PieceId,
+    PieceIdent, Place, REMOVED_HOLES_MAX, RemovedHole, TAIL_LEN, TrackStart, UnitHash,
 };
 use crate::index::{IndexEntry, IndexError, TrackIdent};
 use crate::reader::{ByteSource, DefinitionsAt, ReadError, TapeReader};
@@ -234,6 +235,8 @@ pub struct PieceChain<T: PieceStore> {
     before: Option<Definitions>,
     /// The piece a resume wrote on, until a removal looked whether it holds its carry ([Self::mend_carry])
     unchecked: Option<u64>,
+    /// What each piece's own head says of ended tracks, for the rows a cut leaves out ([marks](super::marks))
+    marks: Marks,
 }
 
 /// Options of a new [PieceChain].
@@ -274,7 +277,10 @@ impl<T: PieceStore> PieceChain<T> {
         let mut writer = TapeWriter::create_on(sink, options.writer.sync);
         writer.apply(&options.writer)?;
         reserve_piece(&mut writer, options.cut);
-        writer.begin_piece(&first_head(owner, chain, options.writer.integrity), tracks)?;
+        let head = first_head(owner, chain, options.writer.integrity);
+        writer.begin_piece(&head, tracks)?;
+        let mut marks = Marks::default();
+        marks.note(&head, tracks, false);
         Ok(Self {
             store,
             pieces: options.tapes,
@@ -291,6 +297,7 @@ impl<T: PieceStore> PieceChain<T> {
             unproven: Vec::new(),
             before: None,
             unchecked: None,
+            marks,
         })
     }
 
@@ -339,11 +346,12 @@ impl<T: PieceStore> PieceChain<T> {
         chain: u64,
         options: &ChainOptions,
     ) -> Result<(Self, Resumed), WriteError<T::Error>> {
-        let (walk, key, reopened, left, unproven) = {
+        let (walk, key, reopened, left, unproven, left_marks) = {
             let WalkLeft {
                 walk,
                 left,
                 unproven,
+                marks,
             } = walk_over_left(&mut store)?;
             // the last piece's head unread, no piece just before it to start it again (deleted, or a hole): refused,
             // with its own bytes' refusal when they are more than a head a crash cut off
@@ -385,7 +393,7 @@ impl<T: PieceStore> PieceChain<T> {
             }
             let key = store.key_of(walk.seq);
             if walk.last_seen.is_none() {
-                (walk, key, None, left, unproven)
+                (walk, key, None, left, unproven, marks)
             } else {
                 let sink = store
                     .reopen(&key)
@@ -395,10 +403,11 @@ impl<T: PieceStore> PieceChain<T> {
                     )))?;
                 // the walk read every piece closed by a cut as closed: the last piece isn't one
                 let r = TapeWriter::resume_on(sink, options.writer.clone())?;
-                (walk, key, Some(r), left, unproven)
+                (walk, key, Some(r), left, unproven, marks)
             }
         };
         let holes = chain_holes(&walk, &left);
+        let mut marks = left_marks;
         let seen_rows = walk.last_seen.as_ref().map(|s| s.removed.clone());
         let Walk {
             closed,
@@ -472,6 +481,8 @@ impl<T: PieceStore> PieceChain<T> {
             .collect();
         writer.record_holes(&cut_off)?;
         let resumed = numbers.under(resumed);
+        note_read(&mut marks, &closed);
+        note_written(&mut marks, &writer);
         Ok((
             Self {
                 store,
@@ -489,6 +500,7 @@ impl<T: PieceStore> PieceChain<T> {
                 unproven,
                 before: None,
                 unchecked: Some(seq),
+                marks,
             },
             resumed,
         ))
@@ -576,6 +588,9 @@ impl<T: PieceStore> PieceChain<T> {
             .ok_or(WriteError::Index(IndexError::Invalid(
                 "the last piece of the chain has no readable piece head",
             )))?;
+        let mut marks = Marks::default();
+        note_read(&mut marks, &closed);
+        note_written(&mut marks, &writer);
         Ok((
             Self {
                 store,
@@ -593,6 +608,7 @@ impl<T: PieceStore> PieceChain<T> {
                 unproven: Vec::new(),
                 before,
                 unchecked: Some(seq),
+                marks,
             },
             resumed,
         ))
@@ -997,6 +1013,10 @@ impl<T: PieceStore> PieceChain<T> {
         if let Some(w) = self.writer.as_mut() {
             w.flush_deferred()?;
         }
+        let unneeded = self.rows_unneeded();
+        if let Some(w) = self.writer.as_mut() {
+            w.leave_out(unneeded);
+        }
         let current = self.writer.take().ok_or(WriteError::Failed)?;
         let tape = self.tape_of(self.seq);
         let cut = match self.pieces {
@@ -1014,6 +1034,7 @@ impl<T: PieceStore> PieceChain<T> {
             }
         };
         reserve_piece(&mut next, self.cut);
+        note_written(&mut self.marks, &next);
         self.writer = Some(next);
         self.closed.push(ChainPiece { tape, piece });
         // the cut's close is synced, and holds the rows of the pieces that waited for it
@@ -1021,6 +1042,49 @@ impl<T: PieceStore> PieceChain<T> {
         self.seq = seq;
         self.started = self.writer.as_ref().and_then(|w| w.clock().now());
         Ok(())
+    }
+
+    /// The ended tracks whose rows no piece of the chain needs any more: every piece in the store, also one removed
+    /// whose delete isn't done, proves it ([marks](super::marks)). A tape nothing shows to be a piece of the chain
+    /// ([Self::unproven]) proves nothing, so none goes while one lies there.
+    fn rows_unneeded(&mut self) -> BTreeSet<TrackNum> {
+        // forgotten once half are of pieces gone, so a chain of many pieces doesn't go through them at every cut
+        let apart = [&self.left, &self.waiting, &self.deletable].map(Vec::len);
+        let pieces = apart
+            .iter()
+            .fold(self.closed.len(), |n, m| n.saturating_add(*m));
+        let pieces = pieces.saturating_add(self.handed_out.len());
+        if self.marks.len() > pieces.saturating_mul(2).saturating_add(MARKS_SPARE) {
+            let mut at_hand: BTreeSet<u64> = self.undeleted().into_iter().collect();
+            at_hand.extend(self.closed.iter().filter_map(seq_of));
+            at_hand.insert(self.seq);
+            self.marks.retain(&at_hand);
+        }
+        let Some(w) = self.writer.as_ref() else {
+            return BTreeSet::new();
+        };
+        if !w.head_rows().iter().any(|t| t.ended) || !self.unproven.is_empty() {
+            return BTreeSet::new();
+        }
+        let handed_out = self.handed_out.iter().map(|seq| (Some(*seq), None));
+        let listed = [&self.left, &self.waiting, &self.deletable, &self.closed]
+            .into_iter()
+            .flatten()
+            .map(|c| (seq_of(c), Some(c.piece.tracks.as_slice())));
+        self.marks.unneeded(w.head_rows(), handed_out.chain(listed))
+    }
+
+    /// End the tracks `tracks`, each an id and an owner, for good ([TapeWriter::end_tracks]); gives how many it ended.
+    ///
+    /// The next cut marks their rows. A later cut leaves a row out once every piece still in the store either marks the
+    /// track ended in its own head or doesn't list it, so a chain whose old pieces are deleted gets shorter heads. Any
+    /// doubt keeps the row. A chain that deletes nothing keeps its rows. Delete pieces by [Self::remove] or
+    /// [Self::name_removed]: one deleted behind the chain's back counts as kept until a resume.
+    pub fn end_tracks(
+        &mut self,
+        tracks: &[(crate::TrackId, OwnerId)],
+    ) -> Result<usize, WriteError<T::Error>> {
+        self.writer()?.end_tracks(tracks)
     }
 
     /// Run `call` on the chain, what it writes in the piece counted as the piece's carry
@@ -1519,6 +1583,23 @@ impl<T: PieceStore> PieceChain<T> {
     }
 }
 
+/// The pieces gone whose marks a chain keeps at least before it forgets them.
+const MARKS_SPARE: usize = 64;
+
+/// Note what the head of the piece `w` writes says of ended tracks.
+fn note_written<S: TapeSink>(marks: &mut Marks, w: &TapeWriter<S>) {
+    if let Some(head) = w.piece_head() {
+        marks.note(head, w.head_rows(), false);
+    }
+}
+
+/// Note what the heads of the closed pieces `closed`, each read from its tape, say of ended tracks.
+fn note_read<K>(marks: &mut Marks, closed: &[Done<K>]) {
+    for (c, last) in closed {
+        marks.note(&last.head, &c.piece.tracks, last.rows_lost || last.unlisted);
+    }
+}
+
 /// The head of the first piece of chain `chain` of `owner`, of level `integrity`.
 fn first_head(owner: OwnerId, chain: u64, integrity: crate::Integrity) -> PieceHead {
     PieceHead {
@@ -1541,17 +1622,19 @@ fn next_piece<E>(done: &Closed, last: &LastPiece) -> Result<NextPiece, WriteErro
         .next_tracks
         .iter()
         .map(|t| TrackStart {
-            keys_carried: last
-                .kept
-                .keys(t.track_number, (t.track_id, t.owner))
-                .is_some_and(|k| k.complete),
+            not_carried: t.ended,
+            keys_carried: !t.ended
+                && last
+                    .kept
+                    .keys(t.track_number, (t.track_id, t.owner))
+                    .is_some_and(|k| k.complete),
             ..*t
         })
         .collect();
     let mut next = NextPiece::after(
         &last.head,
         done,
-        (tracks, last.unlisted),
+        (tracks, last.ended.clone(), last.unlisted),
         last.session,
         last.next_seq,
     )?;
@@ -1666,6 +1749,7 @@ fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, Writ
     let mut skip = BTreeSet::new();
     let mut left = Vec::new();
     let mut unproven = Vec::new();
+    let mut marks = Marks::default();
     for (f, place) in found.iter().zip(holes.place(&at_hand)) {
         let seq = f.at_hand.seq;
         let tape = store.key_of(seq);
@@ -1679,8 +1763,10 @@ fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, Writ
                         "a piece left in a hole is gone",
                     )))?;
                 let reader = TapeReader::open(&src).map_err(WriteError::Read)?;
-                let (piece, _) = read_closed_at(&reader, 0)?;
-                left.push(ChainPiece { tape, piece });
+                let (piece, last) = read_closed_at(&reader, 0)?;
+                let done = (ChainPiece { tape, piece }, last);
+                note_read(&mut marks, core::slice::from_ref(&done));
+                left.push(done.0);
             }
             Place::Unproven => unproven.push(UnprovenPiece {
                 tape,
@@ -1697,6 +1783,7 @@ fn walk_over_left<T: PieceStore>(store: &mut T) -> Result<WalkLeft<T::Key>, Writ
         walk: walk_each(store, &skip)?,
         left,
         unproven,
+        marks,
     })
 }
 
@@ -1795,6 +1882,8 @@ struct WalkLeft<K> {
     /// Pieces removed whose delete is not done, ascending
     left: Vec<ChainPiece<K>>,
     unproven: Vec<UnprovenPiece<K>>,
+    /// What the heads of `left` say of ended tracks
+    marks: Marks,
 }
 
 impl<K> WalkLeft<K> {
@@ -1804,6 +1893,7 @@ impl<K> WalkLeft<K> {
             walk,
             left: Vec::new(),
             unproven: Vec::new(),
+            marks: Marks::default(),
         }
     }
 }
@@ -2097,6 +2187,10 @@ struct LastPiece {
     continued: bool,
     head: PieceHead,
     next_tracks: Vec<TrackStart>,
+    /// The ended numbers its head keeps without a row
+    ended: EndedNumbers,
+    /// Rows of its close didn't read
+    rows_lost: bool,
     session: SessionTag,
     next_seq: u64,
     /// The tops of its chunks' ranges, for the monotone relations' newest values
@@ -2189,6 +2283,7 @@ fn read_closed_at<B: ByteSource>(
     } else {
         id.seq.wrapping_add(1)
     };
+    let ended = reader.head(i).map_err(WriteError::Read)?.ended.clone();
     let next_tracks = crate::index::next_starts(starts, ranges);
     let (mut newest, last_chunks, last_series, puts) = last_chunks_of(reader, i, ranges)?;
     newest.count_rows(reader, i, (close, ranges))?;
@@ -2209,6 +2304,8 @@ fn read_closed_at<B: ByteSource>(
             continued: close.next.is_some(),
             head: *head,
             next_tracks,
+            ended,
+            rows_lost: p.rows_lost,
             session: id.session,
             next_seq,
             ranges: newest,
@@ -2246,6 +2343,7 @@ impl ChainNumbers {
             return Ok(());
         };
         let head = reader.head(i).map_err(WriteError::Read)?;
+        self.numbers.end_all(&head.ended);
         for r in head.head.iter().flat_map(|(_, rows)| rows) {
             self.numbers
                 .take_track(r.track_number, r.track_id, r.owner.0);

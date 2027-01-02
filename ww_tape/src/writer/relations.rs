@@ -155,6 +155,15 @@ impl Newest {
         self.unread.extend(unread);
     }
 
+    /// Forget the values of the tracks `ended`.
+    fn end(&mut self, ended: &BTreeSet<TrackIdent>) {
+        self.values.retain(|(k, _), _| !ended.contains(k));
+        self.breaks.retain(|(k, _), _| !ended.contains(k));
+        self.ranges.retain(|k, _| !ended.contains(k));
+        self.unread.retain(|k| !ended.contains(k));
+        self.restarted.retain(|k| !ended.contains(k));
+    }
+
     /// What these values hold of track `key`.
     fn state(&self, key: TrackIdent) -> KeyState {
         let of = |m: &BTreeMap<(TrackIdent, u16), u64>| {
@@ -208,6 +217,11 @@ pub(crate) struct Relations {
 }
 
 impl Relations {
+    /// Forget the newest values of the tracks `ended`.
+    pub(crate) fn end(&mut self, ended: &BTreeSet<TrackIdent>) {
+        self.newest.end(ended);
+    }
+
     /// Track number `number` has the relations of `facts` from here on: its definition was placed.
     pub(crate) fn define(&mut self, number: TrackNum, facts: &TrackFacts) {
         self.facts.insert(number, *facts);

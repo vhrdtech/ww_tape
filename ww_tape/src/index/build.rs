@@ -809,6 +809,7 @@ pub(crate) fn next_starts<'r>(
             incomplete: false,
             not_carried: false,
             keys_carried: false,
+            ended: false,
         });
         s.track_number = t.track_number;
         s.hash = t.hash;

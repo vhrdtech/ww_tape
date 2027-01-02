@@ -2028,8 +2028,11 @@ The **piece head** (kind 10) is the first block of a piece:
 | 128 | [16] | previous piece id | |
 | 144 | u16 | track row length | 96; a reader takes longer rows and reads their first 96 bytes |
 | 146 | u8 | integrity | `Integrity`: 0 Full, 1 CrcOnly, 2 None; a reader refuses another value |
-| 147 | [5] | reserved | |
+| 147 | u8 | reserved | |
+| 148 | u16 | ended ranges | in a head of version 3; 0 otherwise, at most 4096 (`ENDED_RANGES_MAX`) |
+| 150 | [2] | reserved | |
 | 152 | tracks × 96 | track rows | one per track carried over from the pieces before |
+| after them | ranges × 8 | ended ranges | of [ended numbers](#ended-tracks): first and last number, each u32 |
 
 Each track row of the piece head holds:
 
@@ -2037,15 +2040,16 @@ Each track row of the piece head holds:
 |---:|---|---|---|
 | 0 | u64 | id | the track's id |
 | 8 | u32 | number | the track's number |
-| 12 | u32 | flags | bit 0: incomplete; bit 1: not carried; bit 2: keys carried |
+| 12 | u32 | flags | bit 0: incomplete; bit 1: not carried; bit 2: keys carried; bit 3: ended |
 | 16 | u64 | next item | the first item number this piece holds |
 | 24 | i64 | from tick | no item of the track here starts before it |
 | 32 | [32] | owner | `TrackDef::owner`; zeros: the piece's owner |
 | 64 | [32] | track hash before | the [track hash](#track-hash) before this piece |
 
-A head row's flags are a close row's, plus two bits of its own. Bit 0 marks the track incomplete from the pieces
+A head row's flags are a close row's, plus three bits of its own. Bit 0 marks the track incomplete from the pieces
 before. Bit 1, not carried, says the piece holds no definition of the track, since its cut had no room for it. Bit 2,
-keys carried, says the piece carries every live key of this keyed state track.
+keys carried, says the piece carries every live key of this keyed state track. Bit 3 says the track
+[ended](#ended-tracks).
 
 The **close** (kind 8) follows the final index:
 
@@ -2281,6 +2285,39 @@ the same is not named.
 
 A head row's flag bit 2 (`TrackStart::keys_carried`) says the piece carries every key of the keyed state track live
 at its start ([Keyed state tracks](#keyed-state-tracks)). A close row never sets it, and the next cut sets it afresh.
+
+### Ended tracks {#ended-tracks}
+
+The application may say that a track gets no data any more (`PieceChain::end_tracks`). The next head marks the track's
+row with flag bit 3 (`TrackStart::ended`). From that piece on the track has no data, and the piece carries neither its
+definition nor its keys.
+
+A later cut leaves the row out and puts the track's number into the head's ranges of **ended numbers**. The writer does
+so only when all of these hold:
+
+- the head of the piece being closed marks the track ended, and the piece holds nothing of it;
+- each older piece still in the store marks it ended in its own head, or lists it neither in its head nor in its close;
+- no tape of the chain is unproven, and no head or row list that the answer needs is lost.
+
+Any doubt keeps the row. A chain that deletes no piece therefore keeps its rows.
+
+A reader tells three cases apart:
+
+| The head has | Meaning |
+|---|---|
+| a row | the track's records before this piece are counted and hashed there; ended or not |
+| no row, the number in a range | left out: the track had records, all in pieces that are gone |
+| no row, the number in no range | the track had no record before this piece |
+
+`HeadRead::ended` gives the ranges. Each holds its first and last number. They ascend, and no two touch or overlap. A
+reader refuses a head where they do, or where a range holds the number of a row. Past `ENDED_RANGES_MAX` ranges the
+next cut keeps the rows that would need one more.
+
+An ended number is never given again. The same identity defined again after its row is gone is a new track: a new
+number, item 0 and a hash from zero. While the row is there, its data is refused with `InputError::TrackEnded`.
+
+A head with a marked row or a range has version byte 3 (`ENDED_HEAD_VERSION`). Every other head has version 2 and the
+bytes it always had.
 
 ## 8 Tape pieces {#tape-pieces}
 
@@ -2864,12 +2901,25 @@ Version 2 changed only the final index of version 1. Its entries are listed by k
 state their group's facts and count state puts. State puts are listed by state track. Every release up to ww_tape 0.27
 wrote version 1. Releases 0.23 to 0.27 wrote parts of this index under that byte, so a reader refuses them all.
 
-A [short close](#short-closes) is the one block of version 3 in a piece of version 2. Releases up to ww_tape 0.32 don't
+Three blocks of a piece of version 2 may have a version byte of their own:
+
+| Block | Version | Written since |
+|---|---:|---|
+| [short close](#short-closes) | 3 | ww_tape 0.33 |
+| [close with holes](#close-with-holes) | 4 | ww_tape 0.37 |
+| [piece head with ended tracks](#ended-tracks) | 3 | after ww_tape 0.37 |
+
+A [short close](#short-closes) has version 3. Releases up to ww_tape 0.32 don't
 know it. They take it as the start of a piece of version 3, and refuse to read or resume that piece.
 
-A [close with holes](#close-with-holes) is the one block of version 4 in a piece of version 2. Releases up to ww_tape
+A [close with holes](#close-with-holes) has version 4. Releases up to ww_tape
 0.36 refuse to read or resume its piece in the same way. They read every other piece of the chain, and a chain that
 removed no two pieces next to each other holds no such close.
+
+A head with [ended tracks](#ended-tracks) has version 3. Releases up to ww_tape 0.37
+take the head of a closed piece as one that doesn't read. They read the piece's data, but `verify` may say that the
+piece doesn't hold, and keys read as not whole. They refuse to resume the chain. A piece without its close is refused
+whole.
 
 A reader skips a block of a kind it doesn't know by its length, as it skips definitions of a variant it doesn't know.
 New kinds and new flags are added within a version the same way. Header bits 1 and 3 belong to the contract, and every
@@ -3751,6 +3801,7 @@ would pass one:
 | `VERIFY_LISTS_MAX` | 3731456 | the lists of a final index one verify takes |
 | `VERIFY_STRETCHES_MAX` | 1 Mi | the stretch rows of a final index one verify takes, and the runs of samples it holds |
 | `TRACKS_PER_PIECE_MAX` | 466430 | the tracks with data in one piece, so its close fits a block |
+| `ENDED_RANGES_MAX` | 4096 | the ranges of ended track numbers one piece head holds |
 | `HEAD_TRACKS_MAX` | 699006 | the tracks a piece head carries over the chain, so the head fits a block |
 | `CLOSE_SUMMARY_MAX` | 1 MiB | the body of the summary block a close names |
 | `REMOVED_PIECES_MAX` | 65536 | the removed pieces one close names in rows of a piece each |
@@ -3762,5 +3813,5 @@ would pass one:
 
 A cut does not lift the two limits on tracks. A block or chunk that would bring a piece past `TRACKS_PER_PIECE_MAX`
 tracks with data is refused with `InputError::TooManyTracks`, and the piece must be cut first. A next piece head that
-would carry more than `HEAD_TRACKS_MAX` tracks is refused with `InputError::TooManyCarried`, and a new chain takes the
-track. Nothing is written in either case.
+would carry more than `HEAD_TRACKS_MAX` tracks is refused with `InputError::TooManyCarried`. Then a new chain takes the
+track, or the chain itself once [ended tracks](#ended-tracks) have left its head. Nothing is written in either case.

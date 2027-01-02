@@ -8,6 +8,8 @@ benchmarks, golden files and book pages.
 
 ### Breaking
 
+- `TrackStart` has a new field `ended`; `InputError` has the new variants `TrackEnded` and `PutWaiting` (TRACK-21).
+- ww_tape up to 0.37 refuses to resume a chain after its first `end_tracks`: update every writer first (TRACK-21).
 - `ResumeError::GoodBlockAfterCut` has a new field `missing`: match it with `..` or read which proof was missing (WRITE-2).
 - After a lost end that may have held items, a track's next chunk is refused until `TapeWriter::accept_next_item` (WRITE-2).
 - `FollowError::Replaced` and `RunTooLong` are told once; then a follower gives None, and `ChainFollower::ended` says why (READ-6).
@@ -17,6 +19,10 @@ benchmarks, golden files and book pages.
 
 ### Features
 
+- `PieceChain::end_tracks` ends tracks for good: later piece heads leave out their rows once no kept piece needs them (TRACK-21).
+- `TapeMux::end_tracks` ends tracks of a chain written from its own thread (TRACK-21).
+- `TapeWriter::tracks_undefined` lists tracks with data that the definitions no longer hold, to choose ended ones from (TRACK-21).
+- `HeadRead::ended` gives the numbers of tracks whose rows a piece head left out (TRACK-21).
 - `ChainFollower::ended` says why a follower gives nothing more, whatever is written (READ-6).
 - A follower reads about 1 MiB ahead, not a whole file: catching up takes less memory and time (READ-6).
 - `TapeReader::last_data_entries` gives a piece's last listed data blocks without reading its whole index (READ-6).

@@ -38,9 +38,10 @@ use crate::index::{
 };
 use crate::piece::rows::{CloseRows, Gathered};
 use crate::piece::{
-    APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, HeadLink, HeadStatus,
-    Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedHole, TAIL_LEN, Tail,
-    TrackHash, TrackRange, TrackStart, UnitHash, Walked, check_chain, payload_hash, walk_piece,
+    APPEND_HEAD_LEN, AppendHead, ChainReport, Close, CloseBlock, ContentHash, EndedNumbers,
+    HeadLink, HeadStatus, Integrity, OwnerId, PieceHead, PieceHeadBlock, PieceSummary, RemovedHole,
+    TAIL_LEN, Tail, TrackHash, TrackRange, TrackStart, UnitHash, Walked, check_chain, payload_hash,
+    walk_piece,
 };
 use crate::series::{EntrySpan, GridFollow, SeriesError, SeriesGrid, SeriesTimeline};
 use crate::walk::{Head, SessionState, Verdict, is_free};
@@ -463,6 +464,9 @@ struct InForce {
 pub struct HeadRead {
     /// The head and its track starts; None where the piece starts with no good piece head block.
     pub head: Option<(PieceHead, Vec<TrackStart>)>,
+    /// The numbers of the tracks that ended for good before the piece and have no row any more: such a track had
+    /// records, in pieces that were gone when its row went. A number in no row and not here had none before the piece.
+    pub ended: EndedNumbers,
     /// Why a good piece head block at the piece's start didn't read as its head: damage, or an integrity level this
     /// build doesn't know ([IndexError::UnknownIntegrity]), for which every lookup in the piece returns it
     /// ([ReadError::Index]).
@@ -477,11 +481,13 @@ impl HeadRead {
         match PieceHeadBlock::read(block) {
             Ok(h) => Self {
                 head: Some((h.head(), h.tracks().collect())),
+                ended: h.ended_numbers(),
                 error: None,
                 refused_link: None,
             },
             Err(e) => Self {
                 head: None,
+                ended: EndedNumbers::new(),
                 error: Some(e),
                 refused_link: PieceHeadBlock::refused(block).map(|(link, _)| link),
             },

@@ -17,10 +17,10 @@ use ww_tape::index::{
     StretchRow, TrackStretches, index_len_as, write_index_as,
 };
 use ww_tape::piece::{
-    Close, CloseReason, ContentHash, HOLE_CLOSE_VERSION, OwnerId, PieceHead, PieceId, PieceIdent,
-    REMOVED_HOLES_MAX, REMOVED_PIECES_MAX, RemovedHole, SHORT_CLOSE_VERSION, ShortClose, TAIL_LEN,
-    Tail, TrackHash, TrackRange, TrackStart, close_len, piece_head_len, write_close,
-    write_piece_head,
+    Close, CloseReason, ContentHash, EndedRange, HOLE_CLOSE_VERSION, OwnerId, PieceHead, PieceId,
+    PieceIdent, REMOVED_HOLES_MAX, REMOVED_PIECES_MAX, RemovedHole, SHORT_CLOSE_VERSION,
+    ShortClose, TAIL_LEN, Tail, TrackHash, TrackRange, TrackStart, close_len, piece_head_len_with,
+    write_close, write_piece_head_with,
 };
 use ww_tape::{BlockId, BlockKind, KeyId, MAX_BLOCK_LEN, STATE_KEY_LEN_MAX, SessionTag};
 
@@ -717,9 +717,9 @@ fn cut_entries(b: &[u8], len: usize) -> Vec<u8> {
     out
 }
 
-/// A piece head block of tracks drawn from the input.
+/// A piece head block of tracks drawn from the input, one in four with ended tracks and ranges of ended numbers.
 pub(crate) fn piece_head_block(d: &mut Draw<'_>, id: BlockId) -> Vec<u8> {
-    let tracks: Vec<TrackStart> = (0..d.below(3))
+    let mut tracks: Vec<TrackStart> = (0..d.below(3))
         .map(|t| TrackStart {
             track_id: TrackId::new(t as u64 + 1),
             track_number: TrackNum::new(t as u32 + 1),
@@ -730,6 +730,7 @@ pub(crate) fn piece_head_block(d: &mut Draw<'_>, id: BlockId) -> Vec<u8> {
             incomplete: d.bool(),
             not_carried: d.bool(),
             keys_carried: d.bool(),
+            ended: false,
         })
         .collect();
     let head = PieceHead {
@@ -741,8 +742,24 @@ pub(crate) fn piece_head_block(d: &mut Draw<'_>, id: BlockId) -> Vec<u8> {
         integrity: ww_tape::Integrity::Full,
         unlisted_keys_unknown: false,
     };
-    let mut buf = vec![0u8; piece_head_len(tracks.len())];
-    let n = write_piece_head(&mut buf, id, &head, &tracks).expect("a valid piece head");
+    let mut ranges = Vec::new();
+    if d.below(4) == 3 {
+        if let Some(t) = tracks.first_mut() {
+            t.ended = true;
+        }
+        let mut from = 4;
+        for _ in 0..d.below(4) {
+            let last = from + u32::from(d.u8());
+            ranges.push(EndedRange {
+                first: TrackNum::new(from),
+                last: TrackNum::new(last),
+            });
+            from = last + 2;
+        }
+    }
+    let mut buf = vec![0u8; piece_head_len_with(tracks.len(), ranges.len())];
+    let n =
+        write_piece_head_with(&mut buf, id, &head, (&tracks, &ranges)).expect("a valid piece head");
     buf.truncate(n);
     buf
 }
@@ -806,6 +823,10 @@ pub fn index(data: &[u8]) -> Vec<u8> {
                 Field::new(144, 2, &[0, 95, 97, 0xFFFF]),
                 // the integrity level: CrcOnly, None, the first unknown
                 Field::new(146, 1, &[1, 2, 3]),
+                // the count of ranges, in a head of version 3, and the last range
+                Field::new(148, 2, &[0, 1, 4096, 4097]),
+                Field::new(b.len() - 12, 4, &[0, 1, 2]),
+                Field::new(b.len() - 8, 4, &[0, 0xFFFF_FFFF]),
                 Field::new(at, 8, &[]),
                 Field::new(at + 16, 8, &[u64::MAX]),
                 Field::new(at + 24, 8, &[]),

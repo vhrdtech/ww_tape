@@ -23,7 +23,10 @@ pub(super) struct HeadLayout {
     pub(super) prev_id: [u8; 16],
     pub(super) row_len: U16,
     pub(super) integrity: u8,
-    pub(super) reserved: [u8; 5],
+    pub(super) reserved: u8,
+    /// Ranges of ended numbers after the rows, in a head of [super::ENDED_HEAD_VERSION]
+    pub(super) ended: U16,
+    pub(super) reserved_end: [u8; 2],
 }
 
 /// A piece head's track row.

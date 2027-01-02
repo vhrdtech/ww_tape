@@ -6,7 +6,7 @@
 //! takes the newest chunks from the chunks it keeps, those before a close it goes on after from the index and the head
 //! of each track and tile's newest; a track whose kept chunk doesn't read has none, and its next chunk is marked. Only chunks of level 0 count: an overview chunk has no mark.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 
 use crate::ChunkHead;
 use crate::series::marks::{self, Key, Newest};
@@ -102,6 +102,12 @@ impl Grids {
         self.before.extend(piece);
         self.undo = None;
         self
+    }
+
+    /// Forget the newest chunks of the tracks of ids `ids`, which ended.
+    pub(crate) fn end(&mut self, ids: &BTreeSet<crate::TrackId>) {
+        self.piece.retain(|(t, _), _| !ids.contains(t));
+        self.before.retain(|(t, _), _| !ids.contains(t));
     }
 
     /// Forget the newest chunks of track `track_id`: a chunk of it a resume keeps doesn't read.

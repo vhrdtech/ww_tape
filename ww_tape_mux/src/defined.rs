@@ -36,6 +36,11 @@ impl HeldDefs {
         Ok(())
     }
 
+    /// Hold the tracks `ended` no more.
+    pub(crate) fn end(&mut self, ended: &BTreeSet<TrackNum>) {
+        self.tracks.retain(|t| !ended.contains(t));
+    }
+
     /// After a unit: in a piece a cut started since, put the definitions of the held tracks, never cutting; the puts
     /// refused (a piece without room for them, the next cut tries again). A failure ([crate::thread::stops]) ends it.
     pub(crate) fn carry<T: PieceStore>(

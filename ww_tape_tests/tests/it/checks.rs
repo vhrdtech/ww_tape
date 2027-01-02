@@ -236,16 +236,18 @@ fn a_resume_checks_the_layout_and_producer_it_is_given() {
 /// this version (reading side review 2, point 7); its lookups name the version, the piece before it reads.
 #[test]
 fn a_piece_of_another_version_is_reported_where_it_is_met() {
+    // past every version byte a block of this release may have
+    const OTHER: u8 = ww_tape::piece::HOLE_CLOSE_VERSION + 1;
     let mut w = begin(&options(u64::MAX));
     let tape = w.sink().tape();
     write_records(&mut w, 0, 2);
     w.w.close().unwrap();
     let ours = tape.to_vec().unwrap();
     // every block of another version, the tail too
-    let theirs = of_version(&ours, ww_tape::VERSION + 1);
+    let theirs = of_version(&ours, OTHER);
     let other = |r: &TapeReader<&[u8]>, i: usize| match r.entries(i) {
         Err(ww_tape::reader::ReadError::Version { found, offset }) => {
-            assert_eq!(found, ww_tape::VERSION + 1);
+            assert_eq!(found, OTHER);
             assert_eq!(offset, r.pieces()[i].start);
         }
         e => panic!("piece {i} of another version: {e:?}"),
@@ -253,7 +255,7 @@ fn a_piece_of_another_version_is_reported_where_it_is_met() {
     // alone
     let r = TapeReader::open(&theirs[..]).unwrap();
     assert_eq!(r.pieces().len(), 1);
-    assert_eq!(r.pieces()[0].version, Some(ww_tape::VERSION + 1));
+    assert_eq!(r.pieces()[0].version, Some(OTHER));
     other(&r, 0);
     // after a closed piece of this version
     let both = [ours.clone(), theirs].concat();

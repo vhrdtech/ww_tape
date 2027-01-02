@@ -284,6 +284,32 @@ impl Trees {
         Ok(refused)
     }
 
+    /// End the trees of the tracks `tracks`, which get no more data: their last blocks deferred into the piece.
+    pub(crate) fn end_of<T: PieceStore>(
+        &mut self,
+        chain: &mut PieceChain<T>,
+        defs: &Definitions,
+        tracks: &BTreeSet<TrackNum>,
+    ) -> Result<Vec<BuildError>, WriteError<T::Error>> {
+        let mut refused = Vec::new();
+        for (_, mut tree) in self.trees.extract_if(.., |k, _| tracks.contains(&k.0)) {
+            match tree.finish() {
+                Ok(blocks) => {
+                    for b in blocks {
+                        if !self.kept.take(&b) {
+                            chain.defer_block(defs, b)?;
+                        }
+                    }
+                }
+                Err(e) => refused.push(e),
+            }
+        }
+        self.unconfirmed.retain(|k| !tracks.contains(&k.0));
+        self.plain.retain(|t| !tracks.contains(t));
+        self.block_bytes.retain(|t, _| !tracks.contains(t));
+        Ok(refused)
+    }
+
     /// Add the summary of the chunk `head`, just placed.
     ///
     /// The trees are of one piece. The mux ends them before each cut it makes; a cut the chain made inside a write

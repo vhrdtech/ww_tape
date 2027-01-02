@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 
 use shrink_wrap::prelude::*;
 
+use crate::piece::{EndedNumbers, EndedRange};
 use crate::state::{DefinitionKind, ItemHash, Slot};
 use crate::{
     Block, BlockId, BlockKind, BlockWriter, CRC_LEN, ClockMap, ClockNum, ClockOrigin, ClockSpec,
@@ -695,6 +696,8 @@ pub struct Numbers {
     tracks_free: Free,
     /// The clock numbers not in `clock_keys`
     clocks_free: Free,
+    /// The numbers of tracks ended for good, which stand for no track any more and are never given again
+    ended: EndedNumbers,
 }
 
 impl Numbers {
@@ -713,8 +716,12 @@ impl Numbers {
         self.clocks.get(&(key, owner)).copied()
     }
 
-    /// Track `number` stands for the track of id `id` and owner `owner`; a track it stood for before loses it.
+    /// Track `number` stands for the track of id `id` and owner `owner`; a track it stood for before loses it. The
+    /// number of a track that [ended](Self::end_track) stands for none again: nothing is taken.
     pub fn take_track(&mut self, number: TrackNum, id: TrackId, owner: [u8; 32]) {
+        if self.ended.contains(number) {
+            return;
+        }
         if let Some(old) = self.track_keys.insert(number, (id, owner)) {
             self.tracks.remove(&old);
         }
@@ -724,6 +731,38 @@ impl Numbers {
             && self.track_keys.remove(&old).is_some()
         {
             self.tracks_free.give_back(old.get());
+        }
+    }
+
+    /// Track `number` ended for good: it stands for no track any more and is never given again. Its track, defined
+    /// again, gets a new one.
+    pub fn end_track(&mut self, number: TrackNum) {
+        self.end_range(EndedRange {
+            first: number,
+            last: number,
+        });
+    }
+
+    /// The numbers of `range` ended ([Self::end_track]).
+    pub(crate) fn end_range(&mut self, range: EndedRange) {
+        let gone: Vec<TrackNum> = (self.track_keys)
+            .range(range.first..=range.last)
+            .map(|(n, _)| *n)
+            .collect();
+        for n in gone {
+            if let Some(ident) = self.track_keys.remove(&n) {
+                self.tracks.remove(&ident);
+            }
+        }
+        self.tracks_free
+            .take_run(range.first.get(), range.last.get());
+        self.ended.add(range);
+    }
+
+    /// The numbers `ended` of a piece head.
+    pub(crate) fn end_all(&mut self, ended: &EndedNumbers) {
+        for range in ended.ranges() {
+            self.end_range(*range);
         }
     }
 
@@ -744,6 +783,7 @@ impl Numbers {
     /// Take every number `later` gives, over those taken here: a number it gives another track or clock loses the
     /// one it stood for here.
     pub(crate) fn take_all(&mut self, later: &Self) {
+        self.end_all(&later.ended);
         for (number, (id, owner)) in &later.track_keys {
             self.take_track(*number, *id, *owner);
         }
@@ -826,6 +866,33 @@ impl Free {
             && after <= last
         {
             self.gaps.insert(after, last);
+        }
+    }
+
+    /// The numbers `first` to `last` (1 and up) are taken, whatever their count.
+    fn take_run(&mut self, first: u32, last: u32) {
+        let cut: Vec<(u32, u32)> = (self.gaps)
+            .range(..=last)
+            .rev()
+            .take_while(|(_, l)| **l >= first)
+            .map(|(f, l)| (*f, *l))
+            .collect();
+        for (f, l) in cut {
+            self.gaps.remove(&f);
+            if let Some(before) = first.checked_sub(1).filter(|b| f <= *b) {
+                self.gaps.insert(f, before);
+            }
+            if let Some(after) = last.checked_add(1).filter(|a| *a <= l) {
+                self.gaps.insert(after, l);
+            }
+        }
+        if last > self.top {
+            if let (Some(f), Some(l)) = (self.top.checked_add(1), first.checked_sub(1))
+                && f <= l
+            {
+                self.gaps.insert(f, l);
+            }
+            self.top = last;
         }
     }
 
@@ -1388,6 +1455,16 @@ impl Definitions {
         if let Some(old) = self.defs.remove(slot) {
             self.bytes = self.bytes.saturating_sub(old.item.len());
         }
+    }
+
+    /// Drop track `number` for good, as [Self::close] does, and give its number to no track again: the same identity
+    /// defined again is a new track with a new number. For a track ended on the tape
+    /// ([TapeWriter::end_tracks](crate::TapeWriter::end_tracks)). False when it wasn't held; its number is ended all
+    /// the same.
+    pub fn end_track(&mut self, number: TrackNum) -> bool {
+        let held = self.close(number);
+        self.numbers.end_track(number);
+        held
     }
 
     /// Drop track `number`: its definition goes, and with it the clocks, maps and bundles no held track names any

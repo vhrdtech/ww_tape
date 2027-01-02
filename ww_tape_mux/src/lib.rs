@@ -129,7 +129,8 @@ use ww_tape::index::IndexEntry;
 use ww_tape::{
     ChainOptions, ChainPiece, ClockNum, ClockSpec, CloseReason, CutPolicy, Definitions, Deletable,
     Deleted, Describe, ItemHash, MapSegment, NearPolicy, OwnerId, PieceChain, PieceStore,
-    RemovedHole, Resumed, TrackNum, TrackSpec, TrackStart, TypedItem, UnprovenPiece, WriteError,
+    RemovedHole, Resumed, TrackId, TrackNum, TrackSpec, TrackStart, TypedItem, UnprovenPiece,
+    WriteError,
 };
 
 pub use bytes::BytesHandle;
@@ -841,6 +842,44 @@ where
             Ok(())
         })
         .await
+    }
+
+    /// End the tracks `tracks`, each an id and an owner, for good, once every unit sent before is placed
+    /// ([PieceChain::end_tracks]); gives how many it ended.
+    ///
+    /// Finish their handles first: a unit sent after is refused. The summaries so far go into the piece, the
+    /// definitions are held no more, and the same identity defined again is a new track with a new number. It takes
+    /// data once no piece of the chain holds the old one and a cut left its row out, until then it is refused
+    /// ([ww_tape::InputError::TrackEnded]). A crash before the next cut forgets the call: make it again after a resume.
+    pub fn end_tracks(&self, tracks: &[(TrackId, OwnerId)]) -> Result<usize, MuxError<T::Error>> {
+        block_on(self.end_tracks_async(tracks))
+    }
+
+    /// [Self::end_tracks] as a future.
+    pub async fn end_tracks_async(
+        &self,
+        tracks: &[(TrackId, OwnerId)],
+    ) -> Result<usize, MuxError<T::Error>> {
+        let (tx, rx) = reply();
+        let work = Work::Control(Control::EndTracks {
+            tracks: tracks.to_vec(),
+            reply: tx,
+        });
+        self.shared.control_async(work, rx).await?
+    }
+
+    /// The tracks with records in the chain so far that no definition is held of and that have not ended
+    /// ([TapeWriter::tracks_undefined](ww_tape::TapeWriter::tracks_undefined)), once every unit sent before is placed:
+    /// those [Self::end_tracks] may end, when the application has defined every track it still writes.
+    pub fn tracks_undefined(&self) -> Result<Vec<TrackStart>, MuxError<T::Error>> {
+        block_on(self.tracks_undefined_async())
+    }
+
+    /// [Self::tracks_undefined] as a future.
+    pub async fn tracks_undefined_async(&self) -> Result<Vec<TrackStart>, MuxError<T::Error>> {
+        let defs = self.definitions_async().await?;
+        self.removal(move |chain| Ok(chain.writer()?.tracks_undefined(&defs)))
+            .await
     }
 
     /// The holes the removed pieces leave ([PieceChain::holes]): their count tells how near the chain is to

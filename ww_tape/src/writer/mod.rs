@@ -55,9 +55,10 @@ use crate::index::{
 use crate::open::{RecordRef, write_blocks_of};
 use crate::piece::rows::CloseRows;
 use crate::piece::{
-    Close, CloseReason, ContentHash, Integrity, OwnerId, PIECE_ALIGN, PieceHead, PieceId,
-    PieceIdent, RemovedHole, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len,
-    close_len_of, close_padding_of, hash_block, piece_head_len, write_close, write_piece_head,
+    Close, CloseReason, ContentHash, EndedNumbers, Integrity, OwnerId, PIECE_ALIGN, PieceHead,
+    PieceId, PieceIdent, RemovedHole, TAIL_LEN, Tail, TrackHash, TrackStart, UnitHash, close_len,
+    close_len_of, close_padding_of, hash_block, piece_head_len_with, write_close,
+    write_piece_head_with,
 };
 use crate::reader::wide;
 use crate::sink::{PieceStore, TapeSink, sink_err};
@@ -262,6 +263,13 @@ pub struct TapeWriter<S: TapeSink> {
     level_next: Integrity,
     /// The piece head written first, and its track starts
     head: Option<(PieceHead, Vec<TrackStart>)>,
+    /// The ended numbers the piece head keeps without a row
+    ended: EndedNumbers,
+    /// The tracks that take no more data: those the head's rows mark ended, and those [Self::end_tracks] ended since
+    ended_tracks: BTreeSet<TrackIdent>,
+    /// The tracks whose rows the next cut leaves out of the next head, where this head marks them ended and this piece
+    /// holds nothing of them: no piece of the chain needs them ([Self::leave_out])
+    left_out: BTreeSet<TrackNum>,
     /// The state records of the piece the writer remembers
     near: near::Near,
     near_policy: NearPolicy,
@@ -332,6 +340,8 @@ pub struct TapeWriter<S: TapeSink> {
 struct NextRows {
     head: PieceHead,
     tracks: Vec<TrackStart>,
+    /// The ended numbers the next head keeps without a row
+    ended: EndedNumbers,
     carried: Vec<Vec<Candidate<'static>>>,
     /// [Closed::states_unknown]
     states_unknown: usize,
@@ -434,9 +444,10 @@ pub struct Closed {
 
 impl Closed {
     /// How many tracks' definitions the next piece doesn't carry, its cut having no room for them
-    /// ([TrackStart::not_carried]); 0 for a piece not cut.
+    /// ([TrackStart::not_carried]); 0 for a piece not cut. Ended tracks don't count.
     pub fn not_carried(&self) -> usize {
-        self.tracks.iter().filter(|t| t.not_carried).count()
+        let left = self.tracks.iter().filter(|t| t.not_carried && !t.ended);
+        left.count()
     }
 }
 
@@ -677,6 +688,9 @@ impl<S: TapeSink> TapeWriter<S> {
             level: Integrity::Full,
             level_next: Integrity::Full,
             head: None,
+            ended: EndedNumbers::new(),
+            ended_tracks: BTreeSet::new(),
+            left_out: BTreeSet::new(),
             near: near::Near::default(),
             near_policy: NearPolicy::default(),
             kept: kept::Kept::default(),
@@ -841,7 +855,9 @@ impl<S: TapeSink> TapeWriter<S> {
                 max: self.tracks_max,
             }));
         }
-        if self.indexer.next_head_rows(&new) > self.head_rows_max {
+        // the ranges of ended numbers take of the head's room: a cut that adds one leaves out a longer row
+        let ranges = crate::piece::rows_for_ranges(self.ended.ranges().len());
+        if self.indexer.next_head_rows(&new) > self.head_rows_max.saturating_sub(ranges) {
             return Err(WriteError::Input(InputError::TooManyCarried {
                 max: self.head_rows_max,
             }));
@@ -869,6 +885,7 @@ impl<S: TapeSink> TapeWriter<S> {
         tracks: &[TrackNum],
         puts: usize,
     ) -> Result<(), WriteError<S::Error>> {
+        self.refuse_ended(defs, tracks.iter().copied())?;
         self.load_keys(defs, false);
         let max = crate::cap_usize(self.indexer.policy().state_entries_max.get());
         let needed = keyed::carry_entries(&self.kept, defs, tracks)
@@ -891,6 +908,141 @@ impl<S: TapeSink> TapeWriter<S> {
         tracks: &[TrackNum],
     ) -> Result<(), WriteError<S::Error>> {
         self.admit(defs, tracks, 0)
+    }
+
+    /// Refuse a call on `tracks` when one ended ([InputError::TrackEnded]).
+    fn refuse_ended(
+        &self,
+        defs: &Definitions,
+        tracks: impl IntoIterator<Item = TrackNum>,
+    ) -> Result<(), WriteError<S::Error>> {
+        if self.ended_tracks.is_empty() && self.ended.is_empty() {
+            return Ok(());
+        }
+        for track in tracks {
+            let ended = defs
+                .track_identity(track)
+                .is_some_and(|(id, owner)| self.ended_tracks.contains(&(id, OwnerId(owner))));
+            if ended || self.ended.contains(track) {
+                return Err(WriteError::Input(InputError::TrackEnded { track }));
+            }
+        }
+        Ok(())
+    }
+
+    /// End the tracks `tracks`, each an id and an owner ([TrackDef::owner](crate::TrackDef::owner)), for good: they
+    /// get no data and no state any more, in this piece or a later one. A call on one is refused from now on
+    /// ([InputError::TrackEnded]). Gives how many it ended: one without a record in the chain so far, or ended before,
+    /// is passed over.
+    ///
+    /// Nothing is written now. The next cut marks the track's row in the next head ([TrackStart::ended]) and carries
+    /// neither its definition nor its keys. A [PieceChain](crate::PieceChain) leaves the row out at a later cut, once
+    /// no piece of the chain holds anything of the track: its number then goes into the head's ended numbers
+    /// ([HeadRead::ended](crate::reader::HeadRead::ended)). A crash before the next cut forgets the call: make it
+    /// again after a resume.
+    ///
+    /// A closed definition ([Definitions::close]) is not an ended track: it may be defined again and goes on at its
+    /// item number. Releases up to 0.37 read the data of a piece with an ended track, but take its head as
+    /// one that doesn't read and refuse to write on.
+    ///
+    /// Refused with none ended when a put on one of them still waits for a unit to end ([InputError::PutWaiting]).
+    pub fn end_tracks(
+        &mut self,
+        tracks: &[(crate::TrackId, OwnerId)],
+    ) -> Result<usize, WriteError<S::Error>> {
+        self.check()?;
+        let rows: BTreeMap<TrackIdent, TrackNum> = self
+            .chain_tracks()
+            .iter()
+            .map(|t| ((t.track_id, t.owner), t.track_number))
+            .collect();
+        let waiting = self.relay_groups.waiting().iter().flat_map(|w| &w.cands);
+        let waiting: BTreeSet<TrackNum> = waiting.filter_map(|c| c.track.data()).collect();
+        let held = tracks.iter().filter_map(|t| rows.get(t));
+        if let Some(track) = held.copied().find(|n| waiting.contains(n)) {
+            return Err(WriteError::Input(InputError::PutWaiting { track }));
+        }
+        let mut ended = 0usize;
+        for t in tracks {
+            let known = rows.contains_key(t) || self.deferred.iter().any(|d| d.keys.contains(t));
+            if known && self.ended_tracks.insert(*t) {
+                ended = ended.saturating_add(1);
+            }
+        }
+        Ok(ended)
+    }
+
+    /// The tracks with records in the chain so far, as [Closed::tracks] would name them if the piece ended now: those of
+    /// the piece head's rows and those with data in the piece.
+    pub fn chain_tracks(&self) -> Vec<TrackStart> {
+        self.next_tracks(&self.indexer.track_ranges())
+    }
+
+    /// Whether the track of id `id` and owner `owner` takes no more data: [Self::end_tracks] ended it, and its row is
+    /// still there.
+    pub fn is_ended(&self, id: crate::TrackId, owner: OwnerId) -> bool {
+        self.ended_tracks.contains(&(id, owner))
+    }
+
+    /// The tracks with records in the chain so far that `defs` doesn't hold and that have not ended: those whose
+    /// source is gone, when the application holds the definition of each track it still writes. For
+    /// [Self::end_tracks], after the application chose among them.
+    pub fn tracks_undefined(&self, defs: &Definitions) -> Vec<TrackStart> {
+        let mut rows = self.chain_tracks();
+        rows.retain(|t| {
+            let ident = (t.track_id, t.owner);
+            defs.track_identity(t.track_number) != Some((ident.0, ident.1.0))
+                && !self.ended_tracks.contains(&ident)
+        });
+        rows
+    }
+
+    /// The numbers of ended tracks the piece head keeps without a row.
+    pub fn ended_numbers(&self) -> &EndedNumbers {
+        &self.ended
+    }
+
+    /// The next cut may leave the rows of tracks `numbers` out of the next head: no piece before this one holds
+    /// anything of them. It does so for those this piece's head marks ended.
+    pub(crate) fn leave_out(&mut self, numbers: BTreeSet<TrackNum>) {
+        self.left_out = numbers;
+    }
+
+    /// Forget the newest relation values and grids of the ended tracks: one of the same identity defined again later is
+    /// a new track. `tracks` are the next head's rows; a grid is known by the track's id alone, so it stays while a
+    /// track of that id goes on.
+    fn forget_ended(&mut self, tracks: &[TrackStart]) {
+        if self.ended_tracks.is_empty() {
+            return;
+        }
+        self.relations.end(&self.ended_tracks);
+        let live: BTreeSet<crate::TrackId> = tracks
+            .iter()
+            .filter(|t| !t.ended)
+            .map(|t| t.track_id)
+            .collect();
+        let ended = self.ended_tracks.iter().map(|(id, _)| *id);
+        self.grids
+            .end(&ended.filter(|id| !live.contains(id)).collect());
+    }
+
+    /// The next head's rows `tracks` with the ended tracks marked, less those no piece needs ([Self::leave_out]), and
+    /// the ended numbers it keeps. A row stays where the numbers have no room for one more range.
+    fn end_rows(&self, tracks: &mut Vec<TrackStart>) -> EndedNumbers {
+        let marked: BTreeSet<TrackNum> = (self.head_rows().iter())
+            .filter(|t| t.ended)
+            .map(|t| t.track_number)
+            .collect();
+        let mut ended = self.ended.clone();
+        tracks.retain_mut(|t| {
+            let ident = (t.track_id, t.owner);
+            t.ended |= self.ended_tracks.contains(&ident);
+            let unneeded = self.left_out.contains(&t.track_number)
+                && marked.contains(&t.track_number)
+                && !self.indexer.has_row(&ident);
+            !(unneeded && ended.insert(t.track_number))
+        });
+        ended
     }
 
     fn room(&self, puts: usize, head: bool) -> Result<(), WriteError<S::Error>> {
@@ -2279,13 +2431,14 @@ impl<S: TapeSink> TapeWriter<S> {
         if head.prev.is_none() {
             self.session = SessionTag::of_piece(&head.ident.id);
         }
-        self.write_piece_head(head, tracks)
+        self.write_piece_head(head, tracks, EndedNumbers::new())
     }
 
     fn write_piece_head(
         &mut self,
         head: &PieceHead,
         tracks: &[TrackStart],
+        ended: EndedNumbers,
     ) -> Result<(), WriteError<S::Error>> {
         self.check()?;
         if self.bytes != 0 {
@@ -2293,15 +2446,16 @@ impl<S: TapeSink> TapeWriter<S> {
                 "a piece head is the first block of a file",
             )));
         }
-        let mut buf = vec![0u8; piece_head_len(tracks.len())];
-        let n = write_piece_head(&mut buf, self.structural_id(), head, tracks)
+        let ranges = ended.ranges();
+        let mut buf = vec![0u8; piece_head_len_with(tracks.len(), ranges.len())];
+        let n = write_piece_head_with(&mut buf, self.structural_id(), head, (tracks, ranges))
             .map_err(WriteError::Index)?;
         buf.truncate(n);
         self.set_level(head.integrity);
         self.indexer.start(tracks);
         self.head_run = true;
         self.write_own(&buf)?;
-        self.head = Some((*head, tracks.to_vec()));
+        self.take_head(*head, tracks.to_vec(), ended);
         self.unlisted = None;
         self.unlisted_from_head(head.unlisted_keys_unknown);
         self.near.clear();
@@ -2313,6 +2467,23 @@ impl<S: TapeSink> TapeWriter<S> {
         self.ensure_head()?;
         self.carried = self.closed_bytes();
         Ok(())
+    }
+
+    /// The piece's head is `head` with the rows `tracks` and the ended numbers `ended`.
+    pub(crate) fn take_head(
+        &mut self,
+        head: PieceHead,
+        tracks: Vec<TrackStart>,
+        ended: EndedNumbers,
+    ) {
+        self.ended_tracks = tracks
+            .iter()
+            .filter(|t| t.ended)
+            .map(|t| (t.track_id, t.owner))
+            .collect();
+        self.ended = ended;
+        self.left_out = BTreeSet::new();
+        self.head = Some((head, tracks));
     }
 
     /// Compute the CRCs and hashes of `level` in this piece from its head on.
@@ -3203,7 +3374,9 @@ impl<S: TapeSink> TapeWriter<S> {
     pub(crate) fn items_unproven(&self) -> Vec<TrackNum> {
         let numbered = self.indexer.numbered();
         let unproven = numbered.into_iter().filter(|(n, key)| {
-            self.relations.state_policy(*n).is_none() && self.relations.items().is_unproven(*key)
+            !self.ended_tracks.contains(key)
+                && self.relations.state_policy(*n).is_none()
+                && self.relations.items().is_unproven(*key)
         });
         unproven.map(|(n, _)| n).collect()
     }
@@ -4016,6 +4189,7 @@ impl<S: TapeSink> TapeWriter<S> {
         defs: &Definitions,
         cands: &[Candidate<'_>],
     ) -> Result<(), WriteError<S::Error>> {
+        self.refuse_ended(defs, cands.iter().filter_map(|c| c.track.data()))?;
         self.admit(defs, &[], entries_max(cands))?;
         if self.caller_run {
             return self.hold_group(cands.iter().cloned().map(Candidate::owned).collect());
@@ -4441,8 +4615,11 @@ impl<S: TapeSink> TapeWriter<S> {
         let relay_groups = self.relay_groups.clone();
         // the carry stays what it was: a resume after a close finds none
         let (carried, carried_for) = (self.carried, self.carried_for.clone());
+        let ended_tracks = core::mem::take(&mut self.ended_tracks);
         let ended = self.end(End::Kept, None)?;
         let (mut w, _) = Self::resume_on(ended.sink, options)?;
+        // those ended since the head too, which no byte says yet
+        w.ended_tracks.extend(ended_tracks);
         w.carried = carried;
         w.carried_for = carried_for;
         w.keep_after(kept);
@@ -4526,7 +4703,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut next_piece = NextPiece::after(
             &rows.head,
             &done.closed,
-            (rows.tracks, unlisted),
+            (rows.tracks, rows.ended, unlisted),
             done.session,
             done.next_seq,
         )?;
@@ -4573,6 +4750,10 @@ impl<S: TapeSink> TapeWriter<S> {
         };
         let head = *head;
         let mut tracks = self.indexer.next_starts(starts);
+        let ended = self.end_rows(&mut tracks);
+        for t in &mut tracks {
+            t.not_carried = t.ended;
+        }
         let room = self.indexer.policy().state_entries_max.get();
         let room = crate::cap_usize(room).saturating_sub(HEAD_ENTRIES);
         let (carried, dropped) = match self.carried(defs, &tracks, room) {
@@ -4581,7 +4762,7 @@ impl<S: TapeSink> TapeWriter<S> {
         };
         let dropped: BTreeSet<TrackNum> = dropped.into_iter().collect();
         for t in &mut tracks {
-            t.not_carried = dropped.contains(&t.track_number);
+            t.not_carried |= dropped.contains(&t.track_number);
         }
         for (n, ident) in Self::keyed_rows(defs, &tracks) {
             let complete = self.keys_complete(n, ident);
@@ -4595,7 +4776,7 @@ impl<S: TapeSink> TapeWriter<S> {
             .collect();
         let keys_unknown = tracks
             .iter()
-            .filter(|t| keyed.contains(&t.track_number) && !t.keys_carried)
+            .filter(|t| keyed.contains(&t.track_number) && !t.keys_carried && !t.ended)
             .count();
         let states = self.carried_states(defs, &tracks);
         let states_unknown = tracks
@@ -4608,11 +4789,13 @@ impl<S: TapeSink> TapeWriter<S> {
                     .is_some_and(|f| f.state.is_some())
             })
             .count();
+        self.forget_ended(&tracks);
         Ok((
             self,
             NextRows {
                 head,
                 tracks,
+                ended,
                 carried,
                 states_unknown,
                 keys_unknown,
@@ -4655,7 +4838,7 @@ impl<S: TapeSink> TapeWriter<S> {
         let mut next_piece = NextPiece::after(
             &rows.head,
             &done.closed,
-            (rows.tracks, unlisted),
+            (rows.tracks, rows.ended, unlisted),
             done.session,
             done.next_seq,
         )?;
@@ -4721,17 +4904,18 @@ impl<S: TapeSink> TapeWriter<S> {
             integrity: self.level_next,
             ..next.head
         };
-        self.write_piece_head(&head, &next.tracks)?;
+        self.write_piece_head(&head, &next.tracks, next.ended)?;
         self.keep_after(next.kept);
         Ok(())
     }
 
     /// Go on after `older`, the newest state items of the pieces before ([kept]): those of the tracks the piece head
-    /// carries, older than those this piece holds.
+    /// carries, older than those this piece holds. Nothing of an ended track.
     pub(crate) fn keep_after(&mut self, mut older: kept::Kept) {
         let rows: BTreeMap<TrackNum, TrackIdent> = self
             .head_rows()
             .iter()
+            .filter(|t| !t.ended)
             .map(|t| (t.track_number, (t.track_id, t.owner)))
             .collect();
         older.retain(&rows);
@@ -5359,6 +5543,8 @@ fn put_len_upper(c: &Candidate<'_>) -> usize {
 pub(crate) struct NextPiece {
     head: PieceHead,
     tracks: Vec<TrackStart>,
+    /// The ended numbers its head keeps without a row
+    ended: EndedNumbers,
     session: SessionTag,
     next_seq: u64,
     /// The newest values of the monotone relations so far
@@ -5371,13 +5557,13 @@ pub(crate) struct NextPiece {
 
 impl NextPiece {
     /// The piece after the one headed `head` that ended as `done`, continued: its id [PieceId::after] that one's id
-    /// and content hash, its head naming that piece, its track starts `tracks`, and whether keyed tracks without a
+    /// and content hash, its head naming that piece, its track starts `tracks`, the ended numbers `ended`, and whether keyed tracks without a
     /// row may have keys before it (`unlisted`, [PieceHead::unlisted_keys_unknown]); seqs go on in `session` from
     /// `next_seq`.
     pub(crate) fn after<E>(
         head: &PieceHead,
         done: &Closed,
-        (tracks, unlisted): (Vec<TrackStart>, bool),
+        (tracks, ended, unlisted): (Vec<TrackStart>, EndedNumbers, bool),
         session: SessionTag,
         next_seq: u64,
     ) -> Result<Self, WriteError<E>> {
@@ -5401,6 +5587,7 @@ impl NextPiece {
                 unlisted_keys_unknown: unlisted,
             },
             tracks,
+            ended,
             session,
             next_seq,
             newest: relations::Newest::default(),

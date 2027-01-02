@@ -612,9 +612,16 @@ impl<S: ByteSource> Track<'_, '_, S> {
             let mut carry = p.reader.carry(p.i)?;
             return Ok(!p.reader.keys_not_carried(&mut carry, number)?);
         }
-        // no row and no definition: the track has no records before, unless the head doubts it
-        let head = p.reader.head(p.i)?.head.as_ref();
-        Ok(head.is_some_and(|(h, _)| !h.unlisted_keys_unknown))
+        // no row and no definition: the track has no records before, unless it ended or the head doubts it
+        let head = p.reader.head(p.i)?;
+        let left_out = |n: &TrackNum| head.ended.contains(*n);
+        if self.numbers.iter().flatten().any(left_out) {
+            return Ok(false);
+        }
+        Ok(head
+            .head
+            .as_ref()
+            .is_some_and(|(h, _)| !h.unlisted_keys_unknown))
     }
 
     /// The largest tick of the track in the pieces before `n`.

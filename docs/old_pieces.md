@@ -135,6 +135,28 @@ close of the same piece names them all again. These are the bytes of one such cl
 --8<-- "docs/generated/hole_rows.txt"
 ```
 
+### Tracks that ended {#ended-tracks}
+
+Each [[piece]] head holds a row of 96 bytes for every track that ever had data in the chain. Deleting old pieces alone
+doesn't shorten it: the chain can't know that a track gets no more data. An application that makes new tracks for each
+run says so with [`PieceChain::end_tracks`], or [`TapeMux::end_tracks`]:
+
+```rust
+--8<-- "ww_tape_tests/tests/it/ended_tracks.rs:end"
+```
+
+The next [[cut]] marks the rows. Once every piece with data of such a track is deleted, a later cut leaves its row out
+and keeps only its number. A piece that is still there, or that doesn't read, keeps the row.
+
+An ended track takes no more data ([`InputError::TrackEnded`]). Defined again after its row is gone, it is a new track
+that starts at item 0. A crash before the next cut forgets the call, so make it again after the [[resume]].
+
+For a chain that already has long heads, [`TapeWriter::tracks_undefined`] lists the tracks that the application's
+definitions no longer hold. Choose the ended ones among them.
+
+ww_tape up to 0.37 reads the data of a chain with ended tracks, but refuses to write on. Update every program that
+writes the chain before the first call. [Ended tracks](format.md#ended-tracks) gives the exact rules.
+
 ### Tapes in a hole that are not proven {#unproven-tapes}
 
 A resume may find a tape in a hole that nothing shows to be the piece removed. A copy put back from a backup is one.

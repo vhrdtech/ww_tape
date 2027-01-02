@@ -199,6 +199,11 @@ pub(crate) enum Control<T: PieceStore> {
         seqs: Vec<u64>,
         reply: LeftTx<T>,
     },
+    /// Tracks ended for good ([ww_tape::PieceChain::end_tracks]).
+    EndTracks {
+        tracks: Vec<(ww_tape::TrackId, ww_tape::OwnerId)>,
+        reply: ReplyTx<Result<usize, MuxError<T::Error>>>,
+    },
     /// A call on the chain about pieces removed or to remove, such as naming them ([ww_tape::PieceChain::name_removed]).
     Removal {
         call: RemovalCall<T>,

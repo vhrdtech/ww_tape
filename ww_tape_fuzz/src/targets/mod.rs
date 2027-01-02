@@ -46,8 +46,8 @@ pub(crate) use reclose::summarized;
 pub(crate) use reclose::{FirstTracks, build as reclosed};
 pub use resume::resume;
 pub(crate) use resume::{
-    ChainTemplateMode, Defined, chain_template, chunk as chunk_of, options, removed_chain,
-    template_definitions,
+    ChainTemplateMode, Defined, chain_template, chunk as chunk_of, ended_chain, options,
+    removed_chain, template_definitions,
 };
 pub use runs::{runs, runs_hostile};
 pub use samples::samples;

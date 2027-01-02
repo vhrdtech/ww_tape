@@ -64,6 +64,14 @@ pub enum InputError {
     /// The next piece's head would carry more than `max` tracks ([HEAD_TRACKS_MAX](crate::HEAD_TRACKS_MAX)): each
     /// track the chain's pieces carried or gave data. Nothing is written; a new chain takes the track.
     TooManyCarried { max: usize },
+    /// A call on track `track`, which ended for good ([TapeWriter::end_tracks](crate::TapeWriter::end_tracks)), or
+    /// whose number is among the ended ones. Nothing is written. Once no piece of the chain holds the ended track, its
+    /// identity may be defined again as a new track, with the new number
+    /// [Definitions::end_track](crate::Definitions::end_track) makes room for.
+    TrackEnded { track: crate::TrackNum },
+    /// A put on track `track` still waits for a unit to end ([TapeWriter::puts_waiting](crate::TapeWriter::puts_waiting)):
+    /// the track can't end before it is written. No track of the call is ended.
+    PutWaiting { track: crate::TrackNum },
     /// The call's state records, the definitions its tracks need and its puts, take `needed` state entries with the
     /// layout and the producer, more than the index policy's `max`
     /// ([IndexPolicy::state_entries_max](crate::index::IndexPolicy)): no piece can hold the call, so no cut is made
@@ -357,6 +365,13 @@ impl core::fmt::Display for InputError {
             Self::TooManyCarried { max } => write!(
                 f,
                 "more than {max} tracks carried into the next piece's head: start a new chain"
+            ),
+            Self::TrackEnded { track } => {
+                write!(f, "track {track} ended: it takes no data and no state")
+            }
+            Self::PutWaiting { track } => write!(
+                f,
+                "a put on track {track} waits for a unit to end: end the track after it"
             ),
             Self::CarriedEntries { needed, max } => write!(
                 f,

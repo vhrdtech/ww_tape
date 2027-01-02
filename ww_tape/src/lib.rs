@@ -174,6 +174,7 @@
 //! | [END_COPIES_RUN_MAX](writer::end_copies::END_COPIES_RUN_MAX) | 1 MiB | the items of one run of first copies a writer puts where a piece ends |
 //! | [FIRST_COPY_RUN_RESERVE](writer::FIRST_COPY_RUN_RESERVE) | 64 | the blocks of a run a call keeps for its own puts and block when it adds first copies |
 //! | [TRACKS_PER_PIECE_MAX] | 466430 | the tracks with data in one piece a writer takes: its close fits a block |
+//! | [ENDED_RANGES_MAX] | 4096 | the ranges of ended track numbers one piece head holds |
 //! | [HEAD_TRACKS_MAX] | 699006 | the tracks a piece head carries over the chain: the head fits a block |
 //! | [WALK_MISS_BASE_MAX](piece::WALK_MISS_BASE_MAX) | 1 MiB | the bytes a content-hash walk's missed blocks claim at its start |
 //! | [WALK_MISS_PER_BYTE_MAX](piece::WALK_MISS_PER_BYTE_MAX) | 4 | the bytes they claim per byte walked, past that |
@@ -291,13 +292,14 @@ pub use index::{
 pub mod piece;
 #[cfg(feature = "alloc")]
 pub use piece::{
-    ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, Deletable, Deleted, PieceChain, PieceTapes,
-    PiecesLeft, UnprovenPiece,
+    ChainOptions, ChainPiece, ChunkPlaced, CutPolicy, Deletable, Deleted, EndedNumbers, PieceChain,
+    PieceTapes, PiecesLeft, UnprovenPiece,
 };
 pub use piece::{
-    Close, CloseReason, ContentHash, HEAD_TRACKS_MAX, Integrity, OwnerId, PIECE_ALIGN, PieceHead,
-    PieceId, PieceIdent, REMOVED_HOLES_MAX, REMOVED_PIECES_MAX, RemovedHole, RemovedPiece,
-    TAIL_LEN, TRACKS_PER_PIECE_MAX, Tail, TrackHash, TrackRange, TrackStart, UnitHash,
+    Close, CloseReason, ContentHash, ENDED_RANGES_MAX, EndedRange, HEAD_TRACKS_MAX, Integrity,
+    OwnerId, PIECE_ALIGN, PieceHead, PieceId, PieceIdent, REMOVED_HOLES_MAX, REMOVED_PIECES_MAX,
+    RemovedHole, RemovedPiece, TAIL_LEN, TRACKS_PER_PIECE_MAX, Tail, TrackHash, TrackRange,
+    TrackStart, UnitHash,
 };
 #[cfg(feature = "alloc")]
 pub mod reader;
@@ -363,8 +365,9 @@ pub use writer::{
 pub const MAGIC: [u8; 4] = *b"WWTP";
 /// The format version: 2. A reader refuses a piece of any other, older or newer ([reader::ReadError::Version]).
 ///
-/// Version 1, written up to ww_tape 0.27, lays out the final index otherwise. Two blocks have a version of their
-/// own: the short close ([piece::SHORT_CLOSE_VERSION]) and the close with holes ([piece::HOLE_CLOSE_VERSION]).
+/// Version 1, written up to ww_tape 0.27, lays out the final index otherwise. Three blocks have a version of their
+/// own: the short close ([piece::SHORT_CLOSE_VERSION]), the close with holes ([piece::HOLE_CLOSE_VERSION]) and the
+/// piece head with ended tracks ([piece::ENDED_HEAD_VERSION]).
 pub const VERSION: u8 = 2;
 /// The wire version of this crate's saved types: [Describe] and the types it names.
 ///
@@ -1766,14 +1769,15 @@ impl<'b> Block<'b> {
         }
     }
 
-    /// Whether the block is of a version this reader reads: [VERSION], or for a close [piece::SHORT_CLOSE_VERSION] and
-    /// [piece::HOLE_CLOSE_VERSION].
+    /// Whether the block is of a version this reader reads: [VERSION], for a close [piece::SHORT_CLOSE_VERSION] and
+    /// [piece::HOLE_CLOSE_VERSION], or for a piece head [piece::ENDED_HEAD_VERSION].
     pub(crate) fn version_known(&self) -> bool {
         self.version == VERSION
             || (matches!(
                 self.version,
                 piece::SHORT_CLOSE_VERSION | piece::HOLE_CLOSE_VERSION
             ) && self.kind == BlockKind::Close)
+            || (self.version == piece::ENDED_HEAD_VERSION && self.kind == BlockKind::PieceHead)
     }
 
     /// Whether this reader knows the block's body: its version and kind, and for a coded body the codec. A block it
