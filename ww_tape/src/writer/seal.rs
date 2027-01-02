@@ -271,11 +271,20 @@ impl<S: TapeSink> TapeWriter<S> {
             };
             head.prev = Some((a.hash, ident.id));
             head.ident.id = next;
-            // the tracks go on from the hashes the piece before ends with
+            // the tracks go on from the hashes the piece before ends with; what the piece carries stays as its cut said
             if a.tracks.len() != tracks.len() {
                 return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
             }
-            tracks.clone_from(&a.tracks);
+            for (t, ends) in tracks.iter_mut().zip(&a.tracks) {
+                if (t.track_id, t.owner) != (ends.track_id, ends.owner) {
+                    return Err(WriteError::Seal(SealError::Moved { offset: 0 }));
+                }
+                *t = TrackStart {
+                    not_carried: t.not_carried,
+                    keys_carried: t.keys_carried,
+                    ..*ends
+                };
+            }
         }
         self.session = b.session;
         // the head carries the seq of the last counted block before it; a first piece starts at 0

@@ -1232,3 +1232,36 @@ fn a_torn_end_leaves_no_doubt() {
     assert!(keyed_row(&next).unwrap().keys_carried);
     assert_eq!(keys_of(&next, 0), (model, true));
 }
+
+/// A seal keeps what each head says its piece carries: the keys of a sealed chain's pieces read whole, as those of the
+/// chain written at Full do.
+#[test]
+fn a_seal_keeps_the_keys_carried_mark() {
+    let written = |integrity| {
+        let mut options = wide_options();
+        options.writer.integrity = integrity;
+        let (mem, mut chain) = chain_with(options);
+        let mut model = Model::new();
+        fill(&mut chain, &mut model);
+        chain.cut_now(&defs()).unwrap();
+        chain.close().unwrap();
+        ([0, 1].map(|k| piece_bytes(&mem, k)), model)
+    };
+    let (full, model) = written(ww_tape::Integrity::Full);
+    for level in [ww_tape::Integrity::CrcOnly, ww_tape::Integrity::None] {
+        let (pieces, _) = written(level);
+        let mut before: Option<ww_tape::Sealed> = None;
+        let mut out = Vec::new();
+        for bytes in &pieces {
+            let len = u64::try_from(bytes.len()).unwrap();
+            let sink = MemSink::<u64>::new();
+            let (sealed, sink) =
+                TapeWriter::seal_on(bytes, (0, len), sink, before.as_ref()).unwrap();
+            before = Some(sealed);
+            out.push(sink.tape().to_vec().unwrap());
+        }
+        assert!(out == full, "{level:?}");
+        assert!(keyed_row(&out[1]).unwrap().keys_carried);
+        assert_eq!(keys_of(&out[1], 0), (model.clone(), true));
+    }
+}
