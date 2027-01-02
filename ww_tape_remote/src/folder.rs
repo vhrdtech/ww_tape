@@ -154,7 +154,7 @@ pub(crate) struct Shared {
 }
 
 /// What a test does between a look and the ask after it.
-#[cfg(feature = "test-support")]
+#[cfg(feature = "fakes")]
 pub(crate) type BeforeAsk = Arc<dyn Fn() + Send + Sync>;
 
 /// Ends the threads with the last handle. They are not waited for: a transport that hangs would hold the drop.
@@ -292,7 +292,7 @@ impl RemoteFolder {
     /// # Panics
     ///
     /// When another thread panicked while it changed the folder's state.
-    #[cfg(feature = "test-support")]
+    #[cfg(feature = "fakes")]
     pub fn set_before_ask(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
         self.shared.lock().before_ask = hook;
     }
@@ -480,7 +480,7 @@ impl Shared {
     }
 
     /// The moment between a look for bytes and the ask for those not found.
-    #[cfg(feature = "test-support")]
+    #[cfg(feature = "fakes")]
     pub(crate) fn before_ask(&self) {
         let hook = self.lock().before_ask.clone();
         if let Some(hook) = hook {

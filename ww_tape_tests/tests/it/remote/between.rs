@@ -18,6 +18,9 @@ use super::{BLOCK, LONG, ROOMY, WAIT, entries, options, remove, same, scratch, s
 /// In the first block.
 const FIRST: Range<u64> = 100..300;
 
+/// The first block, whole.
+const FIRST_BLOCK: Range<u64> = 0..BLOCK;
+
 /// What happens at one moment between a look and its ask.
 type Step = Box<dyn FnOnce() + Send>;
 
@@ -197,7 +200,7 @@ fn a_range_that_came_and_does_not_read_is_asked_for() {
         }
         same(&read(&file, &FIRST).unwrap(), &part(&bytes, &FIRST), "anew");
         assert!(left.lock().unwrap().is_empty(), "looked for once more");
-        assert_eq!(scene.link.requests(), [vec![FIRST], vec![0..BLOCK]]);
+        assert_eq!(scene.link.requests(), [vec![FIRST], vec![FIRST_BLOCK]]);
         drop((file, view, scene));
         remove(&dir);
     }

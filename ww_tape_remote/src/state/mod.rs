@@ -153,7 +153,7 @@ pub(crate) struct State {
     pub(crate) news: Vec<News>,
     /// The last handle is gone: the threads end.
     pub(crate) stop: bool,
-    #[cfg(feature = "test-support")]
+    #[cfg(feature = "fakes")]
     pub(crate) before_ask: Option<crate::folder::BeforeAsk>,
 }
 
@@ -179,7 +179,7 @@ impl State {
             stats: RemoteStats::default(),
             news: Vec::new(),
             stop: false,
-            #[cfg(feature = "test-support")]
+            #[cfg(feature = "fakes")]
             before_ask: None,
         }
     }

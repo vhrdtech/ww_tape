@@ -12,7 +12,7 @@ homepage.workspace = true
 
 [features]
 # RemoteFolder::set_before_ask: what a test does between a look for bytes and the ask for them; only dev-dependencies turn it on
-test-support = []
+fakes = []
 
 [dependencies]
 # the hash of each block kept, and the names of the cache's files

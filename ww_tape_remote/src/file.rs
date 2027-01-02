@@ -118,7 +118,7 @@ impl RemoteFile {
             "a view asks for files of the folder that made it"
         );
         self.check_end(range.end)?;
-        let missing = self.ask_missing(
+        let missing = ask_missing(
             parts(range),
             |p| self.shared().is_here(&self.open, p),
             |missing| self.ask_for(missing, &[], Some(view)),
@@ -146,11 +146,11 @@ impl RemoteFile {
             self.check_end(range.end)?;
         }
         let (no, len_max) = (self.open.no, self.shared().request_len_max());
-        let missing = self.ask_missing(
+        let missing = ask_missing(
             ranges.iter().cloned().flat_map(parts),
             |p| self.shared().is_here(&self.open, p),
             |missing| {
-                #[cfg(feature = "test-support")]
+                #[cfg(feature = "fakes")]
                 self.shared().before_ask();
                 self.shared()
                     .with(|s| s.ask_ranges(no, missing, view.no(), len_max))
@@ -184,24 +184,6 @@ impl RemoteFile {
         Ok(())
     }
 
-    /// Look with `is_here` for each of `parts`, `ask` for those that are not here, and give them.
-    ///
-    /// `ask` says whether any of them came since the look. Those are looked for again at once: nothing was asked for
-    /// them, so no news of them would come. This ends, because a look that can't read what is listed as here takes it
-    /// off the list: only bytes that came after that look are looked for once more.
-    fn ask_missing(
-        &self,
-        parts: impl Iterator<Item = Part>,
-        mut is_here: impl FnMut(&Part) -> bool,
-        ask: impl Fn(&[Part]) -> Result<bool, TransportError>,
-    ) -> Result<Vec<Part>, RemoteError> {
-        let mut missing: Vec<Part> = parts.filter(|p| !is_here(p)).collect();
-        while !missing.is_empty() && ask(&missing)? {
-            missing.retain(|p| !is_here(p));
-        }
-        Ok(missing)
-    }
-
     /// Ask for the blocks of `missing`, which a look did not find, and for those of `ahead`, and say whether any of
     /// `missing` came since that look.
     fn ask_for(
@@ -210,7 +192,7 @@ impl RemoteFile {
         ahead: &[Part],
         view: Option<&View>,
     ) -> Result<bool, TransportError> {
-        #[cfg(feature = "test-support")]
+        #[cfg(feature = "fakes")]
         self.shared().before_ask();
         let (no, view) = (self.open.no, view.map(View::no));
         self.shared()
@@ -259,7 +241,7 @@ impl RemoteFile {
     ) -> Result<(), RemoteError> {
         match &self.reading {
             Reading::Present(view) => {
-                let missing = self.ask_missing(parts(range), take, |missing| {
+                let missing = ask_missing(parts(range), take, |missing| {
                     self.ask_for(missing, ahead, Some(view))
                 })?;
                 if missing.is_empty() {
@@ -364,4 +346,21 @@ impl ByteSource for RemoteFile {
         self.check_end(end)?;
         self.take(offset..end, &[], |p| self.shared().copy(&self.open, p, buf))
     }
+}
+
+/// Look with `is_here` for each of `parts`, `ask` for those that are not here, and give them.
+///
+/// `ask` says whether any of them came since the look. Those are looked for again at once: nothing was asked for
+/// them, so no news of them would come. This ends, because a look that can't read what is listed as here takes it
+/// off the list: only bytes that came after that look are looked for once more.
+fn ask_missing(
+    parts: impl Iterator<Item = Part>,
+    mut is_here: impl FnMut(&Part) -> bool,
+    ask: impl Fn(&[Part]) -> Result<bool, TransportError>,
+) -> Result<Vec<Part>, RemoteError> {
+    let mut missing: Vec<Part> = parts.filter(|p| !is_here(p)).collect();
+    while !missing.is_empty() && ask(&missing)? {
+        missing.retain(|p| !is_here(p));
+    }
+    Ok(missing)
 }
