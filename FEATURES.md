@@ -1175,9 +1175,14 @@ Reading by position, checks and hashes, hostile bytes and live chains, in the cr
 
 ### ✅ READ-16 long-heads-open-fast
 
-- A chain's resume reads a block that holds the newest items of many state tracks once, not once per track.
-- Lives in: `ww_tape::reader` (`state`).
-- Tested: `states_looked_up_together_keep_a_budget_each`.
+- A question about a piece's head rows walks the piece's carry once, whatever the number of rows.
+- The walk goes on from where it stopped, reads no block past the place asked about, and is dropped with the answer.
+- So a piece that is still written is walked again by the next question, and no end goes stale.
+- A chain's resume walks the carry once for all its keyed tracks.
+- It reads a block that holds the newest items of many state tracks once, not once per track.
+- Lives in: `ww_tape::reader` (`carry`, `state`).
+- Tested: `reader::carry::tests` against a walk per row, on whole, torn, damaged and headless pieces, and the reads
+  for 5,000 rows; `states_looked_up_together_keep_a_budget_each`.
 - Open: a resume reads the head of the final index again for each keyed track, so its time grows with their square.
 - Refs: TRACK-5, TRACK-8, WRITE-2.
 

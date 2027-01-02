@@ -109,6 +109,7 @@ use crate::piece::{
     AppendHead, Close, CloseBlock, CloseReason, PieceHeadBlock, PieceIdent, TAIL_LEN, Tail,
     TrackRange, TrackStart, Walked, hash_block, walk_piece,
 };
+use crate::reader::carry::Carry;
 use crate::reader::{ByteSource, ReadError, TapeReader, wide};
 use crate::sink::{TapeSink, sink_err};
 use crate::state::{ItemHash, Slot};
@@ -172,33 +173,33 @@ pub(crate) fn read_keys<B: ByteSource>(
             .filter(|r| r.keys_carried)
             .map(|r| r.track_number),
     );
+    let mut carry = reader.carry(i)?;
     for n in tracks {
         if let Some(ident) = idents.get(&n).copied() {
-            read_track_keys(reader, i, (n, ident), before, bytes_max, true, kept)?;
+            read_track_keys(&mut carry, (n, ident), before, bytes_max, true, kept)?;
         }
     }
     Ok(())
 }
 
-/// [read_keys] of keyed state track `track` alone. Unless `trusted`, the piece counts as one that doesn't carry its
-/// keys, whatever its head says.
+/// [read_keys] of keyed state track `n` alone, in the piece of `carry`. Unless `trusted`, the piece counts as one that
+/// doesn't carry its keys, whatever its head says.
 fn read_track_keys<B: ByteSource>(
-    reader: &TapeReader<B>,
-    i: usize,
+    carry: &mut Carry<'_, B>,
     (n, ident): (crate::TrackNum, crate::index::TrackIdent),
     before: u64,
     bytes_max: usize,
     trusted: bool,
     kept: &mut super::kept::Kept,
 ) -> Result<(), ReadError<B::Error>> {
-    let (keys, deleted) = reader.keys_with_deletions(i, n, b"", before)?;
+    let (keys, deleted) = carry.reader().keys_with_deletions(carry, n, b"", before)?;
     let read = keys.lost.is_empty() && keys.uncovered.is_empty() && !keys.spent;
     let whole = read && trusted && !keys.not_carried;
     let mut items: Vec<_> = keys.items.values().collect();
     if read && !whole {
         // the piece's own records over the keys of the pieces before; a record in its carry may be stale, but a
         // deletion there is the piece's own: a cut carries none
-        let carry_end = reader.carry_end(i, u64::MAX)?;
+        let carry_end = carry.end()?;
         for s in items.extract_if(.., |s| s.offset < carry_end) {
             kept.key_carried(n, ident, s.at, &s.item);
         }
@@ -238,13 +239,14 @@ pub(crate) fn distrust_stale<B: ByteSource>(
     if behind.is_empty() {
         return Ok(());
     }
-    let carry_end = reader.carry_end(i, u64::MAX)?;
+    let mut carry = reader.carry(i)?;
+    let carry_end = carry.end()?;
     for ((n, ident), keys) in behind {
-        let found = reader.keys_at(i, n, b"", before)?;
+        let (found, _) = reader.keys_with_deletions(&mut carry, n, b"", before)?;
         let stale = |k: &Vec<u8>| found.items.get(k).is_some_and(|s| s.offset < carry_end);
         if keys.iter().any(stale) {
             let mut own = super::kept::Kept::default();
-            read_track_keys(reader, i, (n, ident), before, bytes_max, false, &mut own)?;
+            read_track_keys(&mut carry, (n, ident), before, bytes_max, false, &mut own)?;
             kept.replace_keys(n, own);
         }
     }

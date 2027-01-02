@@ -49,6 +49,7 @@ use crate::{
     TrackNum, VERSION, block_len,
 };
 
+pub(crate) mod carry;
 mod grid;
 mod group_walk;
 mod index_loss;

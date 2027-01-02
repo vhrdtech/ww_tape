@@ -40,6 +40,7 @@ benchmarks, golden files and book pages.
 - A wait on a follower whose chain ended returns at once (READ-6).
 - Bytes that come while a read or an ask looks for them are read at once, not fetched again (READ-14).
 - `TrackItems` tells skipped items as lost once, also when the chunk after them doesn't decode (READ-6).
+- Definitions and keys of a piece with thousands of head rows read its carried blocks once, not per row (READ-16).
 - A chain with thousands of state tracks resumes faster: a block holding many tracks' items is read once (READ-16).
 
 ## [0.37.0] - 2026-12-31
