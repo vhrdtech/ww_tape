@@ -1373,6 +1373,12 @@ impl<S: TapeSink> TapeWriter<S> {
         // a piece of its head alone took the layout and the producer again: all it holds is its carry
         w.carried = named.carry.end_of(named.past_head, w.closed_bytes());
         w.head_run = named.carry.open;
+        // the head's and the close's rows keep the numbers of tracks whose definitions the piece doesn't hold
+        let mut numbers = crate::Numbers::new();
+        for r in w.next_tracks(&w.indexer.track_ranges()) {
+            numbers.take_track(r.track_number, r.track_id, r.owner.0);
+        }
+        numbers.take_all(&named.numbers);
         let resumed = Resumed {
             kept_bytes,
             dropped_bytes: size.saturating_sub(kept_bytes),
@@ -1386,7 +1392,7 @@ impl<S: TapeSink> TapeWriter<S> {
             lost_close: lost.map(|l| l.from..l.tail_at),
             items_unproven: w.items_unproven(),
             lost_ends: named.lost_ends,
-            numbers: named.numbers,
+            numbers,
             numbers_unread: 0,
         };
         Ok((w, resumed))

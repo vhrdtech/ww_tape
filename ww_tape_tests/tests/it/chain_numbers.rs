@@ -496,3 +496,32 @@ fn a_chain_resume_reads_no_other_definition() {
         Some(TrackNum::new(2))
     );
 }
+
+/// A chain whose older pieces are deleted, killed while its one piece has no close yet: a track whose definition the
+/// cut did not carry, since the application closed it, keeps its number by its row in the piece's head.
+#[test]
+fn a_lone_unclosed_piece_keeps_the_numbers_of_its_head() {
+    use crate::chain_removal::{defs, options};
+    use crate::pieces::{chunk, column};
+    let mem = ww_tape::MemPieces::new();
+    let owner = ww_tape::OwnerId([0x46; 32]);
+    let each = options(ww_tape::PieceTapes::Each);
+    let mut c = ww_tape::PieceChain::create_on(mem.clone(), owner, 0, &[], each.clone()).unwrap();
+    let mut defs = defs();
+    for t in 0..2 {
+        let (h, b) = chunk(t, 0);
+        c.write_chunk(&defs, &h, &column(&b)).unwrap();
+    }
+    let two = ww_tape::TrackNum::new(2);
+    let (id, of) = defs.track_identity(two).unwrap();
+    assert!(defs.close(two));
+    c.cut_now(&defs).unwrap();
+    // retention by file: no close is written for it
+    assert!(mem.remove(&0).unwrap());
+    drop(c);
+    let left = mem.get(&1).unwrap().unwrap().to_vec().unwrap();
+    assert!(!TapeReader::open(&left[..]).unwrap().pieces()[0].is_closed());
+
+    let (_, resumed) = ww_tape::PieceChain::resume_on(mem, owner, 0, each).unwrap();
+    assert_eq!(resumed.numbers.track(id, of), Some(two));
+}

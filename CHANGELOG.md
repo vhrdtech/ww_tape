@@ -44,6 +44,7 @@ benchmarks, golden files and book pages.
 - A chain with thousands of state tracks resumes faster: a block holding many tracks' items is read once (READ-16).
 - A resume of pieces with many tracks and many chunks no longer searches every close row for each chunk (READ-16).
 - A seal keeps what each head says its piece carries: keyed tracks of a sealed chain read whole (FMT-14).
+- A resume of a lone unclosed piece keeps the numbers of closed tracks: no new track gets one of them (TRACK-7).
 
 ## [0.37.0] - 2026-12-31
 
